@@ -21,15 +21,8 @@ public static class ServiceCollectionExtensions
         csBuilder.MinPoolSize = 0;
         csBuilder.MaxPoolSize = 100;
 
-        // The compiled model skips building the model on the first request (about 100 ms on every cold start).
-        // It is generated code: regenerate with `make ef-model` whenever an entity or its mapping changes; a test fails if it is stale.
         services.AddDbContext<WellSpentDbContext>(options =>
-        {
-            options.UseNpgsql(csBuilder.ConnectionString);
-#if !EF_MODEL_GEN
-            options.UseModel(Persistence.CompiledModel.WellSpentDbContextModel.Instance);
-#endif
-        });
+            options.UseNpgsql(csBuilder.ConnectionString));
 
         return services;
     }
