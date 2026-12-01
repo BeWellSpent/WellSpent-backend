@@ -6,11 +6,11 @@ public sealed record CategoryAmountDto(int CategoryId, Money Amount, double? Per
 
 public sealed record TrendPeriodDto(
     Guid BudgetPeriodId, DateOnly StartDate, DateOnly EndDate, bool Locked,
-    Money? Total, double? TotalPercentOfIncome, List<CategoryAmountDto> Categories, FlowTotalsDto? Flows = null);
+    Money? Total, double? TotalPercentOfIncome, List<CategoryAmountDto> Categories, FlowTotalsDto? Flows = null, bool InProgress = false);
 
 public sealed record CategoryMoverDto(int CategoryId, Money Current, Money Average, Money Delta, double? DeltaPercentOfIncome);
 
-public sealed record CategoryTrendsReportDto(List<TrendPeriodDto> Periods, List<CategoryMoverDto> Movers);
+public sealed record CategoryTrendsReportDto(List<TrendPeriodDto> Periods, List<CategoryMoverDto> Movers, Guid? MoversPeriodId = null);
 
 /// <summary>One period of the plan scorecard. Amounts are absent when locked or when no plan was recorded; the current period is InProgress and not scored.</summary>
 public sealed record ScorecardPeriodDto(

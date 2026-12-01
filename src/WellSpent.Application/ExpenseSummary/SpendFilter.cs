@@ -19,7 +19,18 @@ public static class SpendFilter
     /// Transfers count, signed: a Zelle to the landlord is rent.
     /// </summary>
     public static bool IsNonSpendTransaction(Transaction tx) =>
-        tx.IsExcluded || !TransactionFlow.CountsAsSpending(tx.Flow);
+        tx.IsExcluded || !TransactionFlow.CountsAsSpending(tx.Flow) || IsOwnAccountTransferIn(tx);
+
+    /// <summary>
+    /// Money moved in from one of the person's own accounts (savings to checking): it funds spending,
+    /// it doesn't refund any. Counting it signed made a category read negative whenever its payments
+    /// were funded that way. Only Plaid's own-account classification qualifies — a Zelle from a
+    /// friend is a reimbursement and still lowers the spend it repays.
+    /// </summary>
+    public static bool IsOwnAccountTransferIn(Transaction tx) =>
+        tx.Flow == TransactionFlow.Transfer && tx.Amount < 0 && tx.PlaidPfcDetailed == OwnAccountTransferIn;
+
+    private const string OwnAccountTransferIn = "TRANSFER_IN_ACCOUNT_TRANSFER";
 
     /// <summary>A Fixed obligation that hasn't been marked paid: planned, not spent.</summary>
     public static bool IsUnpaidFixed(Transaction tx) => IsFixed(tx) && !tx.IsPaid;

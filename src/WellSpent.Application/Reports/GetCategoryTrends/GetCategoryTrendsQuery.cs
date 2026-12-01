@@ -50,14 +50,18 @@ public sealed class GetCategoryTrendsQueryHandler(
 
         var shown = periods.Count - Math.Min(requested, periods.Count);
         var periodDtos = periods.Select((p, i) => spend[i] is not { } s
-                ? new TrendPeriodDto(p.Id, p.StartDate, p.EndDate, true, null, null, [])
+                ? new TrendPeriodDto(p.Id, p.StartDate, p.EndDate, true, null, null, [], InProgress: p.EndDate >= today)
                 : new TrendPeriodDto(p.Id, p.StartDate, p.EndDate, false, Money.FromDecimal(s.Total), ReportRules.Percent(s.Total, s.PlannedIncome),
                     s.ByCategory.Where(c => c.Value != 0).OrderByDescending(c => c.Value)
-                        .Select(c => new CategoryAmountDto(c.Key, Money.FromDecimal(c.Value), ReportRules.Percent(c.Value, s.PlannedIncome))).ToList(), s.Flows))
+                        .Select(c => new CategoryAmountDto(c.Key, Money.FromDecimal(c.Value), ReportRules.Percent(c.Value, s.PlannedIncome))).ToList(), s.Flows,
+                    InProgress: p.EndDate >= today))
             .Skip(shown)
             .ToList();
 
-        return new CategoryTrendsReportDto(periodDtos, Movers(spend));
+        // A period that has only just begun always looks empty beside full ones, so movers describe the latest finished period.
+        var currentIndex = periods.FindLastIndex(p => p.EndDate < today);
+        var movers = currentIndex < 0 ? [] : Movers(spend.Take(currentIndex + 1).ToList());
+        return new CategoryTrendsReportDto(periodDtos, movers, movers.Count > 0 ? periods[currentIndex].Id : null);
     }
 
     /// <summary>One person's transactions by payment-method attribution, as the totals use; everyone's otherwise.</summary>

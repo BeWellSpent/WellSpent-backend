@@ -117,21 +117,25 @@ public sealed class ReportQueryTests
     }
 
     [Fact]
-    public async Task Trends_MoversCompareTheCurrentPeriodWithTheAverageOfTheThreeBefore()
+    public async Task Trends_MoversCompareTheLatestFinishedPeriodWithTheAverageOfTheThreeBefore_NotTheOneJustStarted()
     {
-        Bills(Started(3), Spent(GroceriesId, 600m, _myCard));
-        Bills(Started(2), Spent(GroceriesId, 700m, _myCard));
-        Bills(Started(1), Spent(GroceriesId, 800m, _myCard));
-        Bills(Started(0), Spent(GroceriesId, 880m, _myCard), Spent(RentId, 5m, _samCard));
+        Bills(Started(4), Spent(GroceriesId, 600m, _myCard));
+        Bills(Started(3), Spent(GroceriesId, 700m, _myCard));
+        Bills(Started(2), Spent(GroceriesId, 800m, _myCard));
+        Bills(Started(1), Spent(GroceriesId, 880m, _myCard), Spent(RentId, 5m, _samCard));
+        Bills(Started(0), Spent(GroceriesId, 40m, _myCard)); // a period only just under way
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 3, null), CancellationToken.None);
+        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 5, null), CancellationToken.None);
 
-        Assert.Equal(3, report.Periods.Count); // only the requested 3, though 4 were loaded for the baseline
-        Assert.Equal(885m, report.Periods[^1].Total!.Value.ToDecimal());
-        Assert.All(report.Periods, p => Assert.NotNull(p.TotalPercentOfIncome)); // no income received, still a percent
-        Assert.Equal(22.1, report.Periods[^1].TotalPercentOfIncome); // 885 of the 4000 planned
+        Assert.Equal(5, report.Periods.Count);
+        Assert.True(report.Periods[^1].InProgress);
+        Assert.False(report.Periods[^2].InProgress);
+        Assert.Equal(Started(1).Id, report.MoversPeriodId);
+        Assert.Equal(885m, report.Periods[^2].Total!.Value.ToDecimal());
+        Assert.Equal(22.1, report.Periods[^2].TotalPercentOfIncome); // 885 of the 4000 planned
         var groceries = report.Movers.First();
         Assert.Equal(GroceriesId, groceries.CategoryId);
+        Assert.Equal(880m, groceries.Current.ToDecimal());
         Assert.Equal(700m, groceries.Average.ToDecimal());
         Assert.Equal(180m, groceries.Delta.ToDecimal());
     }
