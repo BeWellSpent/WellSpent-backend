@@ -40,31 +40,38 @@ public static class FixedExpenseCreation
             return (fe, null);
         }
 
-        if (FixedExpenseScheduling.DueDateInPeriod(fe, startDate, period.EndDate) is not { } dueDate)
+        var dueDates = FixedExpenseScheduling.DueDatesInPeriod(fe, startDate, period.EndDate);
+        if (dueDates.Count == 0)
         {
             return (fe, null); // not due this period; rollover spawns it when it is
         }
 
-        try
+        // A period longer than a month can hold two due dates; the first is what the caller gets back.
+        Transaction? first = null;
+        foreach (var dueDate in dueDates)
         {
-            var tx = await transactions.CreateTransactionAsync(new Transaction
+            try
             {
-                Name = fe.Name,
-                Amount = fe.PlannedAmount,
-                PlannedAmount = fe.PlannedAmount,
-                Date = dueDate,
-                BudgetPeriodId = period.Id,
-                CategoryId = fe.CategoryId,
-                PaymentMethodId = fe.PaymentMethodId,
-                TransactionTypeId = 1,
-                FixedExpenseId = fe.Id,
-                Flow = fe.Flow ?? TransactionFlow.Spend,
-            }, ct);
-            return (fe, tx);
+                var tx = await transactions.CreateTransactionAsync(new Transaction
+                {
+                    Name = fe.Name,
+                    Amount = fe.PlannedAmount,
+                    PlannedAmount = fe.PlannedAmount,
+                    Date = dueDate,
+                    BudgetPeriodId = period.Id,
+                    CategoryId = fe.CategoryId,
+                    PaymentMethodId = fe.PaymentMethodId,
+                    TransactionTypeId = 1,
+                    FixedExpenseId = fe.Id,
+                    Flow = fe.Flow ?? TransactionFlow.Spend,
+                }, ct);
+                first ??= tx;
+            }
+            catch (Exception)
+            {
+                // A bill the user owes this period simply never appears.
+            }
         }
-        catch (Exception)
-        {
-            return (fe, null);
-        }
+        return (fe, first);
     }
 }

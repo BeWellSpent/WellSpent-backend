@@ -236,6 +236,26 @@ public sealed class PaycheckPeriodTriggerTests
     }
 
     [Fact]
+    public async Task LongPeriod_SpawnsEveryDueDateOfAMonthlyBill_NotJustTheFirst()
+    {
+        var w = OpenNovember(out var open);
+        var helix = new FixedExpense
+        {
+            Id = Guid.NewGuid(), BudgetProfileId = w.Profile.Id, Name = "Helix", PlannedAmount = 131.58m, DayOfMonth = 29, IntervalMonths = 1,
+            AnchorDate = new DateOnly(2026, 7, 29), CreatedAt = new DateTime(2026, 7, 6), IsActive = true,
+        };
+        w.FixedExpenses.ListAsync(w.Profile.Id, Arg.Any<CancellationToken>()).Returns([helix]);
+        w.FixedExpenses.HasTransactionOnDateAsync(helix.Id, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(false);
+        var deposit = w.Paycheck(open, "2026-11-26", 3732.93m, MonicaCard);
+
+        await w.Trigger.TryApplyAsync(w.Profile.Id, deposit, CancellationToken.None);
+
+        // The new period is Nov 26 – Dec 31: both Nov 29 and Dec 29 are owed.
+        await w.Transactions.Received(1).CreateTransactionAsync(Arg.Is<Transaction>(t => t.FixedExpenseId == helix.Id && t.Date == new DateOnly(2026, 11, 29)), Arg.Any<CancellationToken>());
+        await w.Transactions.Received(1).CreateTransactionAsync(Arg.Is<Transaction>(t => t.FixedExpenseId == helix.Id && t.Date == new DateOnly(2026, 12, 29)), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task DryRun_ReportsWhatWouldHappen_AndWritesNothing()
     {
         var w = OpenNovember(out var open);
