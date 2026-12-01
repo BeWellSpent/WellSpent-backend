@@ -34,5 +34,8 @@ public sealed class IncomeSource
     /// <summary>Monthly/yearly anchor landing on a weekend rolls back to the preceding Friday. Meaningless for weekly/bi-weekly.</summary>
     public bool AdjustForWeekends { get; set; } = true;
 
+    /// <summary>This pay day starts a new period in a paydays budget.</summary>
+    public bool StartsPeriod { get; set; }
+
     public DateTime CreatedAt { get; set; }
 }

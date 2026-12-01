@@ -19,6 +19,9 @@ public sealed class BudgetProfileEntityConfiguration : IEntityTypeConfiguration<
         b.Property(x => x.CountryCode).HasColumnName("country_code");
         b.Property(x => x.CarryoverEnabled).HasColumnName("carryover_enabled");
         b.Property(x => x.AutoUpdatePlannedAmount).HasColumnName("auto_update_planned_amount");
+        b.Property(x => x.PeriodMode).HasColumnName("period_mode");
+        b.Property(x => x.PeriodCloseDay).HasColumnName("period_close_day");
+        b.Ignore(x => x.IsPaydays);
         b.Property(x => x.CreatedAt).HasColumnName("created_at")
             .HasDefaultValueSql("NOW()").ValueGeneratedOnAdd();
     }

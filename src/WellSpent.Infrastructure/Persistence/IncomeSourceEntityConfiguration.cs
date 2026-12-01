@@ -25,6 +25,7 @@ public sealed class IncomeSourceEntityConfiguration : IEntityTypeConfiguration<I
         b.Property(x => x.EffectiveFrom).HasColumnName("effective_from");
         b.Property(x => x.EffectiveTo).HasColumnName("effective_to");
         b.Property(x => x.AdjustForWeekends).HasColumnName("adjust_for_weekends");
+        b.Property(x => x.StartsPeriod).HasColumnName("starts_period");
         b.Property(x => x.CreatedAt).HasColumnName("created_at")
             .HasDefaultValueSql("NOW()").ValueGeneratedOnAdd();
     }

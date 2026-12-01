@@ -17,6 +17,7 @@ public interface IBudgetProfileRepository
     Task<BudgetProfile> UpdateAsync(Guid id, string name, string cycle, CancellationToken ct);
     Task<BudgetProfile> SetCarryoverEnabledAsync(Guid id, bool enabled, CancellationToken ct);
     Task<BudgetProfile> SetAutoUpdatePlannedAmountAsync(Guid id, bool enabled, CancellationToken ct);
+    Task<BudgetProfile> SetPeriodSettingsAsync(Guid id, string mode, int? closeDay, CancellationToken ct);
     Task DeleteAsync(Guid id, CancellationToken ct);
 
     /// <summary>
@@ -44,6 +45,12 @@ public interface IBudgetProfileRepository
     Task ArchivePeriodAsync(Guid id, CancellationToken ct);
 
     Task SetPeriodNeedsReviewAsync(Guid id, bool value, CancellationToken ct);
+
+    /// <summary>Moves a period's boundaries; used when a paycheck closes an open period early or pulls its start back.</summary>
+    Task UpdatePeriodDatesAsync(Guid id, DateOnly start, DateOnly end, bool endConfirmed, CancellationToken ct);
+
+    /// <summary>Every budget that cuts its periods by paydays — the realign job's worklist.</summary>
+    Task<List<Guid>> ListPaydaysProfileIdsAsync(CancellationToken ct);
 
     /// <summary>Profile ids whose latest period ends on or before cutoff — the cycle-budgets job's daily pick list.</summary>
     Task<List<Guid>> ListProfileIdsWithExpiredPeriodAsync(DateOnly cutoff, CancellationToken ct);
@@ -81,6 +88,9 @@ public interface IBudgetProfileRepository
     Task<IncomeSource> AddIncomeSourceAsync(IncomeSource source, CancellationToken ct);
     Task<IncomeSource> UpdateIncomeSourceAsync(IncomeSource source, CancellationToken ct);
     Task DeleteIncomeSourceAsync(int id, Guid profileId, CancellationToken ct);
+
+    /// <summary>Clears StartsPeriod on the person's other current sources — at most one pay day starts the budget.</summary>
+    Task ClearStartsPeriodAsync(Guid profileId, int personId, int exceptSourceId, CancellationToken ct);
 
     /// <summary>Caps a superseded schedule version when updateIncomeSource forks a new one.</summary>
     Task SetIncomeSourceEffectiveToAsync(int id, DateOnly effectiveTo, CancellationToken ct);

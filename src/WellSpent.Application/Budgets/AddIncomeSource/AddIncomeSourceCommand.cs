@@ -9,7 +9,7 @@ namespace WellSpent.Application.Budgets.AddIncomeSource;
 public sealed record AddIncomeSourceCommand(
     Guid UserId, Guid BudgetProfileId, string Name, string IncomeType, Money DefaultAmount,
     bool Recurring, int? BudgetPersonId, string PaymentFrequency, bool BeforeTax,
-    DateOnly? AnchorDate = null, int EarlyArrivalToleranceDays = 0, bool AdjustForWeekends = true)
+    DateOnly? AnchorDate = null, int EarlyArrivalToleranceDays = 0, bool AdjustForWeekends = true, bool StartsPeriod = false)
     : IRequest<IncomeSourceDto>;
 
 public sealed class AddIncomeSourceCommandHandler(
@@ -45,10 +45,20 @@ public sealed class AddIncomeSourceCommandHandler(
             AnchorDate = request.AnchorDate,
             EarlyArrivalToleranceDays = request.EarlyArrivalToleranceDays,
             AdjustForWeekends = request.AdjustForWeekends,
+            StartsPeriod = request.StartsPeriod,
         }, ct);
+
+        await ClearOtherStarters(profiles, request.BudgetProfileId, source, ct);
 
         await taxReserve.RecalculateAsync(request.BudgetProfileId, ct);
 
         return IncomeSourceMapping.ToDto(source);
+    }
+
+    /// <summary>At most one pay day per person starts the budget: the newest flag wins.</summary>
+    internal static async Task ClearOtherStarters(IBudgetProfileRepository profiles, Guid profileId, IncomeSource source, CancellationToken ct)
+    {
+        if (source.StartsPeriod && source.BudgetPersonId is { } personId)
+            await profiles.ClearStartsPeriodAsync(profileId, personId, source.Id, ct);
     }
 }

@@ -9,7 +9,7 @@ namespace WellSpent.Application.Budgets.UpdateIncomeSource;
 public sealed record UpdateIncomeSourceCommand(
     Guid UserId, int Id, Guid BudgetProfileId, string Name, string IncomeType, Money DefaultAmount,
     bool Recurring, int? BudgetPersonId, string PaymentFrequency, bool BeforeTax,
-    DateOnly? AnchorDate = null, int EarlyArrivalToleranceDays = 0, bool AdjustForWeekends = true)
+    DateOnly? AnchorDate = null, int EarlyArrivalToleranceDays = 0, bool AdjustForWeekends = true, bool StartsPeriod = false)
     : IRequest<IncomeSourceDto>;
 
 /// <summary>
@@ -71,11 +71,13 @@ public sealed class UpdateIncomeSourceCommandHandler(
                 AnchorDate = request.AnchorDate,
                 EarlyArrivalToleranceDays = request.EarlyArrivalToleranceDays,
                 AdjustForWeekends = request.AdjustForWeekends,
+                StartsPeriod = request.StartsPeriod,
                 EffectiveFrom = predictedNextStart,
                 EffectiveTo = null,
             }, ct);
         }
 
+        await AddIncomeSource.AddIncomeSourceCommandHandler.ClearOtherStarters(profiles, request.BudgetProfileId, source, ct);
         await taxReserve.RecalculateAsync(request.BudgetProfileId, ct);
 
         return IncomeSourceMapping.ToDto(source);
@@ -96,5 +98,6 @@ public sealed class UpdateIncomeSourceCommandHandler(
             AnchorDate = request.AnchorDate,
             EarlyArrivalToleranceDays = request.EarlyArrivalToleranceDays,
             AdjustForWeekends = request.AdjustForWeekends,
+            StartsPeriod = request.StartsPeriod,
         }, ct);
 }

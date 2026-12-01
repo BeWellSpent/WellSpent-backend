@@ -18,6 +18,7 @@ public sealed class BudgetPeriodEntityConfiguration : IEntityTypeConfiguration<B
         b.Property(x => x.EndDate).HasColumnName("end_date");
         b.Property(x => x.IsArchived).HasColumnName("is_archived");
         b.Property(x => x.NeedsReview).HasColumnName("needs_review");
+        b.Property(x => x.EndConfirmed).HasColumnName("end_confirmed");
         b.Property(x => x.CreatedAt).HasColumnName("created_at")
             .HasDefaultValueSql("NOW()").ValueGeneratedOnAdd();
     }

@@ -5,6 +5,7 @@ using WellSpent.Application.Abstractions;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Notifications;
+using WellSpent.Application.Tests.Budgets;
 using WellSpent.Application.Transactions.CreateTransaction;
 using WellSpent.Application.Transactions.DeleteTransaction;
 using WellSpent.Application.Transactions.ListTransactions;
@@ -35,7 +36,8 @@ public sealed class TransactionHandlerTests
         Options.Create(new AuthOptions()), NullLogger<NotificationDispatcher>.Instance);
 
     private CreateTransactionCommandHandler CreateCreateHandler() => new(
-        Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications, NullLogger<CreateTransactionCommandHandler>.Instance);
+        Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications,
+        PaycheckTriggerFactory.Create(_profiles, _transactions, _fixedExpenses, _users), NullLogger<CreateTransactionCommandHandler>.Instance);
 
     private UpdateTransactionCommandHandler CreateUpdateHandler() => new(
         Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications, NullLogger<UpdateTransactionCommandHandler>.Instance);
