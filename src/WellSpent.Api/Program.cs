@@ -1,7 +1,6 @@
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
@@ -129,27 +128,6 @@ try
     var app = builder.Build();
     var buildMs = phase.ElapsedMilliseconds;
 
-    // Pays the first-request costs (EF model build, Npgsql connect/TLS, waking Neon) before Kestrel listens, on start-up
-    // CPU boost, so the first real request finds them done. It must finish before ready: Cloud Run freezes an idle
-    // instance's CPU afterwards, which starved a fire-and-forget version into a 2-minute timeout. Never fatal.
-    var warmup = Task.Run(async () =>
-    {
-        var warm = System.Diagnostics.Stopwatch.StartNew();
-        try
-        {
-            using var scope = app.Services.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<WellSpentDbContext>();
-            _ = db.Model;
-            var modelMs = warm.ElapsedMilliseconds;
-            await db.Database.ExecuteSqlRawAsync("SELECT 1");
-            app.Logger.LogInformation("startup.warmup ok model_ms={ModelMs} total_ms={TotalMs}", modelMs, warm.ElapsedMilliseconds);
-        }
-        catch (Exception ex)
-        {
-            app.Logger.LogWarning(ex, "startup.warmup failed after_ms={ElapsedMs}", warm.ElapsedMilliseconds);
-        }
-    });
-
     // Cold-start timing for Cloud Run logs: where start-up went, and how the first few requests fared.
     long mapMs = 0, runCalledMs = 0;
     app.Lifetime.ApplicationStarted.Register(() =>
@@ -207,15 +185,6 @@ try
     mapMs = phase.ElapsedMilliseconds;
 
     // ready minus this is Kestrel binding plus hosted-service start.
-    try
-    {
-        await warmup.WaitAsync(TimeSpan.FromSeconds(15));
-    }
-    catch (TimeoutException)
-    {
-        app.Logger.LogWarning("startup.warmup still running after 15s, starting without it");
-    }
-
     runCalledMs = (long)(DateTime.UtcNow - processStarted).TotalMilliseconds;
     app.Run();
 }

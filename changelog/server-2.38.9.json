@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.9",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Behind the scenes: start-up timing is logged in more detail.", "es": "Detrás de escena: el tiempo de arranque se registra con más detalle." } }
+  ]
+}

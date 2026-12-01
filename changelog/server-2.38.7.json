@@ -1,7 +1,0 @@
-{
-  "component": "server",
-  "version": "2.38.7",
-  "items": [
-    { "changeType": "changed", "summary": { "en": "The app should open faster after the server has been idle: it now prepares its database connection while starting up.", "es": "La app debería abrir más rápido cuando el servidor estuvo inactivo: ahora prepara la conexión a la base de datos mientras arranca." } }
-  ]
-}
