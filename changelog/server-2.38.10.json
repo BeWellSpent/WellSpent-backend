@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.10",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Older budget periods that were cut a day or two away from your real paydays now line up with them, so each period shows its own paychecks.", "es": "Los períodos de presupuesto anteriores que estaban desfasados uno o dos días respecto a tus días de pago reales ahora coinciden, y cada período muestra sus propios pagos." } }
+  ]
+}

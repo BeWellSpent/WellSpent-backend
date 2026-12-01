@@ -6,6 +6,7 @@ using WellSpent.Application.Budgets;
 using WellSpent.Application.Configuration;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
+using WellSpent.Domain.Exceptions;
 using WellSpent.Infrastructure;
 using WellSpent.Infrastructure.Configuration;
 
@@ -16,6 +17,7 @@ using WellSpent.Infrastructure.Configuration;
 //
 //   dotnet run --project src/WellSpent.Jobs.RealignPaydayPeriods -- [--profile=<guid>] [--apply]
 //   ... -- --pair-transfers --profile=<guid> [--apply]   marks matching transfer legs between own accounts as own_transfer (flow only)
+//   ... -- --audit-boundaries [--profile=<guid>] [--apply]   every period boundary against its real paychecks; --apply moves the wrong ones (nothing lost, per-budget rollback)
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
@@ -44,6 +46,100 @@ if (only is not null) profileIds = profileIds.Where(id => id.ToString() == only)
 
 Console.WriteLine($"mode={(apply ? "APPLY" : "DRY RUN")} paydays_profiles={profileIds.Count}");
 var failed = 0;
+
+if (args.Contains("--audit-boundaries"))
+{
+    foreach (var profileId in profileIds)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
+        var transactions = sp.GetRequiredService<ITransactionRepository>();
+        var trigger = sp.GetRequiredService<PaycheckPeriodTrigger>();
+        var db = sp.GetRequiredService<WellSpentDbContext>();
+        try
+        {
+            var profile = await profiles.GetByIdAsync(profileId, CancellationToken.None);
+            var sources = await profiles.ListIncomeSourcesAsync(profileId, CancellationToken.None) ?? [];
+            var periods = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).OrderBy(p => p.StartDate).ToList();
+            var personByMethod = new Dictionary<Guid, int?>();
+            Task<List<Transaction>> Load(BudgetPeriod p) => transactions.ListTransactionsAsync(p.Id, null, null, null, CancellationToken.None).ContinueWith(t => (t.Result ?? []).ToList());
+
+            async Task<Dictionary<Guid, decimal>> Snapshot()
+            {
+                var all = new Dictionary<Guid, decimal>();
+                foreach (var p in await profiles.ListPeriodsAsync(profileId, CancellationToken.None))
+                    foreach (var t in await Load(p)) all[t.Id] = t.Amount;
+                return all;
+            }
+
+            var before = await Snapshot();
+            await using var dbTx = apply ? await db.Database.BeginTransactionAsync() : null;
+            Console.WriteLine($"{profileId}: {periods.Count} periods");
+            var effectiveStart = periods.Count > 0 ? periods[0].StartDate : default;
+            var deletedIds = new HashSet<Guid>();
+            var changes = 0;
+            for (var i = 0; i + 1 < periods.Count; i++)
+            {
+                var (prev, next) = (periods[i], periods[i + 1]);
+                var inWindow = (await Load(prev)).Concat(await Load(next));
+                DateOnly? best = null; string bestName = ""; decimal bestAmount = 0;
+                foreach (var d in inWindow.Where(t => t.Flow == TransactionFlow.Income && !t.IsExcluded && t.Date is not null && t.PaymentMethodId is not null).OrderBy(t => t.Date))
+                {
+                    var date = d.Date!.Value;
+                    if (Math.Abs(date.DayNumber - next.StartDate.DayNumber) > 10) continue;
+                    if (!personByMethod.TryGetValue(d.PaymentMethodId!.Value, out var person))
+                    {
+                        try { person = await profiles.GetPaymentMethodBudgetPersonIdAsync(d.PaymentMethodId!.Value, CancellationToken.None); } catch (NotFoundException) { person = null; }
+                        personByMethod[d.PaymentMethodId!.Value] = person;
+                    }
+                    if (person is null) continue;
+                    var mine = sources.Where(x => x.BudgetPersonId == person).ToList();
+                    if (!IncomePeriodDates.QualifiesAsStartingPaycheck(mine, date, Math.Abs(d.Amount), effectiveStart, profile.Cycle)) continue;
+                    best = date; bestName = d.Name ?? ""; bestAmount = d.Amount; break;
+                }
+
+                var label = $"  {prev.StartDate:yyyy-MM-dd}..{prev.EndDate:yyyy-MM-dd} | {next.StartDate:yyyy-MM-dd}..{next.EndDate:yyyy-MM-dd}";
+                if (best is null) { Console.WriteLine($"{label}  no qualifying paycheck near the boundary (left as is)"); effectiveStart = next.StartDate; continue; }
+                if (best == next.StartDate) { Console.WriteLine($"{label}  boundary {next.StartDate:yyyy-MM-dd} ok"); effectiveStart = next.StartDate; continue; }
+
+                var outcome = await trigger.RealignBoundaryAsync(prev, next, best.Value, dryRun: !apply, CancellationToken.None);
+                Console.WriteLine($"{label}  boundary {next.StartDate:yyyy-MM-dd} -> {best:yyyy-MM-dd} via {bestName[..Math.Min(bestName.Length, 18)]} {bestAmount}: {outcome.Result} moved={outcome.Moved} deleted_duplicates={outcome.DeletedDuplicates} kept={outcome.KeptOverridden}");
+                foreach (var id in outcome.Deleted) { deletedIds.Add(id); Console.WriteLine($"      duplicate unpaid bill removed: {id}"); }
+                changes++;
+                if (apply)
+                {
+                    prev.EndDate = best.Value.AddDays(-1);
+                    next.StartDate = best.Value;
+                }
+                effectiveStart = best.Value;
+            }
+
+            if (!apply || changes == 0) continue;
+            var after = await Snapshot();
+            var lost = before.Keys.Where(id => !after.ContainsKey(id) && !deletedIds.Contains(id)).ToList();
+            var changed = before.Where(kv => after.TryGetValue(kv.Key, out var amount) && amount != kv.Value).Select(kv => kv.Key).ToList();
+            var added = after.Keys.Where(id => !before.ContainsKey(id)).ToList();
+            var keptSumOk = before.Where(kv => !deletedIds.Contains(kv.Key)).Sum(kv => kv.Value) == after.Where(kv => before.ContainsKey(kv.Key)).Sum(kv => kv.Value);
+            if (lost.Count > 0 || changed.Count > 0 || added.Count > 0 || !keptSumOk)
+            {
+                await dbTx!.RollbackAsync();
+                failed++;
+                Console.Error.WriteLine($"{profileId}: ROLLED BACK — lost={lost.Count} changed={changed.Count} added={added.Count} kept_sum_ok={keptSumOk}");
+                continue;
+            }
+            await dbTx!.CommitAsync();
+            Console.WriteLine($"{profileId}: committed — {before.Count} transactions before, {after.Count} after, {deletedIds.Count} duplicates removed as logged, same total on every kept transaction");
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            logger.LogError(ex, "realign.audit_profile_failed profile_id={ProfileId}", profileId);
+            Console.Error.WriteLine($"{profileId}: failed — nothing written");
+        }
+    }
+    return failed == 0 ? 0 : 1;
+}
 
 if (pairTransfers)
 {
