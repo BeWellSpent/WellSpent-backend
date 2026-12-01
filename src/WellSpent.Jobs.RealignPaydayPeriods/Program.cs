@@ -89,17 +89,19 @@ foreach (var profileId in profileIds)
         var deleted = applied.Deleted.ToHashSet();
         var lost = before.Keys.Where(id => !after.ContainsKey(id) && !deleted.Contains(id)).ToList();
         var changed = before.Where(kv => after.TryGetValue(kv.Key, out var amount) && amount != kv.Value).Select(kv => kv.Key).ToList();
-        var countOk = after.Count == before.Count - deleted.Count;
-        var sumOk = after.Values.Sum() == before.Where(kv => !deleted.Contains(kv.Key)).Sum(kv => kv.Value);
-        if (lost.Count > 0 || changed.Count > 0 || !countOk || !sumOk)
+        // Bills for days a period gained when its end moved out are new rows, never replacements: every pre-existing
+        // transaction must survive unchanged, and only the logged deletes may disappear.
+        var added = after.Keys.Where(id => !before.ContainsKey(id)).ToList();
+        var keptSumOk = before.Where(kv => !deleted.Contains(kv.Key)).Sum(kv => kv.Value) == after.Where(kv => before.ContainsKey(kv.Key)).Sum(kv => kv.Value);
+        if (lost.Count > 0 || changed.Count > 0 || !keptSumOk)
         {
             await dbTx!.RollbackAsync();
             failed++;
-            Console.Error.WriteLine($"{profileId}: ROLLED BACK — lost={lost.Count} changed={changed.Count} count_ok={countOk} sum_ok={sumOk}");
+            Console.Error.WriteLine($"{profileId}: ROLLED BACK — lost={lost.Count} changed={changed.Count} kept_sum_ok={keptSumOk}");
             continue;
         }
         await dbTx!.CommitAsync();
-        Console.WriteLine($"{profileId}: committed — {before.Count} transactions before, {after.Count} after, sums match");
+        Console.WriteLine($"{profileId}: committed — {before.Count} transactions before, {after.Count - added.Count} of them kept, {deleted.Count} removed as logged, {added.Count} new bills for days the period gained (sum {added.Sum(id => after[id])})");
     }
     catch (Exception ex)
     {
