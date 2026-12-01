@@ -51,4 +51,19 @@ public sealed class FlowTotalsTests
         ]);
         Assert.Equal(10m, totals.Spent.ToDecimal());
     }
+
+    [Fact]
+    public void Compute_OwnTransfers_AreCountedOnce_AndNeverInMoneyInOrOut()
+    {
+        var totals = FlowTotals.Compute([
+            Tx(84.20m, TransactionFlow.Spend),
+            Tx(500m, TransactionFlow.OwnTransfer),   // out of checking
+            Tx(-500m, TransactionFlow.OwnTransfer),  // into savings
+            Tx(-250m, TransactionFlow.OwnTransfer),  // a half-seen move
+        ]);
+
+        Assert.Equal(750m, totals.OwnTransfers!.Value.ToDecimal()); // the larger side: 500 + 250 in, 500 out
+        Assert.Equal(84.20m, totals.MoneyOut.ToDecimal());
+        Assert.Equal(0m, totals.MoneyIn.ToDecimal());
+    }
 }

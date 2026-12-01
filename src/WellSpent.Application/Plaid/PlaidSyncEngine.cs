@@ -6,6 +6,7 @@ using WellSpent.Application.Configuration;
 using WellSpent.Application.FixedExpenses;
 using WellSpent.Application.Notifications;
 using WellSpent.Application.TransactionReviews;
+using WellSpent.Application.Transactions;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -24,6 +25,7 @@ public sealed class PlaidSyncEngine(
     ICryptoService crypto,
     NotificationDispatcher notifications,
     PaycheckPeriodTrigger paycheckTrigger,
+    OwnTransferPairer transferPairer,
     IOptions<AuthOptions> options,
     ILogger<PlaidSyncEngine> logger)
 {
@@ -307,6 +309,18 @@ public sealed class PlaidSyncEngine(
                 item.Id, tx.Name, tx.Date, tx.Amount, CategoryLogValue(categoryKey, categoryId));
             importedAdded++;
             if (flow == TransactionFlow.Income) incomeDeposits.Add(inserted);
+            if (flow == TransactionFlow.Transfer && options.Value.OwnTransferPairingEnabled)
+            {
+                try
+                {
+                    await transferPairer.TryPairAsync(item.BudgetProfileId, inserted, ct);
+                }
+                catch (Exception ex)
+                {
+                    // Left a plain transfer, which counts as it did before.
+                    logger.LogError(ex, "plaid.sync_transfer_pairing_failed plaid_item_id={PlaidItemId} tx_id={TxId}", item.Id, inserted.Id);
+                }
+            }
 
             // Unconsumed = "newly available", counted in the per-account summary.
             var consumed = false;

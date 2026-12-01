@@ -12,6 +12,7 @@ public sealed class SpendFilterTests
     [InlineData(TransactionFlow.Transfer, false)] // transfers count, signed: a Zelle to the landlord is rent
     [InlineData(TransactionFlow.Income, true)]
     [InlineData(TransactionFlow.Payment, true)]
+    [InlineData(TransactionFlow.OwnTransfer, true)] // money moved between the person's own accounts is neither spending nor a refund
     public void IsNonSpendTransaction_ByFlow(string flow, bool nonSpend) =>
         Assert.Equal(nonSpend, SpendFilter.IsNonSpendTransaction(new Transaction { Amount = 10m, Flow = flow }));
 

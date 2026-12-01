@@ -14,6 +14,11 @@ public interface ITransactionRepository
     Task<List<Transaction>> ListTransactionsAsync(
         Guid budgetPeriodId, int? categoryId, int? transactionTypeId, int? focusedPersonId, CancellationToken ct);
 
+    /// <summary>Non-excluded `transfer` rows in the budget with exactly this amount, dated within [from, to] — the other leg of a move between own accounts.</summary>
+    Task<List<Transaction>> ListTransferCandidatesAsync(Guid budgetProfileId, decimal amount, DateOnly from, DateOnly to, CancellationToken ct);
+
+    Task SetFlowAsync(Guid transactionId, string flow, CancellationToken ct);
+
     Task<Transaction> CreateTransactionAsync(Transaction transaction, CancellationToken ct);
 
     /// <summary>Full replace of the editable fields (Name/Amount/PlannedAmount/Date/Category/PaymentMethod/Frequency/Type) — not BudgetPeriodId, RenewalDate, or any paid/excluded/Plaid/installment field.</summary>

@@ -28,6 +28,7 @@ services.Configure<AuthOptions>(o =>
     o.FrontendUrl = config.FrontendUrl;
     o.ResendFromEmail = config.ResendFromEmail;
     o.CaptchaEnforcementEnabled = config.CaptchaEnforcementEnabled;
+    o.OwnTransferPairingEnabled = config.OwnTransferPairingEnabled;
     o.EncryptionKey = config.EncryptionKey;
 });
 

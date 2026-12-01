@@ -195,6 +195,15 @@ public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionR
             select new MismatchedPeriodAssignmentRow(t.Id, t.Date, t.BudgetPeriodId, p == null ? (Guid?)null : p.BudgetProfileId)
         ).ToListAsync(ct);
 
+    public async Task<List<Transaction>> ListTransferCandidatesAsync(Guid budgetProfileId, decimal amount, DateOnly from, DateOnly to, CancellationToken ct) =>
+        await db.Transactions
+            .Where(t => t.Flow == TransactionFlow.Transfer && !t.IsExcluded && t.Amount == amount && t.Date >= from && t.Date <= to
+                && db.BudgetPeriods.Any(p => p.Id == t.BudgetPeriodId && p.BudgetProfileId == budgetProfileId))
+            .ToListAsync(ct);
+
+    public async Task SetFlowAsync(Guid transactionId, string flow, CancellationToken ct) =>
+        await db.Transactions.Where(t => t.Id == transactionId).ExecuteUpdateAsync(s => s.SetProperty(t => t.Flow, flow), ct);
+
     public async Task ReassignPeriodAsync(Guid transactionId, Guid budgetPeriodId, CancellationToken ct) =>
         await db.Transactions.Where(t => t.Id == transactionId)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.BudgetPeriodId, budgetPeriodId), ct);

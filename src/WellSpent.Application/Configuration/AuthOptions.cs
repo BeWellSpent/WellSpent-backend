@@ -15,4 +15,7 @@ public sealed class AuthOptions
     /// <summary>Off (dev only): addresses are marked verified instead of emailed a link.</summary>
     public bool EmailVerificationEnabled { get; set; } = true;
     public string EncryptionKey { get; set; } = "";
+
+    /// <summary>Off until the iOS build that understands the own_transfer flow has shipped: an older build cannot decode it.</summary>
+    public bool OwnTransferPairingEnabled { get; set; }
 }

@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "A new kind of transaction, \"Moved between my accounts\", is neutral in both directions: not spending, not income. Matching legs of a move between your own accounts can be paired automatically, and any transfer can be marked by hand.", "es": "Un nuevo tipo de transacción, \"Movido entre mis cuentas\", es neutral en ambos sentidos: ni gasto ni ingreso. Las partes que coinciden de un movimiento entre tus cuentas pueden emparejarse automáticamente, y cualquier transferencia puede marcarse a mano." } }
+  ]
+}
