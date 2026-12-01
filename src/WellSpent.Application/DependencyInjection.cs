@@ -27,6 +27,7 @@ public static class DependencyInjection
         services.AddScoped<Common.BudgetAccessGuard>();
         services.AddScoped<Budgets.TaxReserveRecalculator>();
         services.AddScoped<Budgets.PeriodPlanSnapshotter>();
+        services.AddScoped<Budgets.PaycheckPeriodTrigger>();
         services.AddScoped<Notifications.NotificationDispatcher>();
         services.AddScoped<Plaid.PlaidAccessGuard>();
         services.AddScoped<Plaid.PlaidPaymentMethodSync>();

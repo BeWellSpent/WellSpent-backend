@@ -23,6 +23,7 @@ using WellSpent.Application.Budgets.ListSavingsSources;
 using WellSpent.Application.Budgets.RemoveBudgetPerson;
 using WellSpent.Application.Budgets.RetriggerPeriodReview;
 using WellSpent.Application.Budgets.SetBudgetAutoUpdatePlannedAmount;
+using WellSpent.Application.Budgets.SetBudgetPeriodSettings;
 using WellSpent.Application.Budgets.SetBudgetCarryoverEnabled;
 using WellSpent.Application.Budgets.UpdateBudgetPerson;
 using WellSpent.Application.Budgets.UpdateBudgetPersonRole;
@@ -90,6 +91,12 @@ public static class BudgetEndpoints
         group.MapPut("/{id:guid}/auto-update-planned-amount", async (Guid id, EnabledRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
         {
             var profile = await sender.Send(new SetBudgetAutoUpdatePlannedAmountCommand(CurrentUser.GetId(ctx), id, body.Enabled), ct);
+            return Results.Ok(new { profile });
+        });
+
+        group.MapPut("/{id:guid}/period-settings", async (Guid id, PeriodSettingsRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        {
+            var profile = await sender.Send(new SetBudgetPeriodSettingsCommand(CurrentUser.GetId(ctx), id, body.PeriodMode, body.PeriodCloseDay), ct);
             return Results.Ok(new { profile });
         });
 
@@ -179,7 +186,7 @@ public static class BudgetEndpoints
             var source = await sender.Send(new AddIncomeSourceCommand(
                 CurrentUser.GetId(ctx), id, body.Name, body.IncomeType, body.DefaultAmount,
                 body.Recurring, body.BudgetPersonId, body.PaymentFrequency, body.BeforeTax,
-                body.AnchorDate, body.EarlyArrivalToleranceDays, body.AdjustForWeekends), ct);
+                body.AnchorDate, body.EarlyArrivalToleranceDays, body.AdjustForWeekends, body.StartsPeriod), ct);
             return Results.Ok(new { source });
         });
 
@@ -195,7 +202,7 @@ public static class BudgetEndpoints
             var source = await sender.Send(new UpdateIncomeSourceCommand(
                 CurrentUser.GetId(ctx), sourceId, id, body.Name, body.IncomeType, body.DefaultAmount,
                 body.Recurring, body.BudgetPersonId, body.PaymentFrequency, body.BeforeTax,
-                body.AnchorDate, body.EarlyArrivalToleranceDays, body.AdjustForWeekends), ct);
+                body.AnchorDate, body.EarlyArrivalToleranceDays, body.AdjustForWeekends, body.StartsPeriod), ct);
             return Results.Ok(new { source });
         });
 
@@ -353,6 +360,7 @@ public static class BudgetEndpoints
     private sealed record EnabledRequestBody(bool Enabled);
     private sealed record UpdatePersonRequestBody(string Color);
     private sealed record UpdateRoleRequestBody(string Role);
+    private sealed record PeriodSettingsRequestBody(string PeriodMode, int? PeriodCloseDay);
     private sealed record MyPreferencesRequestBody(string? PlanChartType, string? OverviewChartType);
     private sealed record NewPersonRequestBody(string UserName, Guid? UserId, string? Color);
     private sealed record AddBudgetPeopleRequestBody(List<NewPersonRequestBody> People);
@@ -360,7 +368,7 @@ public static class BudgetEndpoints
     private sealed record IncomeSourceRequestBody(
         string Name, string IncomeType, Money DefaultAmount, bool Recurring,
         int? BudgetPersonId, string PaymentFrequency, bool BeforeTax,
-        DateOnly? AnchorDate = null, int EarlyArrivalToleranceDays = 0, bool AdjustForWeekends = true);
+        DateOnly? AnchorDate = null, int EarlyArrivalToleranceDays = 0, bool AdjustForWeekends = true, bool StartsPeriod = false);
 
     private sealed record SavingsSourceRequestBody(string Name, Money Amount, Guid? PaymentMethodId, int[]? PaymentDays);
 

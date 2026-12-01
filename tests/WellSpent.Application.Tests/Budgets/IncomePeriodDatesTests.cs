@@ -108,23 +108,6 @@ public sealed class IncomePeriodDatesTests
         Assert.Equal((new DateOnly(2026, 10, 1), new DateOnly(2026, 10, 31)), p);
     }
 
-    [Fact]
-    public void ComputeNext_EarlyArrivalTolerance_PullsBothBoundariesEarlier_StaysContiguous()
-    {
-        var sources = new[]
-        {
-            Source("monthly", new DateOnly(2026, 1, 15), toleranceDays: 1),
-            Source("monthly", new DateOnly(2026, 1, 31), toleranceDays: 1),
-        };
-
-        var p1 = IncomePeriodDates.ComputeNext(sources, "monthly", new DateOnly(2026, 10, 29));
-        Assert.Equal((new DateOnly(2026, 10, 30), new DateOnly(2026, 11, 28)), p1);
-
-        var p2 = IncomePeriodDates.ComputeNext(sources, "monthly", p1.End);
-        Assert.Equal(p1.End.AddDays(1), p2.Start);
-        Assert.Equal((new DateOnly(2026, 11, 29), new DateOnly(2026, 12, 29)), p2);
-    }
-
     // ── NextPayDate: month-length / leap-year clamping (monthly) ───────────
 
     [Theory]
@@ -295,50 +278,6 @@ public sealed class IncomePeriodDatesTests
         var periods = new List<(DateOnly Start, DateOnly End)> { (new DateOnly(2026, 10, 31), new DateOnly(2026, 11, 29)) };
 
         Assert.Null(IncomePeriodDates.GetPeriodForDate(periods, new DateOnly(2026, 12, 1)));
-    }
-
-    // ── ResolveFundedDate: early-arrival tolerance ──────────────────────────
-
-    [Fact]
-    public void ResolveFundedDate_ExactlyAtToleranceBoundary_FundsScheduledDate()
-    {
-        var source = Source("monthly", new DateOnly(2026, 6, 15), toleranceDays: 3);
-
-        var result = IncomePeriodDates.ResolveFundedDate(source, new DateOnly(2026, 6, 12)); // 3 days early
-
-        Assert.Equal(new DateOnly(2026, 6, 15), result);
-    }
-
-    [Fact]
-    public void ResolveFundedDate_OneDayBeyondTolerance_FundsDepositDateUnchanged()
-    {
-        var source = Source("monthly", new DateOnly(2026, 6, 15), toleranceDays: 3);
-
-        var result = IncomePeriodDates.ResolveFundedDate(source, new DateOnly(2026, 6, 11)); // 4 days early
-
-        Assert.Equal(new DateOnly(2026, 6, 11), result);
-    }
-
-    [Fact]
-    public void ResolveFundedDate_DepositAfterScheduledDate_IsNormalNotEarlyArrival()
-    {
-        var source = Source("monthly", new DateOnly(2026, 6, 15), toleranceDays: 3);
-
-        // Deposit arrives the day after the 15th already passed -> scheduled rolls to next month's
-        // 15th, which is far beyond tolerance, so it funds on its own (late) deposit date.
-        var result = IncomePeriodDates.ResolveFundedDate(source, new DateOnly(2026, 6, 16));
-
-        Assert.Equal(new DateOnly(2026, 6, 16), result);
-    }
-
-    [Fact]
-    public void ResolveFundedDate_IrregularSource_AlwaysFundsOnDepositDate()
-    {
-        var source = Source("one_off", new DateOnly(2026, 6, 15), toleranceDays: 10);
-
-        var result = IncomePeriodDates.ResolveFundedDate(source, new DateOnly(2026, 6, 1));
-
-        Assert.Equal(new DateOnly(2026, 6, 1), result);
     }
 
     // ── AdjustForWeekends: monthly/yearly day-of-month landing on a weekend ─

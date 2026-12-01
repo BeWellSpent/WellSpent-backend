@@ -94,7 +94,7 @@ foreach (var id in profileIds)
         continue;
     }
 
-    logger.LogInformation("cycle-budgets.cycle_started profile_id={ProfileId} name={Name} cycle={Cycle}", id, profile.Name, profile.Cycle);
+    logger.LogInformation("cycle-budgets.cycle_started profile_id={ProfileId} name={Name} cycle={Cycle} period_mode={PeriodMode}", id, profile.Name, profile.Cycle, profile.PeriodMode);
 
     // A Plaid outage must not wedge a budget — cycling continues regardless of this outcome.
     ProfileSyncResult? syncResult = null;

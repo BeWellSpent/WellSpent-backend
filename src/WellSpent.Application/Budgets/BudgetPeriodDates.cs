@@ -19,8 +19,19 @@ public static class BudgetPeriodDates
             "weekly" => (start, start.AddDays(6)),
             "bi_weekly" => (start, start.AddDays(13)),
             "yearly" => (start, new DateOnly(start.Year, 12, 31)),
-            _ => (start, new DateOnly(start.Year, start.Month, 1).AddMonths(1).AddDays(-1)),
+            _ => (start, MonthEnd(start)),
         };
+    }
+
+    /// <summary>
+    /// Last day of the month, unless fewer than 15 days of it remain on a mid-month start (the
+    /// transition off a paydays budget), in which case the period runs to the end of the next month
+    /// so a 2-day period never appears.
+    /// </summary>
+    private static DateOnly MonthEnd(DateOnly start)
+    {
+        var end = new DateOnly(start.Year, start.Month, 1).AddMonths(1).AddDays(-1);
+        return start.Day != 1 && end.DayNumber - start.DayNumber + 1 < 15 ? end.AddDays(1).AddMonths(1).AddDays(-1) : end;
     }
 
     /// <summary>

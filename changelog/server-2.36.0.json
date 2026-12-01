@@ -1,0 +1,9 @@
+{
+  "component": "server",
+  "version": "2.36.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "A budget can follow your paydays: the period stays open until the first real starting paycheck arrives, or a close-by day you choose, whichever comes first. Or keep calendar months.", "es": "Un presupuesto puede seguir tus pagos: el período queda abierto hasta que llega el primer pago real que lo inicia, o un día límite que elijas, lo que ocurra primero. O mantén los meses calendario." } },
+    { "changeType": "changed", "summary": { "en": "Early-arrival tolerance is retired. Anything dated after a period's new start moves into it when a paycheck closes the period, and nothing is lost.", "es": "La tolerancia de llegada anticipada se retira. Todo lo fechado después del nuevo inicio pasa al período cuando un pago lo cierra, y no se pierde nada." } },
+    { "changeType": "fixed", "summary": { "en": "Savings transfers are dated inside the period even when it spans two months.", "es": "Las transferencias de ahorro se fechan dentro del período aunque abarque dos meses." } }
+  ]
+}

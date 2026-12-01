@@ -318,7 +318,7 @@ public sealed class BudgetPeriodRolloverTests
     [Fact]
     public async Task RegularIncomeSource_NextPeriod_UsesIncomeDefinedBoundaryNotCalendar()
     {
-        var profile = new BudgetProfile { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Name = "x", Cycle = "monthly" };
+        var profile = new BudgetProfile { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Name = "x", Cycle = "monthly", PeriodMode = "paydays" };
         var ended = new BudgetPeriod
         {
             Id = Guid.NewGuid(), BudgetProfileId = profile.Id,
@@ -345,7 +345,7 @@ public sealed class BudgetPeriodRolloverTests
         // The boundary being computed here (prevEnd = Oct 30) falls under the old version —
         // passing the full unfiltered history (not just the "current" row) is what lets the
         // calculator's own point-in-time check resolve that correctly.
-        var profile = new BudgetProfile { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Name = "x", Cycle = "monthly" };
+        var profile = new BudgetProfile { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Name = "x", Cycle = "monthly", PeriodMode = "paydays" };
         var ended = new BudgetPeriod
         {
             Id = Guid.NewGuid(), BudgetProfileId = profile.Id,

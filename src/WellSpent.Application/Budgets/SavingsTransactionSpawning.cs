@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using WellSpent.Application.FixedExpenses;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 
@@ -23,10 +24,14 @@ public static class SavingsTransactionSpawning
 
         var txFrequencyId = FrequencyToTransactionFrequencyId.GetValueOrDefault(source.Frequency, 4);
         var perDayAmount = source.PaymentDays.Length > 1 ? source.Amount / source.PaymentDays.Length : source.Amount;
-        var lastDay = DateTime.DaysInMonth(period.StartDate.Year, period.StartDate.Month);
 
         foreach (var day in source.PaymentDays)
         {
+            if (DateInPeriod(day, period.StartDate, period.EndDate) is not { } date)
+            {
+                logger.LogWarning("savings.payment_day_outside_period savings_source_id={SavingsSourceId} period_id={PeriodId} day={Day}", source.Id, period.Id, day);
+                continue;
+            }
             try
             {
                 await transactions.CreateTransactionAsync(new Transaction
@@ -34,7 +39,7 @@ public static class SavingsTransactionSpawning
                     Name = source.Name,
                     Amount = perDayAmount,
                     PlannedAmount = perDayAmount,
-                    Date = new DateOnly(period.StartDate.Year, period.StartDate.Month, Math.Min(day, lastDay)),
+                    Date = date,
                     BudgetPeriodId = period.Id,
                     CategoryId = savingsCategoryId,
                     PaymentMethodId = source.PaymentMethodId,
@@ -47,6 +52,17 @@ public static class SavingsTransactionSpawning
                 logger.LogError(ex, "savings.create_transaction_failed savings_source_id={SavingsSourceId} period_id={PeriodId} day={Day}", source.Id, period.Id, day);
             }
         }
+    }
+
+    /// <summary>The date in [start, end] (end inclusive) that falls on `day` of a month, clamped to that month's length — a period can span two months.</summary>
+    public static DateOnly? DateInPeriod(int day, DateOnly start, DateOnly end)
+    {
+        for (var month = new DateOnly(start.Year, start.Month, 1); month <= end; month = month.AddMonths(1))
+        {
+            var date = FixedExpenseScheduling.DateInMonth(day, month);
+            if (date >= start && date <= end) return date;
+        }
+        return null;
     }
 
     /// <summary>No-op when the source has no payment method — matches Go's `if old.PaymentMethodID != nil` guard (a method-less source has no auto-created transactions to find).</summary>

@@ -11,7 +11,8 @@ public static class BudgetPeriodRollover
 {
     public static async Task<BudgetPeriod> CreateNextPeriodAsync(
         IBudgetProfileRepository profiles, ITransactionRepository transactions, IFixedExpenseRepository fixedExpenses,
-        TaxReserveRecalculator taxReserve, PeriodPlanSnapshotter snapshotter, ILogger logger, BudgetProfile profile, CancellationToken ct)
+        TaxReserveRecalculator taxReserve, PeriodPlanSnapshotter snapshotter, ILogger logger, BudgetProfile profile, CancellationToken ct,
+        Func<BudgetPeriod, Task>? rehome = null)
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         BudgetPeriod? latest = null;
@@ -33,7 +34,9 @@ public static class BudgetPeriodRollover
         DateOnly start, end;
         if (latest is null)
         {
-            (start, end) = IncomePeriodDates.ComputeFirst(sources, profile.Cycle, today);
+            (start, end) = profile.IsPaydays
+                ? IncomePeriodDates.ComputeFirst(sources, profile.Cycle, today, profile.PeriodCloseDay)
+                : BudgetPeriodDates.ComputeFirst(profile.Cycle, today);
         }
         else if (latest.EndDate >= today)
         {
@@ -42,9 +45,12 @@ public static class BudgetPeriodRollover
         }
         else
         {
-            // Before anything below changes the plan (ended payment plans deactivate).
-            await snapshotter.SnapshotAsync(latest, ct);
-            (start, end) = IncomePeriodDates.ComputeNext(sources, profile.Cycle, latest.EndDate);
+            // Before anything below changes the plan (ended payment plans deactivate). An early close
+            // snapshots after its transactions are re-homed, so the plan matches what the period kept.
+            if (rehome is null) await snapshotter.SnapshotAsync(latest, ct);
+            (start, end) = profile.IsPaydays
+                ? IncomePeriodDates.ComputeNext(sources, profile.Cycle, latest.EndDate, profile.PeriodCloseDay)
+                : BudgetPeriodDates.ComputeNext(profile.Cycle, latest.EndDate);
         }
 
         var period = await profiles.CreatePeriodAsync(new BudgetPeriod
@@ -53,7 +59,21 @@ public static class BudgetPeriodRollover
             StartDate = start,
             EndDate = end,
             NeedsReview = latest is not null,
+            EndConfirmed = !profile.IsPaydays,
         }, ct);
+
+        if (latest is { EndConfirmed: false })
+        {
+            // The close-by day arrived with no qualifying paycheck: the expected end becomes the real one.
+            await profiles.UpdatePeriodDatesAsync(latest.Id, latest.StartDate, latest.EndDate, true, ct);
+        }
+
+        if (rehome is not null && latest is not null)
+        {
+            // Before the bills below spawn, so they see what moved and skip those dates.
+            await rehome(period);
+            await snapshotter.SnapshotAsync(latest, ct);
+        }
 
         if (latest is not null)
         {
@@ -110,9 +130,34 @@ public static class BudgetPeriodRollover
             logger.LogError(ex, "period_rollover.tax_reserve_recalc_failed profile_id={ProfileId}", profile.Id);
         }
 
-        // Spawn fixed-expense transactions for the new period — only for expenses
-        // whose due date falls inside it (periods can span two months). WEEK-unit
-        // expenses use a separate per-date path since a period can hold several.
+        await SpawnFixedExpensesAsync(profiles, transactions, fixedExpenses, logger, profile, period.Id, start, end, ct);
+
+        // Spawn savings-source transactions for the new period.
+        var savingsSources = await profiles.ListSavingsSourcesAsync(profile.Id, ct);
+        foreach (var src in savingsSources.Where(s => s.PaymentMethodId is not null && s.PaymentDays.Length > 0))
+        {
+            await SavingsTransactionSpawning.SpawnAsync(profiles, transactions, logger, profile.Id, src, ct);
+        }
+
+        if (latest is not null)
+        {
+            await PeriodCarryover.ApplyAsync(profiles, transactions, logger, profile, latest, period, ct);
+        }
+
+        // HOOK: period-created notification.
+
+        return period;
+    }
+
+    /// <summary>
+    /// Spawns the fixed-expense bills due inside [start, end] into `periodId`, skipping any whose date already has one — only
+    /// expenses whose due date falls inside the range (periods can span two months). WEEK-unit expenses use a separate per-date
+    /// path since a period can hold several. Also used to fill in days a period gained when its end moved out.
+    /// </summary>
+    public static async Task SpawnFixedExpensesAsync(
+        IBudgetProfileRepository profiles, ITransactionRepository transactions, IFixedExpenseRepository fixedExpenses,
+        ILogger logger, BudgetProfile profile, Guid periodId, DateOnly start, DateOnly end, CancellationToken ct)
+    {
         var activePaymentMethodIds = await ActivePaymentMethodIdsAsync(transactions, profile.Id, logger, ct);
         List<Domain.Entities.FixedExpense> activeFixedExpenses;
         try
@@ -137,7 +182,7 @@ public static class BudgetPeriodRollover
                 if (FixedExpenseScheduling.IsWeekUnit(fe))
                 {
                     await FixedExpenseSpawning.SpawnWeeklyOccurrencesAsync(
-                        transactions, fixedExpenses, fe, period.Id, start, end, activePaymentMethodIds, ct);
+                        transactions, fixedExpenses, fe, periodId, start, end, activePaymentMethodIds, ct);
                     continue;
                 }
                 if (FixedExpenseScheduling.DueDateInPeriod(fe, start, end) is not { } dueDate) continue;
@@ -149,7 +194,7 @@ public static class BudgetPeriodRollover
                     Amount = fe.PlannedAmount,
                     PlannedAmount = fe.PlannedAmount,
                     Date = dueDate,
-                    BudgetPeriodId = period.Id,
+                    BudgetPeriodId = periodId,
                     CategoryId = fe.CategoryId,
                     PaymentMethodId = FixedExpenseSpawning.LivePaymentMethod(fe.PaymentMethodId, activePaymentMethodIds),
                     TransactionTypeId = 1,
@@ -160,25 +205,9 @@ public static class BudgetPeriodRollover
             catch (Exception ex)
             {
                 // A bill the user owes this period simply never appears.
-                logger.LogError(ex, "period_rollover.fixed_expense_spawn_failed fixed_expense_id={FixedExpenseId} period_id={PeriodId}", fe.Id, period.Id);
+                logger.LogError(ex, "period_rollover.fixed_expense_spawn_failed fixed_expense_id={FixedExpenseId} period_id={PeriodId}", fe.Id, periodId);
             }
         }
-
-        // Spawn savings-source transactions for the new period.
-        var savingsSources = await profiles.ListSavingsSourcesAsync(profile.Id, ct);
-        foreach (var src in savingsSources.Where(s => s.PaymentMethodId is not null && s.PaymentDays.Length > 0))
-        {
-            await SavingsTransactionSpawning.SpawnAsync(profiles, transactions, logger, profile.Id, src, ct);
-        }
-
-        if (latest is not null)
-        {
-            await PeriodCarryover.ApplyAsync(profiles, transactions, logger, profile, latest, period, ct);
-        }
-
-        // HOOK: period-created notification.
-
-        return period;
     }
 
     /// <summary>Payment methods a spawned bill may be attributed to. Null on failure, which LivePaymentMethod reads as "don't second-guess the template" — losing attribution on every bill in a period because one lookup failed would be worse than the problem this guards against.</summary>

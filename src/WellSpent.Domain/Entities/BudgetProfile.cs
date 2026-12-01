@@ -14,5 +14,13 @@ public sealed class BudgetProfile
 
     public bool CarryoverEnabled { get; set; }
     public bool AutoUpdatePlannedAmount { get; set; } = true;
+
+    /// <summary>"calendar" (1st to last day of the month) or "paydays" (open until a qualifying paycheck or the close-by day).</summary>
+    public string PeriodMode { get; set; } = "calendar";
+
+    /// <summary>Paydays + monthly only: the latest day of the month a new period can start (31 = last day).</summary>
+    public int? PeriodCloseDay { get; set; }
+
+    public bool IsPaydays => PeriodMode == "paydays";
     public DateTime CreatedAt { get; set; }
 }

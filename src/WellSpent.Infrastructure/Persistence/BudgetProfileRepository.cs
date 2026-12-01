@@ -92,6 +92,24 @@ public sealed class BudgetProfileRepository(WellSpentDbContext db) : IBudgetProf
         return source;
     }
 
+    public async Task<BudgetProfile> SetPeriodSettingsAsync(Guid id, string mode, int? closeDay, CancellationToken ct)
+    {
+        var profile = await GetByIdAsync(id, ct);
+        profile.PeriodMode = mode;
+        profile.PeriodCloseDay = closeDay;
+        await db.SaveChangesAsync(ct);
+        return profile;
+    }
+
+    public async Task UpdatePeriodDatesAsync(Guid id, DateOnly start, DateOnly end, bool endConfirmed, CancellationToken ct) =>
+        await db.BudgetPeriods.Where(p => p.Id == id).ExecuteUpdateAsync(
+            s => s.SetProperty(p => p.StartDate, start).SetProperty(p => p.EndDate, end).SetProperty(p => p.EndConfirmed, endConfirmed), ct);
+
+    public async Task ClearStartsPeriodAsync(Guid profileId, int personId, int exceptSourceId, CancellationToken ct) =>
+        await db.IncomeSources
+            .Where(s => s.BudgetProfileId == profileId && s.BudgetPersonId == personId && s.Id != exceptSourceId && s.EffectiveTo == null && s.StartsPeriod)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.StartsPeriod, false), ct);
+
     public async Task<IncomeSource> UpdateIncomeSourceAsync(IncomeSource source, CancellationToken ct)
     {
         var existing = await db.IncomeSources.FirstOrDefaultAsync(
@@ -107,6 +125,7 @@ public sealed class BudgetProfileRepository(WellSpentDbContext db) : IBudgetProf
         existing.AnchorDate = source.AnchorDate;
         existing.EarlyArrivalToleranceDays = source.EarlyArrivalToleranceDays;
         existing.AdjustForWeekends = source.AdjustForWeekends;
+        existing.StartsPeriod = source.StartsPeriod;
         await db.SaveChangesAsync(ct);
         return existing;
     }
@@ -267,6 +286,9 @@ public sealed class BudgetProfileRepository(WellSpentDbContext db) : IBudgetProf
     public async Task SetPeriodNeedsReviewAsync(Guid id, bool value, CancellationToken ct) =>
         await db.BudgetPeriods.Where(p => p.Id == id).ExecuteUpdateAsync(
             s => s.SetProperty(p => p.NeedsReview, value), ct);
+
+    public async Task<List<Guid>> ListPaydaysProfileIdsAsync(CancellationToken ct) =>
+        await db.BudgetProfiles.Where(p => p.PeriodMode == "paydays").Select(p => p.Id).ToListAsync(ct);
 
     public async Task<List<Guid>> ListProfileIdsWithExpiredPeriodAsync(DateOnly cutoff, CancellationToken ct) =>
         await db.BudgetPeriods

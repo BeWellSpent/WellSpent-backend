@@ -8,6 +8,7 @@ using WellSpent.Application.Notifications;
 using WellSpent.Application.TransactionReviews;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
+using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Application.Plaid;
 
@@ -22,6 +23,7 @@ public sealed class PlaidSyncEngine(
     IPlaidClient plaid,
     ICryptoService crypto,
     NotificationDispatcher notifications,
+    PaycheckPeriodTrigger paycheckTrigger,
     IOptions<AuthOptions> options,
     ILogger<PlaidSyncEngine> logger)
 {
@@ -181,11 +183,8 @@ public sealed class PlaidSyncEngine(
             aliasesByFe[fe.Id] = await reviews.ListAliasesAsync(fe.Id, ct);
         }
 
-        // Read once per item, not per transaction: used to resolve the *funded* period for an
-        // Income-categorized import (early-arriving payroll). Every other category is unaffected.
-        var regularIncomeSources = (await budgets.ListIncomeSourcesAsync(item.BudgetProfileId, ct) ?? [])
-            .Where(IncomePeriodDates.IsRegular)
-            .ToList();
+        // Income deposits imported this run; each may close an open paydays period once the loop is done.
+        var incomeDeposits = new List<Transaction>();
 
         var importedAdded = 0;
         var autoConfirmed = 0;
@@ -259,26 +258,13 @@ public sealed class PlaidSyncEngine(
                 accountName = "Unknown account";
             }
 
-            // Income-categorized deposits resolve to the period they *fund*, which may be
-            // earlier than the raw deposit date (early-arriving payroll). Every other
-            // category keeps resolving by the raw date, unchanged.
-            var effectiveDate = tx.Date;
-            if (flow == TransactionFlow.Income && regularIncomeSources.Count > 0)
+            var period = await budgets.GetPeriodByDateAsync(item.BudgetProfileId, tx.Date, ct);
+            // A paycheck dated after the open period's provisional end is filed in it, never skipped:
+            // the paycheck trigger below then closes the period and moves it to the one it starts.
+            if (period is null && flow == TransactionFlow.Income)
             {
-                var bestSource = PickBestIncomeSource(regularIncomeSources, paymentMethodPersonId, tx.Date);
-                if (bestSource is not null)
-                {
-                    effectiveDate = IncomePeriodDates.ResolveFundedDate(bestSource, tx.Date);
-                    if (effectiveDate != tx.Date)
-                    {
-                        logger.LogInformation(
-                            "plaid.sync_income_early_arrival plaid_item_id={PlaidItemId} name={Name} plaid_id={PlaidId} raw_date={RawDate} funded_date={FundedDate}",
-                            item.Id, tx.Name, tx.PlaidId, tx.Date, effectiveDate);
-                    }
-                }
+                period = await LatestPeriodEndingBeforeAsync(item.BudgetProfileId, tx.Date, ct);
             }
-
-            var period = await budgets.GetPeriodByDateAsync(item.BudgetProfileId, effectiveDate, ct);
             if (period is null)
             {
                 skippedNoPeriod++;
@@ -320,6 +306,7 @@ public sealed class PlaidSyncEngine(
             logger.LogInformation("plaid.sync_imported plaid_item_id={PlaidItemId} name={Name} date={Date} amount={Amount} category={Category}",
                 item.Id, tx.Name, tx.Date, tx.Amount, CategoryLogValue(categoryKey, categoryId));
             importedAdded++;
+            if (flow == TransactionFlow.Income) incomeDeposits.Add(inserted);
 
             // Unconsumed = "newly available", counted in the per-account summary.
             var consumed = false;
@@ -390,6 +377,18 @@ public sealed class PlaidSyncEngine(
             if (!consumed)
             {
                 byAccount[accountName] = byAccount.GetValueOrDefault(accountName) + 1;
+            }
+        }
+
+        foreach (var deposit in incomeDeposits.OrderBy(d => d.Date))
+        {
+            try
+            {
+                await paycheckTrigger.TryApplyAsync(item.BudgetProfileId, deposit, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "plaid.sync_paycheck_trigger_failed plaid_item_id={PlaidItemId} tx_id={TxId} date={Date}", item.Id, deposit.Id, deposit.Date);
             }
         }
 
@@ -625,15 +624,18 @@ public sealed class PlaidSyncEngine(
     /// is closest to it — preferring a source attributed to the same person as the payment method, falling
     /// back to every regular source when none match (or the payment method has no person).
     /// </summary>
-    private static IncomeSource? PickBestIncomeSource(List<IncomeSource> sources, int? personId, DateOnly depositDate)
+    /// <summary>The profile's latest period when `date` falls after its end, else null.</summary>
+    private async Task<BudgetPeriod?> LatestPeriodEndingBeforeAsync(Guid profileId, DateOnly date, CancellationToken ct)
     {
-        var effective = sources.Where(s => IncomePeriodDates.IsEffectiveAt(s, depositDate)).ToList();
-        var candidates = personId is { } pid ? effective.Where(s => s.BudgetPersonId == pid).ToList() : [];
-        if (candidates.Count == 0) candidates = effective;
-
-        return candidates
-            .OrderBy(s => Math.Abs(IncomePeriodDates.NextPayDate(s, depositDate).DayNumber - depositDate.DayNumber))
-            .FirstOrDefault();
+        try
+        {
+            var latest = await budgets.GetLatestPeriodAsync(profileId, ct);
+            return date > latest.EndDate ? latest : null;
+        }
+        catch (NotFoundException)
+        {
+            return null;
+        }
     }
 
     private static string? EmptyToNull(string v) => string.IsNullOrEmpty(v) ? null : v;
