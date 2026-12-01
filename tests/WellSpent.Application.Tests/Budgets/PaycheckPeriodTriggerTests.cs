@@ -306,4 +306,72 @@ public sealed class PaycheckPeriodTriggerTests
 
         Assert.Equal("skipped_not_income", outcome.Result);
     }
+    private static World TwoClosedPeriods(out BudgetPeriod earlier, out BudgetPeriod later)
+    {
+        var w = new World();
+        earlier = w.AddPeriod("2026-07-30", "2026-08-29", confirmed: true);
+        later = w.AddPeriod("2026-08-30", "2026-09-28", confirmed: true);
+        return w;
+    }
+
+    [Fact]
+    public async Task RealignBoundary_MovingEarlier_PullsLaterDatedRowsIntoTheNextPeriod_AndLosesNothing()
+    {
+        var w = TwoClosedPeriods(out var earlier, out var later);
+        var staysEarlier = w.AddTx(earlier, "2026-08-14", 50m);
+        var movesLater = w.AddTx(earlier, "2026-08-28", 70m);
+        var alsoMoves = w.Paycheck(earlier, "2026-08-29", 4449m, MauricioCard);
+        var pinned = w.AddTx(earlier, "2026-08-29", 9m, overridden: true);
+        var count = w.Count; var sum = w.Sum;
+
+        var outcome = await w.Trigger.RealignBoundaryAsync(earlier, later, new DateOnly(2026, 8, 28), dryRun: false, CancellationToken.None);
+
+        Assert.Equal("realigned", outcome.Result);
+        Assert.Equal(new DateOnly(2026, 8, 27), earlier.EndDate);
+        Assert.Equal(new DateOnly(2026, 8, 28), later.StartDate);
+        Assert.Equal(earlier.Id, staysEarlier.BudgetPeriodId);
+        Assert.Equal(later.Id, movesLater.BudgetPeriodId);
+        Assert.Equal(later.Id, alsoMoves.BudgetPeriodId);
+        Assert.Equal(earlier.Id, pinned.BudgetPeriodId);
+        Assert.Equal((2, 1), (outcome.Moved, outcome.KeptOverridden));
+        Assert.Equal((count, sum), (w.Count, w.Sum));
+    }
+
+    [Fact]
+    public async Task RealignBoundary_MovingLater_PushesEarlierDatedRowsBack_ButKeepsCarriedOverRowsWhereTheyWere()
+    {
+        var w = TwoClosedPeriods(out var earlier, out var later);
+        var movesBack = w.AddTx(later, "2026-08-30", 25m);
+        var carried = w.AddTx(later, "2026-08-30", 300m);
+        carried.CarriedFromBudgetPeriodId = earlier.Id;
+        var staysLater = w.AddTx(later, "2026-09-02", 12m);
+        var count = w.Count; var sum = w.Sum;
+
+        var outcome = await w.Trigger.RealignBoundaryAsync(earlier, later, new DateOnly(2026, 9, 1), dryRun: false, CancellationToken.None);
+
+        Assert.Equal("realigned", outcome.Result);
+        Assert.Equal(new DateOnly(2026, 8, 31), earlier.EndDate);
+        Assert.Equal(new DateOnly(2026, 9, 1), later.StartDate);
+        Assert.Equal(earlier.Id, movesBack.BudgetPeriodId);
+        Assert.Equal(later.Id, carried.BudgetPeriodId);
+        Assert.Equal(later.Id, staysLater.BudgetPeriodId);
+        Assert.Equal((count, sum), (w.Count, w.Sum));
+    }
+
+    [Fact]
+    public async Task RealignBoundary_DryRun_ChangesNothing_AndNonAdjacentPeriodsAreRefused()
+    {
+        var w = TwoClosedPeriods(out var earlier, out var later);
+        var tx = w.AddTx(earlier, "2026-08-29", 70m);
+
+        var dry = await w.Trigger.RealignBoundaryAsync(earlier, later, new DateOnly(2026, 8, 28), dryRun: true, CancellationToken.None);
+
+        Assert.Equal(("would_realign", 1), (dry.Result, dry.Moved));
+        Assert.Equal(earlier.Id, tx.BudgetPeriodId);
+        Assert.Equal(new DateOnly(2026, 8, 29), earlier.EndDate);
+
+        var gap = w.AddPeriod("2026-10-05", "2026-11-04", confirmed: true);
+        var refused = await w.Trigger.RealignBoundaryAsync(earlier, gap, new DateOnly(2026, 10, 1), dryRun: false, CancellationToken.None);
+        Assert.Equal("skipped_periods_not_adjacent", refused.Result);
+    }
 }

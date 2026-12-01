@@ -110,6 +110,75 @@ public sealed class PaycheckPeriodTrigger(
         return counts;
     }
 
+    /// <summary>Ops-only: puts the boundary between two adjacent closed periods at `newStart` (earlier or later), moving every transaction to the period that now owns its date. Same loss rules as the live trigger.</summary>
+    public async Task<Outcome> RealignBoundaryAsync(BudgetPeriod previous, BudgetPeriod next, DateOnly newStart, bool dryRun, CancellationToken ct)
+    {
+        if (newStart == next.StartDate) return new("skipped_already_at_boundary");
+        if (previous.EndDate.AddDays(1) != next.StartDate || newStart <= previous.StartDate || newStart > next.EndDate) return new("skipped_periods_not_adjacent");
+
+        Outcome outcome;
+        if (newStart < next.StartDate)
+        {
+            var moved = new BudgetPeriod { Id = next.Id, BudgetProfileId = next.BudgetProfileId, StartDate = newStart, EndDate = next.EndDate, EndConfirmed = next.EndConfirmed };
+            if (!dryRun)
+            {
+                await profiles.UpdatePeriodDatesAsync(previous.Id, previous.StartDate, newStart.AddDays(-1), previous.EndConfirmed, ct);
+                await profiles.UpdatePeriodDatesAsync(next.Id, newStart, next.EndDate, next.EndConfirmed, ct);
+            }
+            outcome = await RehomeAsync(previous, moved, apply: !dryRun, ct);
+        }
+        else
+        {
+            if (!dryRun)
+            {
+                await profiles.UpdatePeriodDatesAsync(previous.Id, previous.StartDate, newStart.AddDays(-1), previous.EndConfirmed, ct);
+                await profiles.UpdatePeriodDatesAsync(next.Id, newStart, next.EndDate, next.EndConfirmed, ct);
+            }
+            outcome = await RehomeForwardAsync(next, previous, newStart, apply: !dryRun, ct);
+        }
+
+        logger.LogInformation(
+            "period.boundary_realigned profile_id={ProfileId} previous_period_id={PreviousId} next_period_id={NextId} old_start={Old} new_start={New} dry_run={DryRun} moved={Moved} deleted_duplicates={Deleted} kept={Kept}",
+            next.BudgetProfileId, previous.Id, next.Id, next.StartDate, newStart, dryRun, outcome.Moved, outcome.DeletedDuplicates, outcome.KeptOverridden);
+        return outcome with { Result = dryRun ? "would_realign" : "realigned" };
+    }
+
+    /// <summary>The boundary moved later: everything in `from` dated before `newStart` goes back to `to`. App-generated carry-over rows stay with the period that created them.</summary>
+    private async Task<Outcome> RehomeForwardAsync(BudgetPeriod from, BudgetPeriod to, DateOnly newStart, bool apply, CancellationToken ct)
+    {
+        var inFrom = await transactions.ListTransactionsAsync(from.Id, null, null, null, ct) ?? [];
+        var inTo = await transactions.ListTransactionsAsync(to.Id, null, null, null, ct) ?? [];
+        int moved = 0, kept = 0;
+        var deleted = new List<Guid>();
+
+        foreach (var tx in inFrom.Where(t => t.Date is { } d && d < newStart))
+        {
+            if (tx.PeriodOverridden || tx.CarriedFromBudgetPeriodId is not null)
+            {
+                kept++;
+                logger.LogInformation("period.rehome profile_id={ProfileId} period_id={PeriodId} tx_id={TxId} reason=kept_overridden_or_carried", from.BudgetProfileId, from.Id, tx.Id);
+                continue;
+            }
+
+            var unpaidBill = tx.TransactionTypeId == 1 && !tx.IsPaid && tx.FixedExpenseId is not null;
+            if (unpaidBill && inTo.Any(o => o.FixedExpenseId == tx.FixedExpenseId && o.Date == tx.Date))
+            {
+                if (apply) await transactions.DeleteTransactionAsync(tx.Id, from.Id, ct);
+                deleted.Add(tx.Id);
+                logger.LogInformation("period.rehome profile_id={ProfileId} period_id={PeriodId} tx_id={TxId} reason=deleted_duplicate applied={Applied}", from.BudgetProfileId, from.Id, tx.Id, apply);
+                continue;
+            }
+
+            if (apply) await transactions.ReassignPeriodAsync(tx.Id, to.Id, ct);
+            moved++;
+            logger.LogInformation("period.rehome profile_id={ProfileId} period_id={PeriodId} tx_id={TxId} to_period_id={ToPeriodId} reason=moved_back_in_time applied={Applied}", from.BudgetProfileId, from.Id, tx.Id, to.Id, apply);
+        }
+
+        logger.LogInformation("period.rehome_summary profile_id={ProfileId} from_period_id={FromId} to_period_id={ToId} moved={Moved} deleted={Deleted} kept={Kept} applied={Applied}",
+            from.BudgetProfileId, from.Id, to.Id, moved, deleted.Count, kept, apply);
+        return new("rehomed", moved, deleted.Count, kept, deleted);
+    }
+
     /// <summary>Moves everything dated on or after `to.StartDate` out of `from`, and deletes only a true duplicate of an unpaid bill or one past `to`'s end that its template will respawn. `apply: false` only counts.</summary>
     private async Task<Outcome> RehomeAsync(BudgetPeriod from, BudgetPeriod to, bool apply, CancellationToken ct)
     {
