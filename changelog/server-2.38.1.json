@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.1",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "The server wakes up a little faster after being idle.", "es": "El servidor despierta un poco más rápido después de estar inactivo." } }
+  ]
+}

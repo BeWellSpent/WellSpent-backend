@@ -1,4 +1,4 @@
-.PHONY: run cycle test build secrets-encrypt secrets-decrypt migrate
+.PHONY: run cycle test build secrets-encrypt secrets-decrypt migrate ef-model
 
 export ENV ?= dev
 
@@ -22,3 +22,11 @@ secrets-decrypt:
 
 migrate:
 	dotnet run --project src/WellSpent.Migrator up $(ENV)
+
+# Regenerate the compiled EF model after any entity or entity-configuration change. The test
+# CompiledModel_MatchesTheModelBuiltFromTheEntityConfigurations fails until this has been run.
+# Never connects to a database.
+ef-model:
+	rm -rf src/WellSpent.Infrastructure/Persistence/CompiledModel
+	dotnet tool restore
+	EF_MODEL_GEN=1 dotnet tool run dotnet-ef dbcontext optimize --project src/WellSpent.Infrastructure --output-dir Persistence/CompiledModel --namespace WellSpent.Infrastructure.Persistence.CompiledModel

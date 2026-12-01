@@ -11,8 +11,12 @@ public static class LocalizedTextConverter
         v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
         v => JsonSerializer.Deserialize<Dictionary<string, string>>(v, (JsonSerializerOptions?)null) ?? new());
 
+    /// <summary>A named method, not an inline lambda: the compiled-model generator loses the parentheses of `(a ?? new()).SequenceEqual(...)` and emits code that does not compile.</summary>
+    public static bool AreEqual(Dictionary<string, string>? a, Dictionary<string, string>? b) =>
+        (a ?? new()).SequenceEqual(b ?? new());
+
     public static readonly ValueComparer<Dictionary<string, string>> Comparer = new(
-        (a, b) => (a ?? new()).SequenceEqual(b ?? new()),
+        (a, b) => AreEqual(a, b),
         v => v.Aggregate(0, (hash, kv) => HashCode.Combine(hash, kv.Key, kv.Value)),
         v => new Dictionary<string, string>(v));
 }

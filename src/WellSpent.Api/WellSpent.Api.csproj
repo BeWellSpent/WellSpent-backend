@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
+  <PropertyGroup>
+    <!-- Dynamic PGO instruments code at start-up to optimize hot paths later; for a short-lived scale-to-zero API that is
+         pure cold-start cost (measured about 30-40 ms) for a steady-state gain this service never reaches. -->
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\WellSpent.Infrastructure\WellSpent.Infrastructure.csproj" />
     <ProjectReference Include="..\WellSpent.Application\WellSpent.Application.csproj" />

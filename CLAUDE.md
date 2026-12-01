@@ -140,6 +140,7 @@ None. Nothing in this repo is code-generated. `obj/`/`bin/` are build output (gi
   stays the schema source of truth, written by hand, applied forward-only. There is no
   automated rollback; write a new forward migration or apply the reversal by hand.
 - Schema source of truth: `db/migrations/000001_init_schema.sql` onward
+- **Compiled EF model** (`src/WellSpent.Infrastructure/Persistence/CompiledModel/`, generated — do not edit): it removes about 100 ms of model building from every cold start. After changing an entity or its `*EntityConfiguration`, run `make ef-model`; the test `CompiledModel_MatchesTheModelBuiltFromTheEntityConfigurations` fails until you do. A new column added by migration also needs its entity property and configuration, so it needs the regeneration too. If generation fails on a lambda, move the lambda into a named method (see `LocalizedTextConverter.AreEqual`).
 - Adding a migration: create `db/migrations/000060_*.sql` (next sequential number), following
   the existing files' `-- +goose Up` / `-- +goose Down` comment markers — the Migrator only
   runs the Up section; the Down section is there for a human doing a manual rollback
