@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.3",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Behind the scenes: a start-up shortcut that added more upkeep than it saved was removed.", "es": "Detrás de escena: se quitó un atajo de arranque que añadía más mantenimiento del que ahorraba." } }
+  ]
+}
