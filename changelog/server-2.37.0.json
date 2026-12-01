@@ -1,0 +1,8 @@
+{
+  "component": "server",
+  "version": "2.37.0",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Money moved in from your own accounts (savings into checking) no longer counts as negative spending, so a category funded that way no longer reads below zero.", "es": "El dinero que pasa de tus propias cuentas (de ahorros a corriente) ya no cuenta como gasto negativo, así que una categoría financiada así ya no aparece por debajo de cero." } },
+    { "changeType": "changed", "summary": { "en": "Biggest movers compare the latest finished period with the three before it, and the trends report flags a period still in progress.", "es": "Los mayores cambios comparan el último período terminado con los tres anteriores, y el reporte de tendencias marca un período todavía en curso." } }
+  ]
+}
