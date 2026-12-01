@@ -118,6 +118,24 @@ try
 
     var app = builder.Build();
 
+    // Cold-start timing for Cloud Run logs: how long after the process began it was ready, and how long the first
+    // request took to answer. Read these before deciding where start-up time is worth spending.
+    var processStarted = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+    app.Lifetime.ApplicationStarted.Register(() =>
+        app.Logger.LogInformation("startup.ready elapsed_since_process_start_ms={ElapsedMs}", (long)(DateTime.UtcNow - processStarted).TotalMilliseconds));
+    var firstRequestLogged = 0;
+    app.Use(async (context, next) =>
+    {
+        if (Volatile.Read(ref firstRequestLogged) != 0) { await next(context); return; }
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        await next(context);
+        if (Interlocked.Exchange(ref firstRequestLogged, 1) == 0)
+        {
+            app.Logger.LogInformation("startup.first_request path={Path} status={Status} request_ms={RequestMs} elapsed_since_process_start_ms={ElapsedMs}",
+                context.Request.Path.Value, context.Response.StatusCode, started.ElapsedMilliseconds, (long)(DateTime.UtcNow - processStarted).TotalMilliseconds);
+        }
+    });
+
     app.UseForwardedHeaders();
     app.UseMiddleware<ErrorHandlingMiddleware>();
     app.UseSerilogRequestLogging();

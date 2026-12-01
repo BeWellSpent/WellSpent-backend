@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.2",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Behind the scenes: the server now records how long it takes to wake up, so slow starts can be tracked down.", "es": "Detrás de escena: el servidor ahora registra cuánto tarda en despertar, para poder rastrear los arranques lentos." } }
+  ]
+}
