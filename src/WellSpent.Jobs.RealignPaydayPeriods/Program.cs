@@ -15,9 +15,10 @@ using WellSpent.Infrastructure.Configuration;
 // budget that is rolled back if any transaction would be lost or changed.
 //
 //   dotnet run --project src/WellSpent.Jobs.RealignPaydayPeriods -- [--profile=<guid>] [--apply]
-//   ... -- --fill-missing-bills [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
+//   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
+var onlyBill = args.FirstOrDefault(a => a.StartsWith("--only=", StringComparison.Ordinal))?["--only=".Length..];
 var only = args.FirstOrDefault(a => a.StartsWith("--profile=", StringComparison.Ordinal))?["--profile=".Length..];
 
 var config = AppConfig.Load();
@@ -57,13 +58,17 @@ if (fillMissing)
             var profile = await profiles.GetByIdAsync(profileId, CancellationToken.None);
             var latest = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).OrderByDescending(p => p.StartDate).First();
             var missing = new List<string>();
+            var toCreate = new List<(WellSpent.Domain.Entities.FixedExpense Fe, DateOnly Date)>();
             foreach (var fe in await fixedExpenses.ListAsync(profileId, CancellationToken.None) ?? [])
             {
                 if (WellSpent.Application.FixedExpenses.FixedExpenseScheduling.IsWeekUnit(fe)) continue;
                 foreach (var date in WellSpent.Application.FixedExpenses.FixedExpenseScheduling.DueDatesInPeriod(fe, latest.StartDate, latest.EndDate))
                 {
                     if (fe.EndDate is { } last && date > last) continue;
-                    if (!await fixedExpenses.HasTransactionOnDateAsync(fe.Id, date, CancellationToken.None)) missing.Add($"{date:yyyy-MM-dd} {fe.Name} {fe.PlannedAmount}");
+                    if (onlyBill is not null && !string.Equals(fe.Name, onlyBill, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (await fixedExpenses.HasTransactionOnDateAsync(fe.Id, date, CancellationToken.None)) continue;
+                    missing.Add($"{date:yyyy-MM-dd} {fe.Name} {fe.PlannedAmount}");
+                    toCreate.Add((fe, date));
                 }
             }
             Console.WriteLine($"{profileId}: period {latest.StartDate:yyyy-MM-dd}..{latest.EndDate:yyyy-MM-dd} is missing {missing.Count} bill(s)");
@@ -71,7 +76,24 @@ if (fillMissing)
             if (!apply || missing.Count == 0) continue;
 
             await using var dbTx = await db.Database.BeginTransactionAsync();
-            await BudgetPeriodRollover.SpawnFixedExpensesAsync(profiles, transactions, fixedExpenses, logger, profile, latest.Id, latest.StartDate, latest.EndDate, CancellationToken.None);
+            if (onlyBill is null)
+            {
+                await BudgetPeriodRollover.SpawnFixedExpensesAsync(profiles, transactions, fixedExpenses, logger, profile, latest.Id, latest.StartDate, latest.EndDate, CancellationToken.None);
+            }
+            else
+            {
+                // Just the named bill, exactly as rollover would have created it.
+                foreach (var (fe, date) in toCreate)
+                {
+                    await transactions.CreateTransactionAsync(new Transaction
+                    {
+                        Name = fe.Name, Amount = fe.PlannedAmount, PlannedAmount = fe.PlannedAmount, Date = date, BudgetPeriodId = latest.Id,
+                        CategoryId = fe.CategoryId, PaymentMethodId = fe.PaymentMethodId, TransactionTypeId = 1, FixedExpenseId = fe.Id,
+                        Flow = fe.Flow ?? TransactionFlow.Spend,
+                    }, CancellationToken.None);
+                    logger.LogInformation("fill_missing_bills.created profile_id={ProfileId} fixed_expense_id={FixedExpenseId} date={Date}", profileId, fe.Id, date);
+                }
+            }
             await dbTx.CommitAsync();
             Console.WriteLine($"{profileId}: created the missing bills");
         }
