@@ -129,9 +129,10 @@ try
     var app = builder.Build();
     var buildMs = phase.ElapsedMilliseconds;
 
-    // Pays the first-request costs (EF model build, Npgsql connect/TLS, waking Neon) while Kestrel is still starting,
-    // on start-up CPU boost, so the first real request finds them done. Failure is logged, never fatal.
-    _ = Task.Run(async () =>
+    // Pays the first-request costs (EF model build, Npgsql connect/TLS, waking Neon) before Kestrel listens, on start-up
+    // CPU boost, so the first real request finds them done. It must finish before ready: Cloud Run freezes an idle
+    // instance's CPU afterwards, which starved a fire-and-forget version into a 2-minute timeout. Never fatal.
+    var warmup = Task.Run(async () =>
     {
         var warm = System.Diagnostics.Stopwatch.StartNew();
         try
@@ -206,6 +207,15 @@ try
     mapMs = phase.ElapsedMilliseconds;
 
     // ready minus this is Kestrel binding plus hosted-service start.
+    try
+    {
+        await warmup.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+    catch (TimeoutException)
+    {
+        app.Logger.LogWarning("startup.warmup still running after 15s, starting without it");
+    }
+
     runCalledMs = (long)(DateTime.UtcNow - processStarted).TotalMilliseconds;
     app.Run();
 }
