@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Status;
@@ -13,9 +12,6 @@ namespace WellSpent.Application.Tests.Status;
 public sealed class GetActiveStatusBannerQueryHandlerTests
 {
     private readonly IStatusBannerRepository _banners = Substitute.For<IStatusBannerRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<StatusBannerMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
     [Fact]
     public async Task ActiveBannerExists_ReturnsIt()
     {
@@ -26,7 +22,7 @@ public sealed class GetActiveStatusBannerQueryHandlerTests
         };
         _banners.GetActiveAsync(Arg.Any<CancellationToken>()).Returns(banner);
 
-        var result = await new GetActiveStatusBannerQueryHandler(_banners, Mapper).Handle(new GetActiveStatusBannerQuery(), CancellationToken.None);
+        var result = await new GetActiveStatusBannerQueryHandler(_banners).Handle(new GetActiveStatusBannerQuery(), CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Equal("critical", result!.Severity);
@@ -38,7 +34,7 @@ public sealed class GetActiveStatusBannerQueryHandlerTests
         _banners.GetActiveAsync(Arg.Any<CancellationToken>())
             .Returns(Task.FromException<StatusBanner>(new NotFoundException("status_banner", "active")));
 
-        var result = await new GetActiveStatusBannerQueryHandler(_banners, Mapper).Handle(new GetActiveStatusBannerQuery(), CancellationToken.None);
+        var result = await new GetActiveStatusBannerQueryHandler(_banners).Handle(new GetActiveStatusBannerQuery(), CancellationToken.None);
 
         Assert.Null(result);
     }

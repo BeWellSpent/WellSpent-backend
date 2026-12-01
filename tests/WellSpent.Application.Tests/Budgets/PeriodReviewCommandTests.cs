@@ -14,10 +14,7 @@ namespace WellSpent.Application.Tests.Budgets;
 public sealed class ConfirmPeriodReviewCommandTests
 {
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private static readonly AutoMapper.IMapper Mapper = new AutoMapper.MapperConfiguration(
-        cfg => cfg.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
-    private ConfirmPeriodReviewCommandHandler Handler => new(new BudgetAccessGuard(_profiles), _profiles, Mapper);
+    private ConfirmPeriodReviewCommandHandler Handler => new(new BudgetAccessGuard(_profiles), _profiles);
 
     [Fact]
     public async Task Admin_NeedsReviewTrue_ConfirmsAndClears()
@@ -76,11 +73,8 @@ public sealed class RetriggerPeriodReviewCommandTests
 {
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
     private readonly ITransactionRepository _transactions = Substitute.For<ITransactionRepository>();
-    private static readonly AutoMapper.IMapper Mapper = new AutoMapper.MapperConfiguration(
-        cfg => cfg.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
     private RetriggerPeriodReviewCommandHandler Handler =>
-        new(new BudgetAccessGuard(_profiles), _profiles, _transactions, NullLogger<RetriggerPeriodReviewCommandHandler>.Instance, Mapper);
+        new(new BudgetAccessGuard(_profiles), _profiles, _transactions, NullLogger<RetriggerPeriodReviewCommandHandler>.Instance);
 
     [Fact]
     public async Task NoPreviousPeriod_IsNoOp()

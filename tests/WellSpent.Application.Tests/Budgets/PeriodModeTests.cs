@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
@@ -117,8 +116,7 @@ public sealed class PeriodModeTests
         profiles.GetLatestPeriodAsync(profile.Id, Arg.Any<CancellationToken>())
             .Returns(new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profile.Id, StartDate = new DateOnly(2026, 11, 26), EndDate = new DateOnly(2026, 12, 31) });
         profiles.SetPeriodSettingsAsync(profile.Id, Arg.Any<string>(), Arg.Any<int?>(), Arg.Any<CancellationToken>()).Returns(ci => profile);
-        var mapper = new MapperConfiguration(c => c.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-        return (new SetBudgetPeriodSettingsCommandHandler(new BudgetAccessGuard(profiles), profiles, mapper, NullLogger<SetBudgetPeriodSettingsCommandHandler>.Instance), profiles, profile, adminId);
+        return (new SetBudgetPeriodSettingsCommandHandler(new BudgetAccessGuard(profiles), profiles, NullLogger<SetBudgetPeriodSettingsCommandHandler>.Instance), profiles, profile, adminId);
     }
 
     [Fact]

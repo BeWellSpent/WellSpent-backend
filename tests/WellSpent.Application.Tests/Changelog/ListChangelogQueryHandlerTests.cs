@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Changelog;
@@ -13,10 +12,7 @@ namespace WellSpent.Application.Tests.Changelog;
 public sealed class ListChangelogQueryHandlerTests
 {
     private readonly IChangelogRepository _changelog = Substitute.For<IChangelogRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<ChangelogMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
-    private ListChangelogQueryHandler CreateHandler() => new(_changelog, Mapper);
+    private ListChangelogQueryHandler CreateHandler() => new(_changelog);
 
     [Fact]
     public async Task UnknownComponent_Throws()

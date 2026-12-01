@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
@@ -14,7 +13,7 @@ namespace WellSpent.Application.Budgets.UpdateMyBudgetPreferences;
 public sealed record UpdateMyBudgetPreferencesCommand(Guid UserId, Guid BudgetProfileId, string? PlanChartType, string? OverviewChartType)
     : IRequest<BudgetPersonDto>;
 
-public sealed class UpdateMyBudgetPreferencesCommandHandler(BudgetAccessGuard access, IBudgetProfileRepository profiles, IMapper mapper)
+public sealed class UpdateMyBudgetPreferencesCommandHandler(BudgetAccessGuard access, IBudgetProfileRepository profiles)
     : IRequestHandler<UpdateMyBudgetPreferencesCommand, BudgetPersonDto>
 {
     public async Task<BudgetPersonDto> Handle(UpdateMyBudgetPreferencesCommand request, CancellationToken ct)
@@ -22,6 +21,6 @@ public sealed class UpdateMyBudgetPreferencesCommandHandler(BudgetAccessGuard ac
         await access.EnsureMemberAsync(request.BudgetProfileId, request.UserId, ct);
         var person = await profiles.UpdatePersonPreferencesAsync(
             request.BudgetProfileId, request.UserId, request.PlanChartType, request.OverviewChartType, ct);
-        return mapper.Map<BudgetPersonDto>(person);
+        return person.ToDto();
     }
 }

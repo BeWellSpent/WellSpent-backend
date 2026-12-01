@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
@@ -19,8 +18,6 @@ namespace WellSpent.Application.Tests.Budgets;
 public sealed class BudgetProfileCrudTests
 {
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
     private BudgetAccessGuard Access => new(_profiles);
 
     private (Guid AdminId, Guid ProfileId) SetUpOwner()
@@ -38,7 +35,7 @@ public sealed class BudgetProfileCrudTests
         var userId = Guid.NewGuid();
         _profiles.ListByUserOrMemberAsync(userId, Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await new ListBudgetProfilesQueryHandler(_profiles, Mapper).Handle(new ListBudgetProfilesQuery(userId), CancellationToken.None);
+        var result = await new ListBudgetProfilesQueryHandler(_profiles).Handle(new ListBudgetProfilesQuery(userId), CancellationToken.None);
 
         Assert.Empty(result);
     }
@@ -51,7 +48,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new GetBudgetProfileQueryHandler(Access, Mapper).Handle(
+        await Assert.ThrowsAsync<NotFoundException>(() => new GetBudgetProfileQueryHandler(Access).Handle(
             new GetBudgetProfileQuery(strangerId, profileId), CancellationToken.None));
     }
 
@@ -63,7 +60,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new UpdateBudgetProfileCommandHandler(Access, _profiles, Mapper).Handle(
+        await Assert.ThrowsAsync<ForbiddenException>(() => new UpdateBudgetProfileCommandHandler(Access, _profiles).Handle(
             new UpdateBudgetProfileCommand(viewerId, profileId, "New Name", "weekly"), CancellationToken.None));
     }
 
@@ -74,7 +71,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.UpdateAsync(profileId, "New Name", "weekly", Arg.Any<CancellationToken>())
             .Returns(new BudgetProfile { Id = profileId, UserId = adminId, Name = "New Name", Cycle = "weekly" });
 
-        var result = await new UpdateBudgetProfileCommandHandler(Access, _profiles, Mapper).Handle(
+        var result = await new UpdateBudgetProfileCommandHandler(Access, _profiles).Handle(
             new UpdateBudgetProfileCommand(adminId, profileId, "New Name", "weekly"), CancellationToken.None);
 
         Assert.Equal("New Name", result.Name);
@@ -88,7 +85,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "collaborator" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new SetBudgetCarryoverEnabledCommandHandler(Access, _profiles, Mapper).Handle(
+        await Assert.ThrowsAsync<ForbiddenException>(() => new SetBudgetCarryoverEnabledCommandHandler(Access, _profiles).Handle(
             new SetBudgetCarryoverEnabledCommand(viewerId, profileId, true), CancellationToken.None));
     }
 
@@ -99,7 +96,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.SetAutoUpdatePlannedAmountAsync(profileId, false, Arg.Any<CancellationToken>())
             .Returns(new BudgetProfile { Id = profileId, UserId = adminId, Name = "x", AutoUpdatePlannedAmount = false });
 
-        var result = await new SetBudgetAutoUpdatePlannedAmountCommandHandler(Access, _profiles, Mapper).Handle(
+        var result = await new SetBudgetAutoUpdatePlannedAmountCommandHandler(Access, _profiles).Handle(
             new SetBudgetAutoUpdatePlannedAmountCommand(adminId, profileId, false), CancellationToken.None);
 
         Assert.False(result.AutoUpdatePlannedAmount);

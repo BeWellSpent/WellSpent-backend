@@ -5,7 +5,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="AutoMapper" Version="16.3.0" />
     <!-- HandlePlaidWebhookCommand takes Going.Plaid's own typed webhook payload directly, per design — no hand-rolled re-parsing of what the SDK already deserializes. -->
     <PackageReference Include="Going.Plaid" Version="6.68.0" />
     <PackageReference Include="MediatR" Version="14.3.0" />

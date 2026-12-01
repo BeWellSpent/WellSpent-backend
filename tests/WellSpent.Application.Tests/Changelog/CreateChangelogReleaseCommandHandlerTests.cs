@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Changelog;
@@ -15,10 +14,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
 {
     private readonly IChangelogRepository _changelog = Substitute.For<IChangelogRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<ChangelogMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
-    private CreateChangelogReleaseCommandHandler CreateHandler() => new(_changelog, new SuperuserGuard(_users), Mapper);
+    private CreateChangelogReleaseCommandHandler CreateHandler() => new(_changelog, new SuperuserGuard(_users));
 
     private Guid SetUpSuperuser()
     {

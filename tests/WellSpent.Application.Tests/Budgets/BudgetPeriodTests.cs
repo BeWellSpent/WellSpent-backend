@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -391,7 +390,6 @@ public sealed class CreateBudgetPeriodCommandHandlerTests
             .Returns(new BudgetProfile { Id = profileId, UserId = Guid.NewGuid(), Name = "x" });
         profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
-        var mapper = new MapperConfiguration(cfg => cfg.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
         var taxReserve = new TaxReserveRecalculator(profiles, users, NullLogger<TaxReserveRecalculator>.Instance);
         var notifications = new NotificationDispatcher(
             Substitute.For<INotificationRepository>(), profiles, users, Substitute.For<IPushSender>(), transactions,
@@ -401,7 +399,7 @@ public sealed class CreateBudgetPeriodCommandHandlerTests
         await Assert.ThrowsAsync<ForbiddenException>(() => new CreateBudgetPeriodCommandHandler(
             new BudgetAccessGuard(profiles), profiles, transactions, fixedExpenses, taxReserve,
             new PeriodPlanSnapshotter(profiles, transactions, Substitute.For<IExpenseAllocationRepository>(), fixedExpenses, Substitute.For<IBudgetPeriodPlanRepository>(), NullLogger<PeriodPlanSnapshotter>.Instance),
-            notifications, mapper, NullLogger<CreateBudgetPeriodCommandHandler>.Instance)
+            notifications, NullLogger<CreateBudgetPeriodCommandHandler>.Instance)
             .Handle(new CreateBudgetPeriodCommand(viewerId, profileId), CancellationToken.None));
     }
 }
@@ -409,9 +407,6 @@ public sealed class CreateBudgetPeriodCommandHandlerTests
 public sealed class ListAndGetBudgetPeriodTests
 {
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
     [Fact]
     public async Task ListBudgetPeriods_NonMember_Throws()
     {
@@ -422,7 +417,7 @@ public sealed class ListAndGetBudgetPeriodTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new ListBudgetPeriodsQueryHandler(new BudgetAccessGuard(_profiles), _profiles, Mapper)
+        await Assert.ThrowsAsync<NotFoundException>(() => new ListBudgetPeriodsQueryHandler(new BudgetAccessGuard(_profiles), _profiles)
             .Handle(new ListBudgetPeriodsQuery(strangerId, profileId), CancellationToken.None));
     }
 
@@ -437,7 +432,7 @@ public sealed class ListAndGetBudgetPeriodTests
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>())
             .Returns(new BudgetProfile { Id = profileId, UserId = ownerId, Name = "x" });
 
-        var result = await new GetBudgetPeriodQueryHandler(new BudgetAccessGuard(_profiles), _profiles, Mapper)
+        var result = await new GetBudgetPeriodQueryHandler(new BudgetAccessGuard(_profiles), _profiles)
             .Handle(new GetBudgetPeriodQuery(ownerId, periodId), CancellationToken.None);
 
         Assert.Equal(periodId, result.Id);

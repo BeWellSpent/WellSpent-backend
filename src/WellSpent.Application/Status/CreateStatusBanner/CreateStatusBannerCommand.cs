@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
@@ -13,7 +12,7 @@ public sealed record CreateStatusBannerCommand(
     : IRequest<StatusBannerDto>;
 
 public sealed class CreateStatusBannerCommandHandler(
-    IStatusBannerRepository banners, SuperuserGuard superuser, IMapper mapper)
+    IStatusBannerRepository banners, SuperuserGuard superuser)
     : IRequestHandler<CreateStatusBannerCommand, StatusBannerDto>
 {
     public async Task<StatusBannerDto> Handle(CreateStatusBannerCommand request, CancellationToken ct)
@@ -55,6 +54,6 @@ public sealed class CreateStatusBannerCommandHandler(
             CreatedBy = request.UserId,
         }, ct);
 
-        return mapper.Map<StatusBannerDto>(created);
+        return created.ToDto();
     }
 }

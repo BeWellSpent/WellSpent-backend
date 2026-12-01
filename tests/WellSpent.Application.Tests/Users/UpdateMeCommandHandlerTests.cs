@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Users;
@@ -12,9 +11,6 @@ namespace WellSpent.Application.Tests.Users;
 public sealed class UpdateMeCommandHandlerTests
 {
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<UserMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
     [Fact]
     public async Task EmptyOptionalFields_ClearedToNull_NotLeftUnchanged()
     {
@@ -24,7 +20,7 @@ public sealed class UpdateMeCommandHandlerTests
             .Returns(updated);
 
         var command = new UpdateMeCommand(userId, "", "", "", "", 0, 0, "en", "USD");
-        await new UpdateMeCommandHandler(_users, Mapper).Handle(command, CancellationToken.None);
+        await new UpdateMeCommandHandler(_users).Handle(command, CancellationToken.None);
 
         await _users.Received(1).UpdateAsync(userId, null, null, null, null, "0", 0, "en", "USD", Arg.Any<CancellationToken>());
     }
@@ -38,7 +34,7 @@ public sealed class UpdateMeCommandHandlerTests
             .Returns(updated);
 
         var command = new UpdateMeCommand(userId, "First", "Last", "US", "CA", 1, 3, "es", "ARS");
-        var dto = await new UpdateMeCommandHandler(_users, Mapper).Handle(command, CancellationToken.None);
+        var dto = await new UpdateMeCommandHandler(_users).Handle(command, CancellationToken.None);
 
         Assert.Equal("es", dto.Language);
         await _users.Received(1).UpdateAsync(userId, "First", "Last", "US", "CA", "1", 3, "es", "ARS", Arg.Any<CancellationToken>());

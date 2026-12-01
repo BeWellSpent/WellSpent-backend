@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
@@ -15,12 +14,9 @@ public sealed class CreateStatusBannerCommandHandlerTests
 {
     private readonly IStatusBannerRepository _banners = Substitute.For<IStatusBannerRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<StatusBannerMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
     private static Dictionary<string, string> Msg(string en) => new() { ["en"] = en };
 
-    private CreateStatusBannerCommandHandler CreateHandler() => new(_banners, new SuperuserGuard(_users), Mapper);
+    private CreateStatusBannerCommandHandler CreateHandler() => new(_banners, new SuperuserGuard(_users));
 
     private Guid SetUpSuperuser()
     {

@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Abstractions;
 using WellSpent.Domain.Abstractions;
@@ -23,7 +22,7 @@ public sealed record UpdateMeCommand(
     string Language,
     string Currency) : IRequest<UserDto>;
 
-public sealed class UpdateMeCommandHandler(IUserRepository users, IMapper mapper) : IRequestHandler<UpdateMeCommand, UserDto>
+public sealed class UpdateMeCommandHandler(IUserRepository users) : IRequestHandler<UpdateMeCommand, UserDto>
 {
     public async Task<UserDto> Handle(UpdateMeCommand request, CancellationToken ct)
     {
@@ -39,6 +38,6 @@ public sealed class UpdateMeCommandHandler(IUserRepository users, IMapper mapper
             currency: request.Currency,
             ct);
 
-        return mapper.Map<UserDto>(updated);
+        return updated.ToDto();
     }
 }

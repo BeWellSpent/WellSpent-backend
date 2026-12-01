@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
@@ -9,13 +8,13 @@ namespace WellSpent.Application.Status.ExpireStatusBanner;
 public sealed record ExpireStatusBannerCommand(Guid UserId, Guid BannerId) : IRequest<StatusBannerDto>;
 
 public sealed class ExpireStatusBannerCommandHandler(
-    IStatusBannerRepository banners, SuperuserGuard superuser, IMapper mapper)
+    IStatusBannerRepository banners, SuperuserGuard superuser)
     : IRequestHandler<ExpireStatusBannerCommand, StatusBannerDto>
 {
     public async Task<StatusBannerDto> Handle(ExpireStatusBannerCommand request, CancellationToken ct)
     {
         await superuser.EnsureSuperuserAsync(request.UserId, ct);
         var expired = await banners.ExpireAsync(request.BannerId, ct);
-        return mapper.Map<StatusBannerDto>(expired);
+        return expired.ToDto();
     }
 }

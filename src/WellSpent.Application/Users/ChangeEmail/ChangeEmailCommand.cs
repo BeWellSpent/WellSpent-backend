@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application.Abstractions;
@@ -19,7 +18,6 @@ public sealed record ChangeEmailCommand(Guid UserId, string NewEmail) : IRequest
 public sealed class ChangeEmailCommandHandler(
     IUserRepository users,
     VerificationMailer mailer,
-    IMapper mapper,
     IRefreshTokenRepository refreshTokens,
     ILogger<ChangeEmailCommandHandler> logger) : IRequestHandler<ChangeEmailCommand, UserDto>
 {
@@ -67,6 +65,6 @@ public sealed class ChangeEmailCommandHandler(
         await refreshTokens.RevokeAllForUserAsync(request.UserId, ct);
         logger.LogInformation("user.change_email.refresh_tokens_revoked user_id={UserId}", request.UserId);
 
-        return mapper.Map<UserDto>(updated);
+        return updated.ToDto();
     }
 }

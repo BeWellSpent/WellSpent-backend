@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
@@ -20,8 +19,6 @@ namespace WellSpent.Application.Tests.Budgets;
 public sealed class BudgetPeopleTests
 {
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
     private BudgetAccessGuard Access => new(_profiles);
 
     private (Guid AdminId, Guid ProfileId) SetUpOwner()
@@ -41,7 +38,7 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new ListBudgetPeopleQueryHandler(Access, _profiles, Mapper)
+        await Assert.ThrowsAsync<NotFoundException>(() => new ListBudgetPeopleQueryHandler(Access, _profiles)
             .Handle(new ListBudgetPeopleQuery(strangerId, profileId), CancellationToken.None));
     }
 
@@ -53,7 +50,7 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new UpdateBudgetPersonCommandHandler(Access, _profiles, Mapper)
+        await Assert.ThrowsAsync<ForbiddenException>(() => new UpdateBudgetPersonCommandHandler(Access, _profiles)
             .Handle(new UpdateBudgetPersonCommand(viewerId, profileId, 5, "#ff0000"), CancellationToken.None));
     }
 
@@ -64,7 +61,7 @@ public sealed class BudgetPeopleTests
         _profiles.UpdatePersonRoleAsync(5, profileId, "collaborator", Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, Role = "collaborator" });
 
-        var result = await new UpdateBudgetPersonRoleCommandHandler(Access, _profiles, Mapper)
+        var result = await new UpdateBudgetPersonRoleCommandHandler(Access, _profiles)
             .Handle(new UpdateBudgetPersonRoleCommand(adminId, profileId, 5, "collaborator"), CancellationToken.None);
 
         Assert.Equal("collaborator", result.Role);
@@ -80,7 +77,7 @@ public sealed class BudgetPeopleTests
         _profiles.UpdatePersonPreferencesAsync(profileId, viewerId, "bar", null, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 2, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer", PlanChartType = "bar" });
 
-        var result = await new UpdateMyBudgetPreferencesCommandHandler(Access, _profiles, Mapper)
+        var result = await new UpdateMyBudgetPreferencesCommandHandler(Access, _profiles)
             .Handle(new UpdateMyBudgetPreferencesCommand(viewerId, profileId, "bar", null), CancellationToken.None);
 
         Assert.Equal("bar", result.PlanChartType);
@@ -94,7 +91,7 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new UpdateMyManualMatchReviewPreferenceCommandHandler(Access, _profiles, Mapper)
+        await Assert.ThrowsAsync<NotFoundException>(() => new UpdateMyManualMatchReviewPreferenceCommandHandler(Access, _profiles)
             .Handle(new UpdateMyManualMatchReviewPreferenceCommand(strangerId, profileId, false), CancellationToken.None));
     }
 
@@ -105,7 +102,7 @@ public sealed class BudgetPeopleTests
         _profiles.UpdatePersonFocusedViewPreferenceAsync(profileId, adminId, true, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = adminId, Role = "admin", FocusedViewEnabled = true });
 
-        var result = await new UpdateMyFocusedViewPreferenceCommandHandler(Access, _profiles, Mapper)
+        var result = await new UpdateMyFocusedViewPreferenceCommandHandler(Access, _profiles)
             .Handle(new UpdateMyFocusedViewPreferenceCommand(adminId, profileId, true), CancellationToken.None);
 
         Assert.True(result.FocusedViewEnabled);

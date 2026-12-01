@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application.Common;
@@ -12,7 +11,7 @@ public sealed record SetBudgetPeriodSettingsCommand(Guid UserId, Guid BudgetProf
     : IRequest<BudgetProfileDto>;
 
 public sealed class SetBudgetPeriodSettingsCommandHandler(
-    BudgetAccessGuard access, IBudgetProfileRepository profiles, IMapper mapper, ILogger<SetBudgetPeriodSettingsCommandHandler> logger)
+    BudgetAccessGuard access, IBudgetProfileRepository profiles, ILogger<SetBudgetPeriodSettingsCommandHandler> logger)
     : IRequestHandler<SetBudgetPeriodSettingsCommand, BudgetProfileDto>
 {
     public async Task<BudgetProfileDto> Handle(SetBudgetPeriodSettingsCommand request, CancellationToken ct)
@@ -47,7 +46,7 @@ public sealed class SetBudgetPeriodSettingsCommandHandler(
 
         logger.LogInformation("budget.period_settings_changed profile_id={ProfileId} user_id={UserId} mode={Mode} close_day={CloseDay}",
             request.BudgetProfileId, request.UserId, request.PeriodMode, closeDay);
-        return mapper.Map<BudgetProfileDto>(updated);
+        return updated.ToDto();
     }
 
     /// <summary>The day after the starting payday's day of month (31 wraps to the 1st), so the default never cuts before the real payday.</summary>

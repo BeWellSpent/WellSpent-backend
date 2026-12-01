@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application.Common;
@@ -16,7 +15,7 @@ public sealed record RetriggerPeriodReviewCommand(Guid UserId, Guid Id) : IReque
 
 public sealed class RetriggerPeriodReviewCommandHandler(
     BudgetAccessGuard access, IBudgetProfileRepository profiles, ITransactionRepository transactions,
-    ILogger<RetriggerPeriodReviewCommandHandler> logger, IMapper mapper)
+    ILogger<RetriggerPeriodReviewCommandHandler> logger)
     : IRequestHandler<RetriggerPeriodReviewCommand, BudgetPeriodDto>
 {
     public async Task<BudgetPeriodDto> Handle(RetriggerPeriodReviewCommand request, CancellationToken ct)
@@ -36,6 +35,6 @@ public sealed class RetriggerPeriodReviewCommandHandler(
             await PeriodCarryover.ApplyAsync(profiles, transactions, logger, profile, previous, period, ct);
         }
 
-        return mapper.Map<BudgetPeriodDto>(period);
+        return period.ToDto();
     }
 }

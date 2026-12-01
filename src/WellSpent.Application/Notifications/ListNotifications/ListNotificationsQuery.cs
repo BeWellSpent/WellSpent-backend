@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Domain.Abstractions;
 
@@ -8,7 +7,7 @@ public sealed record ListNotificationsQuery(Guid UserId, Guid? BudgetProfileId, 
 
 public sealed record ListNotificationsResult(List<NotificationDto> Notifications, int UnreadCount);
 
-public sealed class ListNotificationsQueryHandler(INotificationRepository notifications, IMapper mapper)
+public sealed class ListNotificationsQueryHandler(INotificationRepository notifications)
     : IRequestHandler<ListNotificationsQuery, ListNotificationsResult>
 {
     public async Task<ListNotificationsResult> Handle(ListNotificationsQuery request, CancellationToken ct)
@@ -16,6 +15,6 @@ public sealed class ListNotificationsQueryHandler(INotificationRepository notifi
         var limit = request.Limit > 0 ? request.Limit : NotificationConstants.DefaultListLimit;
         var notifs = await notifications.ListAsync(request.UserId, request.BudgetProfileId, limit, ct);
         var unreadCount = await notifications.GetUnreadCountAsync(request.UserId, ct);
-        return new ListNotificationsResult(mapper.Map<List<NotificationDto>>(notifs), unreadCount);
+        return new ListNotificationsResult(notifs.ToDtos(), unreadCount);
     }
 }

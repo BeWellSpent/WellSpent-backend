@@ -5,9 +5,8 @@ namespace WellSpent.Application.Budgets;
 
 /// <summary>
 /// Manual entity-to-DTO mapping for the three money-bearing Budget entities —
-/// not AutoMapper, since each needs the decimal-to-Money conversion plus the
-/// Go wire convention of "0 = unattributed" for a nullable person id, neither
-/// of which AutoMapper's convention-based mapping does for free.
+/// each needs the decimal-to-Money conversion plus the Go wire convention of
+/// "0 = unattributed" for a nullable person id.
 /// </summary>
 public static class IncomeSourceMapping
 {
