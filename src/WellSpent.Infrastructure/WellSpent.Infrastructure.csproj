@@ -6,22 +6,12 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
-  <!-- While `make ef-model` regenerates the compiled model, build without it: it is the very code being replaced, and the project could not compile if it were stale or deleted. -->
-  <PropertyGroup Condition="'$(EF_MODEL_GEN)' == '1'">
-    <DefineConstants>$(DefineConstants);EF_MODEL_GEN</DefineConstants>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(EF_MODEL_GEN)' == '1'">
-    <Compile Remove="Persistence/CompiledModel/**" />
-  </ItemGroup>
-
   <ItemGroup>
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageReference Include="CorePush" Version="5.0.4" />
     <PackageReference Include="DotNetEnv" Version="3.2.0" />
     <PackageReference Include="Going.Plaid" Version="6.68.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.12" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.12" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
     <PackageReference Include="Resend" Version="0.23.0" />
