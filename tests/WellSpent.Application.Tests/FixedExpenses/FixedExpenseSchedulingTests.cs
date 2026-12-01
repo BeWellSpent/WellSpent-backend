@@ -39,6 +39,21 @@ public sealed class FixedExpenseSchedulingTests
         Assert.Equal(want is null ? null : DateOnly.Parse(want), got);
     }
 
+    [Theory]
+    [InlineData(29, "2026-07-29", "2026-11-29,2026-12-29")] // Helix: a 36-day period holds Nov 29 and Dec 29
+    [InlineData(30, "2026-07-30", "2026-11-30,2026-12-30")]
+    [InlineData(31, "2026-07-31", "2026-11-30,2026-12-31")] // clamped to Nov 30, then Dec 31
+    [InlineData(10, "2026-07-10", "2026-12-10")]            // one in range
+    [InlineData(1, "2026-07-01", "")]                       // Dec 1 is the only one and it is outside Nov 26 .. Nov 30
+    public void DueDatesInPeriod_ReturnsEveryDueDate_InALongPeriod(int day, string anchor, string want)
+    {
+        var fe = Monthly(new DateTime(2026, 1, 1), 1, day, DateOnly.Parse(anchor));
+        var end = want == "" ? new DateOnly(2026, 11, 30) : new DateOnly(2026, 12, 31);
+        var start = day == 10 ? new DateOnly(2026, 12, 1) : new DateOnly(2026, 11, 26);
+        var got = FixedExpenseScheduling.DueDatesInPeriod(fe, start, end).Select(d => d.ToString("yyyy-MM-dd"));
+        Assert.Equal(want == "" ? [] : want.Split(','), got);
+    }
+
     // ── IsDueInMonth ──────────────────────────────────────────────────────
 
     [Theory]

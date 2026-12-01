@@ -15,7 +15,9 @@ using WellSpent.Infrastructure.Configuration;
 // budget that is rolled back if any transaction would be lost or changed.
 //
 //   dotnet run --project src/WellSpent.Jobs.RealignPaydayPeriods -- [--profile=<guid>] [--apply]
+//   ... -- --fill-missing-bills [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
+var fillMissing = args.Contains("--fill-missing-bills");
 var only = args.FirstOrDefault(a => a.StartsWith("--profile=", StringComparison.Ordinal))?["--profile=".Length..];
 
 var config = AppConfig.Load();
@@ -39,6 +41,49 @@ if (only is not null) profileIds = profileIds.Where(id => id.ToString() == only)
 
 Console.WriteLine($"mode={(apply ? "APPLY" : "DRY RUN")} paydays_profiles={profileIds.Count}");
 var failed = 0;
+
+if (fillMissing)
+{
+    foreach (var profileId in profileIds)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
+        var transactions = sp.GetRequiredService<ITransactionRepository>();
+        var fixedExpenses = sp.GetRequiredService<IFixedExpenseRepository>();
+        var db = sp.GetRequiredService<WellSpentDbContext>();
+        try
+        {
+            var profile = await profiles.GetByIdAsync(profileId, CancellationToken.None);
+            var latest = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).OrderByDescending(p => p.StartDate).First();
+            var missing = new List<string>();
+            foreach (var fe in await fixedExpenses.ListAsync(profileId, CancellationToken.None) ?? [])
+            {
+                if (WellSpent.Application.FixedExpenses.FixedExpenseScheduling.IsWeekUnit(fe)) continue;
+                foreach (var date in WellSpent.Application.FixedExpenses.FixedExpenseScheduling.DueDatesInPeriod(fe, latest.StartDate, latest.EndDate))
+                {
+                    if (fe.EndDate is { } last && date > last) continue;
+                    if (!await fixedExpenses.HasTransactionOnDateAsync(fe.Id, date, CancellationToken.None)) missing.Add($"{date:yyyy-MM-dd} {fe.Name} {fe.PlannedAmount}");
+                }
+            }
+            Console.WriteLine($"{profileId}: period {latest.StartDate:yyyy-MM-dd}..{latest.EndDate:yyyy-MM-dd} is missing {missing.Count} bill(s)");
+            foreach (var m in missing.Order()) Console.WriteLine($"    {m}");
+            if (!apply || missing.Count == 0) continue;
+
+            await using var dbTx = await db.Database.BeginTransactionAsync();
+            await BudgetPeriodRollover.SpawnFixedExpensesAsync(profiles, transactions, fixedExpenses, logger, profile, latest.Id, latest.StartDate, latest.EndDate, CancellationToken.None);
+            await dbTx.CommitAsync();
+            Console.WriteLine($"{profileId}: created the missing bills");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "fill_missing_bills.profile_failed profile_id={ProfileId}", profileId);
+            Console.Error.WriteLine($"{profileId}: failed — nothing written");
+            return 1;
+        }
+    }
+    return 0;
+}
 
 foreach (var profileId in profileIds)
 {

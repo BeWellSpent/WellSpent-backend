@@ -45,16 +45,21 @@ public static class FixedExpenseScheduling
     /// <summary>fe's transaction date within monthStart's month, DayOfMonth clamped to that month's last day.</summary>
     public static DateOnly DateInMonth(FixedExpense fe, DateOnly monthStart) => DateInMonth(fe.DayOfMonth, monthStart);
 
-    /// <summary>A month-unit fe's due date inside [start, end] (end inclusive), or null; periods can span two calendar months.</summary>
-    public static DateOnly? DueDateInPeriod(FixedExpense fe, DateOnly start, DateOnly end)
+    /// <summary>A month-unit fe's first due date inside [start, end] (end inclusive), or null; periods can span two calendar months.</summary>
+    public static DateOnly? DueDateInPeriod(FixedExpense fe, DateOnly start, DateOnly end) =>
+        DueDatesInPeriod(fe, start, end).Cast<DateOnly?>().FirstOrDefault();
+
+    /// <summary>Every due date of a month-unit fe inside [start, end]: a period longer than a month can hold two of a monthly bill (Nov 29 and Dec 29), and each is owed.</summary>
+    public static List<DateOnly> DueDatesInPeriod(FixedExpense fe, DateOnly start, DateOnly end)
     {
+        var dates = new List<DateOnly>();
         for (var month = new DateOnly(start.Year, start.Month, 1); month <= end; month = month.AddMonths(1))
         {
             if (!IsDueInMonth(fe, month)) continue;
             var date = DateInMonth(fe, month);
-            if (date >= start && date <= end) return date;
+            if (date >= start && date <= end) dates.Add(date);
         }
-        return null;
+        return dates;
     }
 
     /// <summary>The Monday of d's week.</summary>

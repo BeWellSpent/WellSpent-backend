@@ -185,22 +185,25 @@ public static class BudgetPeriodRollover
                         transactions, fixedExpenses, fe, periodId, start, end, activePaymentMethodIds, ct);
                     continue;
                 }
-                if (FixedExpenseScheduling.DueDateInPeriod(fe, start, end) is not { } dueDate) continue;
-                if (await fixedExpenses.HasTransactionOnDateAsync(fe.Id, dueDate, ct)) continue;
-
-                await transactions.CreateTransactionAsync(new Transaction
+                foreach (var dueDate in FixedExpenseScheduling.DueDatesInPeriod(fe, start, end))
                 {
-                    Name = fe.Name,
-                    Amount = fe.PlannedAmount,
-                    PlannedAmount = fe.PlannedAmount,
-                    Date = dueDate,
-                    BudgetPeriodId = periodId,
-                    CategoryId = fe.CategoryId,
-                    PaymentMethodId = FixedExpenseSpawning.LivePaymentMethod(fe.PaymentMethodId, activePaymentMethodIds),
-                    TransactionTypeId = 1,
-                    FixedExpenseId = fe.Id,
-                    Flow = fe.Flow ?? TransactionFlow.Spend,
-                }, ct);
+                    if (fe.EndDate is { } lastPayment && dueDate > lastPayment) continue;
+                    if (await fixedExpenses.HasTransactionOnDateAsync(fe.Id, dueDate, ct)) continue;
+
+                    await transactions.CreateTransactionAsync(new Transaction
+                    {
+                        Name = fe.Name,
+                        Amount = fe.PlannedAmount,
+                        PlannedAmount = fe.PlannedAmount,
+                        Date = dueDate,
+                        BudgetPeriodId = periodId,
+                        CategoryId = fe.CategoryId,
+                        PaymentMethodId = FixedExpenseSpawning.LivePaymentMethod(fe.PaymentMethodId, activePaymentMethodIds),
+                        TransactionTypeId = 1,
+                        FixedExpenseId = fe.Id,
+                        Flow = fe.Flow ?? TransactionFlow.Spend,
+                    }, ct);
+                }
             }
             catch (Exception ex)
             {

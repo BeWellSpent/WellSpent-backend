@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.36.1",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "A period longer than a month now gets every due date of a monthly bill, not only the first — a bill due on the 29th appears for both the November and December 29th.", "es": "Un período de más de un mes ahora incluye cada fecha de vencimiento de un gasto mensual, no solo la primera — un gasto del día 29 aparece en el 29 de noviembre y en el 29 de diciembre." } }
+  ]
+}
