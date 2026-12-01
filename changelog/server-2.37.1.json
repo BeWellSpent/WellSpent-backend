@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.37.1",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Transfers count as before: money moved in from your own accounts nets against the matching money moved out, so moving funds around no longer inflates spending.", "es": "Las transferencias cuentan como antes: el dinero que entra desde tus propias cuentas se compensa con el que sale, así que mover fondos ya no infla el gasto." } }
+  ]
+}
