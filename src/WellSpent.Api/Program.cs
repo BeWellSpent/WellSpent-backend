@@ -13,7 +13,13 @@ using WellSpent.Application.Configuration;
 using WellSpent.Infrastructure;
 using WellSpent.Infrastructure.Configuration;
 
+// Process start to first managed line is runtime + assembly loading; everything after is ours. Logged once, at ready.
+var processStarted = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+var mainEnteredMs = (long)(DateTime.UtcNow - processStarted).TotalMilliseconds;
+var phase = System.Diagnostics.Stopwatch.StartNew();
+
 var config = AppConfig.Load();
+var configMs = phase.ElapsedMilliseconds;
 
 Log.Logger = new LoggerConfiguration()
     // EF Core logs every executed SQL command (with parameters) at
@@ -28,8 +34,10 @@ try
     var builder = WebApplication.CreateBuilder(args);
     builder.Host.UseSerilog();
 
+    phase.Restart();
     builder.Services.AddInfrastructure(config);
     builder.Services.AddApplication();
+    var servicesMs = phase.ElapsedMilliseconds;
 
     // The slice of AppConfig the Application layer needs — see
     // AuthOptions's doc comment for why this indirection exists.
@@ -116,23 +124,25 @@ try
         .WithExposedHeaders("ETag")
         .AllowCredentials()));
 
+    phase.Restart();
     var app = builder.Build();
+    var buildMs = phase.ElapsedMilliseconds;
 
-    // Cold-start timing for Cloud Run logs: how long after the process began it was ready, and how long the first
-    // request took to answer. Read these before deciding where start-up time is worth spending.
-    var processStarted = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+    // Cold-start timing for Cloud Run logs: where start-up went, and how the first few requests fared.
     app.Lifetime.ApplicationStarted.Register(() =>
-        app.Logger.LogInformation("startup.ready elapsed_since_process_start_ms={ElapsedMs}", (long)(DateTime.UtcNow - processStarted).TotalMilliseconds));
-    var firstRequestLogged = 0;
+        app.Logger.LogInformation("startup.ready elapsed_since_process_start_ms={ElapsedMs} before_main_ms={BeforeMainMs} config_ms={ConfigMs} services_ms={ServicesMs} build_ms={BuildMs}",
+            (long)(DateTime.UtcNow - processStarted).TotalMilliseconds, mainEnteredMs, configMs, servicesMs, buildMs));
+    var requestsLogged = 0;
     app.Use(async (context, next) =>
     {
-        if (Volatile.Read(ref firstRequestLogged) != 0) { await next(context); return; }
+        if (Volatile.Read(ref requestsLogged) >= 5) { await next(context); return; }
         var started = System.Diagnostics.Stopwatch.StartNew();
         await next(context);
-        if (Interlocked.Exchange(ref firstRequestLogged, 1) == 0)
+        var seq = Interlocked.Increment(ref requestsLogged);
+        if (seq <= 5)
         {
-            app.Logger.LogInformation("startup.first_request path={Path} status={Status} request_ms={RequestMs} elapsed_since_process_start_ms={ElapsedMs}",
-                context.Request.Path.Value, context.Response.StatusCode, started.ElapsedMilliseconds, (long)(DateTime.UtcNow - processStarted).TotalMilliseconds);
+            app.Logger.LogInformation("startup.request seq={Seq} path={Path} status={Status} request_ms={RequestMs} elapsed_since_process_start_ms={ElapsedMs}",
+                seq, context.Request.Path.Value, context.Response.StatusCode, started.ElapsedMilliseconds, (long)(DateTime.UtcNow - processStarted).TotalMilliseconds);
         }
     });
 
