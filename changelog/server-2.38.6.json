@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.6",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Behind the scenes: more detailed start-up timing, to find what slows the server after it has been idle.", "es": "Detrás de escena: medición más detallada del arranque, para encontrar qué hace más lento al servidor tras estar inactivo." } }
+  ]
+}

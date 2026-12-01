@@ -129,9 +129,10 @@ try
     var buildMs = phase.ElapsedMilliseconds;
 
     // Cold-start timing for Cloud Run logs: where start-up went, and how the first few requests fared.
+    long mapMs = 0, runCalledMs = 0;
     app.Lifetime.ApplicationStarted.Register(() =>
-        app.Logger.LogInformation("startup.ready elapsed_since_process_start_ms={ElapsedMs} before_main_ms={BeforeMainMs} config_ms={ConfigMs} services_ms={ServicesMs} build_ms={BuildMs}",
-            (long)(DateTime.UtcNow - processStarted).TotalMilliseconds, mainEnteredMs, configMs, servicesMs, buildMs));
+        app.Logger.LogInformation("startup.ready elapsed_since_process_start_ms={ElapsedMs} before_main_ms={BeforeMainMs} config_ms={ConfigMs} services_ms={ServicesMs} build_ms={BuildMs} pipeline_and_routes_ms={MapMs} run_called_at_ms={RunCalledMs}",
+            (long)(DateTime.UtcNow - processStarted).TotalMilliseconds, mainEnteredMs, configMs, servicesMs, buildMs, mapMs, runCalledMs));
     var requestsLogged = 0;
     app.Use(async (context, next) =>
     {
@@ -146,6 +147,7 @@ try
         }
     });
 
+    phase.Restart();
     app.UseForwardedHeaders();
     app.UseMiddleware<ErrorHandlingMiddleware>();
     app.UseSerilogRequestLogging();
@@ -180,7 +182,10 @@ try
     app.MapTransactionEndpoints();
     app.MapPlaidEndpoints();
     app.MapWebhookEndpoints();
+    mapMs = phase.ElapsedMilliseconds;
 
+    // ready minus this is Kestrel binding plus hosted-service start.
+    runCalledMs = (long)(DateTime.UtcNow - processStarted).TotalMilliseconds;
     app.Run();
 }
 finally
