@@ -7,6 +7,7 @@ using WellSpent.Application.Configuration;
 using WellSpent.Application.Notifications;
 using WellSpent.Application.Plaid;
 using WellSpent.Application.Tests.Budgets;
+using WellSpent.Application.Transactions;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 
@@ -39,6 +40,7 @@ public sealed class PlaidItemSyncTests
             new NotificationDispatcher(Substitute.For<INotificationRepository>(), budgets, users, Substitute.For<IPushSender>(), transactions,
                 Substitute.For<IExpenseAllocationRepository>(), Substitute.For<IEmailSender>(), Options.Create(new AuthOptions()), NullLogger<NotificationDispatcher>.Instance),
             PaycheckTriggerFactory.Create(budgets, transactions, fixedExpenses, users),
+            new OwnTransferPairer(transactions, NullLogger<OwnTransferPairer>.Instance),
             Options.Create(new AuthOptions { EncryptionKey = "test-key" }), NullLogger<PlaidSyncEngine>.Instance);
 
         var services = new ServiceCollection();

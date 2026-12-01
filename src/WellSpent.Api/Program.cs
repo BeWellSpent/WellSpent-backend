@@ -38,6 +38,7 @@ try
         o.FrontendUrl = config.FrontendUrl;
         o.ResendFromEmail = config.ResendFromEmail;
         o.CaptchaEnforcementEnabled = config.CaptchaEnforcementEnabled;
+        o.OwnTransferPairingEnabled = config.OwnTransferPairingEnabled;
         o.EmailVerificationEnabled = config.EmailVerificationEnabled;
         o.EncryptionKey = config.EncryptionKey;
     });

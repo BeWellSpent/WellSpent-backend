@@ -15,9 +15,11 @@ using WellSpent.Infrastructure.Configuration;
 // budget that is rolled back if any transaction would be lost or changed.
 //
 //   dotnet run --project src/WellSpent.Jobs.RealignPaydayPeriods -- [--profile=<guid>] [--apply]
+//   ... -- --pair-transfers --profile=<guid> [--apply]   marks matching transfer legs between own accounts as own_transfer (flow only)
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
+var pairTransfers = args.Contains("--pair-transfers");
 var onlyBill = args.FirstOrDefault(a => a.StartsWith("--only=", StringComparison.Ordinal))?["--only=".Length..];
 var only = args.FirstOrDefault(a => a.StartsWith("--profile=", StringComparison.Ordinal))?["--profile=".Length..];
 
@@ -42,6 +44,56 @@ if (only is not null) profileIds = profileIds.Where(id => id.ToString() == only)
 
 Console.WriteLine($"mode={(apply ? "APPLY" : "DRY RUN")} paydays_profiles={profileIds.Count}");
 var failed = 0;
+
+if (pairTransfers)
+{
+    if (only is null) { Console.Error.WriteLine("--pair-transfers needs --profile=<guid>"); return 2; }
+    var profileId = Guid.Parse(only);
+    await using var scope = provider.CreateAsyncScope();
+    var sp = scope.ServiceProvider;
+    var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
+    var transactions = sp.GetRequiredService<ITransactionRepository>();
+    var db = sp.GetRequiredService<WellSpentDbContext>();
+
+    var all = new List<Transaction>();
+    foreach (var period in await profiles.ListPeriodsAsync(profileId, CancellationToken.None))
+        all.AddRange(await transactions.ListTransactionsAsync(period.Id, null, null, null, CancellationToken.None) ?? []);
+    var open = all.Where(t => t.Flow == TransactionFlow.Transfer && !t.IsExcluded).OrderBy(t => t.Date).ThenBy(t => t.Id).ToList();
+    var pairs = new List<(Transaction Out, Transaction In)>();
+    foreach (var tx in open.Where(t => t.Amount > 0).ToList())
+    {
+        if (!open.Contains(tx)) continue;
+        var mirror = WellSpent.Application.Transactions.OwnTransferPairer.FindCounterpart(tx, open);
+        if (mirror is null) continue;
+        pairs.Add((tx, mirror));
+        open.Remove(tx);
+        open.Remove(mirror);
+    }
+    Console.WriteLine($"{profileId}: {pairs.Count} pair(s) of {all.Count(t => t.Flow == TransactionFlow.Transfer && !t.IsExcluded)} open transfers");
+    foreach (var (o, i) in pairs) Console.WriteLine($"    {o.Date:yyyy-MM-dd} {o.Amount,10} {o.Name?[..Math.Min(o.Name.Length, 34)]}   <->   {i.Date:yyyy-MM-dd} {i.Amount,10} {i.Name?[..Math.Min(i.Name.Length, 34)]}");
+    if (!apply || pairs.Count == 0) return 0;
+
+    var sumBefore = all.Sum(t => t.Amount);
+    await using var dbTx = await db.Database.BeginTransactionAsync();
+    foreach (var (o, i) in pairs)
+    {
+        await transactions.SetFlowAsync(o.Id, TransactionFlow.OwnTransfer, CancellationToken.None);
+        await transactions.SetFlowAsync(i.Id, TransactionFlow.OwnTransfer, CancellationToken.None);
+    }
+    var countAfter = 0; decimal sumAfter = 0; var moved = 0;
+    foreach (var period in await profiles.ListPeriodsAsync(profileId, CancellationToken.None))
+        foreach (var t in await transactions.ListTransactionsAsync(period.Id, null, null, null, CancellationToken.None) ?? [])
+        { countAfter++; sumAfter += t.Amount; if (t.Flow == TransactionFlow.OwnTransfer) moved++; }
+    if (countAfter != all.Count || sumAfter != sumBefore)
+    {
+        await dbTx.RollbackAsync();
+        Console.Error.WriteLine($"ROLLED BACK — count {all.Count}->{countAfter}, sum {sumBefore}->{sumAfter}");
+        return 1;
+    }
+    await dbTx.CommitAsync();
+    Console.WriteLine($"committed — {pairs.Count * 2} legs marked own_transfer; {countAfter} transactions and the same total before and after");
+    return 0;
+}
 
 if (fillMissing)
 {

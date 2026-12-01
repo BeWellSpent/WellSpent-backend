@@ -6,6 +6,7 @@ using WellSpent.Application.Configuration;
 using WellSpent.Application.Notifications;
 using WellSpent.Application.Plaid;
 using WellSpent.Application.Tests.Budgets;
+using WellSpent.Application.Transactions;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 
@@ -28,10 +29,13 @@ public sealed class PlaidSyncEngineTests
         Substitute.For<IExpenseAllocationRepository>(), Substitute.For<IEmailSender>(),
         Options.Create(new AuthOptions()), NullLogger<NotificationDispatcher>.Instance);
 
+    private bool PairingEnabled { get; set; }
+
     private PlaidSyncEngine CreateEngine() => new(
         _items, _users, _budgets, _transactions, _fixedExpenses, _reviews, _plaid, _crypto, Notifications,
         PaycheckTriggerFactory.Create(_budgets, _transactions, _fixedExpenses, _users),
-        Options.Create(new AuthOptions { EncryptionKey = "test-key" }),
+        new OwnTransferPairer(_transactions, NullLogger<OwnTransferPairer>.Instance),
+        Options.Create(new AuthOptions { EncryptionKey = "test-key", OwnTransferPairingEnabled = PairingEnabled }),
         NullLogger<PlaidSyncEngine>.Instance);
 
     private static PlaidItem NewItem(Guid profileId) =>
@@ -659,6 +663,43 @@ public sealed class PlaidSyncEngineTests
         Assert.Equal(1, result.Imported);
         Assert.Equal(rawPeriodId, created!.BudgetPeriodId);
         await _budgets.DidNotReceive().GetPeriodByDateAsync(item.BudgetProfileId, new DateOnly(2026, 3, 15), Arg.Any<CancellationToken>());
+    }
+
+    private async Task<Guid> ImportTransferWithMirror(bool pairingEnabled)
+    {
+        PairingEnabled = pairingEnabled;
+        var item = NewItem(Guid.NewGuid());
+        SetUpDefaults(item);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var mirrorId = Guid.NewGuid();
+        _plaid.SyncTransactionsAsync("real-access-token", "", Arg.Any<CancellationToken>())
+            .Returns(new PlaidSyncResult([new PlaidImportedTransaction("plaid-tx-1", "acct-1", "Online Transfer to SAV", 250m, today, "TRANSFER_OUT", "TRANSFER_OUT_ACCOUNT_TRANSFER", "", "", "")], [], [], "new-cursor"));
+        _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns(new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = item.BudgetProfileId, StartDate = today.AddDays(-10), EndDate = today.AddDays(10) });
+        _transactions.GetPaymentMethodByPlaidAccountIdAsync("acct-1", Arg.Any<CancellationToken>())
+            .Returns(new PaymentMethod { Id = Guid.NewGuid(), Name = "Checking" });
+        _transactions.ListTransferCandidatesAsync(item.BudgetProfileId, -250m, Arg.Any<DateOnly>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns([new Transaction { Id = mirrorId, Amount = -250m, Date = today, PaymentMethodId = Guid.NewGuid(), Flow = TransactionFlow.Transfer }]);
+
+        await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+        return mirrorId;
+    }
+
+    [Fact]
+    public async Task TransferImport_WithAMirrorInAnotherAccount_IsPairedAsOwnTransfers_WhenEnabled()
+    {
+        var mirrorId = await ImportTransferWithMirror(pairingEnabled: true);
+
+        await _transactions.Received(1).SetFlowAsync(mirrorId, TransactionFlow.OwnTransfer, Arg.Any<CancellationToken>());
+        await _transactions.Received(2).SetFlowAsync(Arg.Any<Guid>(), TransactionFlow.OwnTransfer, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task TransferImport_LeavesTransfersAlone_WhenPairingIsOff()
+    {
+        await ImportTransferWithMirror(pairingEnabled: false);
+
+        await _transactions.DidNotReceive().SetFlowAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
