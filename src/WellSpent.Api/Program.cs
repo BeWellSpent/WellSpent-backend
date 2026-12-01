@@ -1,6 +1,7 @@
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
@@ -127,6 +128,26 @@ try
     phase.Restart();
     var app = builder.Build();
     var buildMs = phase.ElapsedMilliseconds;
+
+    // Pays the first-request costs (EF model build, Npgsql connect/TLS, waking Neon) while Kestrel is still starting,
+    // on start-up CPU boost, so the first real request finds them done. Failure is logged, never fatal.
+    _ = Task.Run(async () =>
+    {
+        var warm = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<WellSpentDbContext>();
+            _ = db.Model;
+            var modelMs = warm.ElapsedMilliseconds;
+            await db.Database.ExecuteSqlRawAsync("SELECT 1");
+            app.Logger.LogInformation("startup.warmup ok model_ms={ModelMs} total_ms={TotalMs}", modelMs, warm.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogWarning(ex, "startup.warmup failed after_ms={ElapsedMs}", warm.ElapsedMilliseconds);
+        }
+    });
 
     // Cold-start timing for Cloud Run logs: where start-up went, and how the first few requests fared.
     long mapMs = 0, runCalledMs = 0;
