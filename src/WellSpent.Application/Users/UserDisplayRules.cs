@@ -2,7 +2,7 @@ using WellSpent.Domain.Entities;
 
 namespace WellSpent.Application.Users;
 
-/// <summary>Pure derivation rules mirrored from internal/handler/convert.go and user_handler.go — kept as plain functions so AutoMapper's profile stays a thin wiring layer.</summary>
+/// <summary>Pure derivation rules mirrored from internal/handler/convert.go and user_handler.go — kept as plain functions used by <see cref="UserMapping"/>.</summary>
 public static class UserDisplayRules
 {
     /// <summary>Set by hand only (migration 000045) to exempt QA/automated-test accounts from the client-side email-verification gate.</summary>

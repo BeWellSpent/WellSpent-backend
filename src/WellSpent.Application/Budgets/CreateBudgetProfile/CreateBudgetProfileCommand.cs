@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application.Users;
@@ -15,7 +14,7 @@ public sealed record CreateBudgetProfileResult(BudgetProfileDto Profile, BudgetP
 
 public sealed class CreateBudgetProfileCommandHandler(
     IBudgetProfileRepository profiles, IUserRepository users, ITransactionRepository transactions,
-    IFixedExpenseRepository fixedExpenses, IMapper mapper, TaxReserveRecalculator taxReserve, PeriodPlanSnapshotter snapshotter,
+    IFixedExpenseRepository fixedExpenses, TaxReserveRecalculator taxReserve, PeriodPlanSnapshotter snapshotter,
     ILogger<CreateBudgetProfileCommandHandler> logger)
     : IRequestHandler<CreateBudgetProfileCommand, CreateBudgetProfileResult>
 {
@@ -75,6 +74,6 @@ public sealed class CreateBudgetProfileCommandHandler(
             logger.LogError(ex, "budget_profile.create.first_period_failed profile_id={ProfileId}", profile.Id);
         }
 
-        return new CreateBudgetProfileResult(mapper.Map<BudgetProfileDto>(profile), period is null ? null : mapper.Map<BudgetPeriodDto>(period));
+        return new CreateBudgetProfileResult(profile.ToDto(), period is null ? null : period.ToDto());
     }
 }

@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
@@ -10,13 +9,13 @@ public sealed record SetBudgetAutoUpdatePlannedAmountCommand(Guid UserId, Guid B
     : IRequest<BudgetProfileDto>;
 
 public sealed class SetBudgetAutoUpdatePlannedAmountCommandHandler(
-    BudgetAccessGuard access, IBudgetProfileRepository profiles, IMapper mapper)
+    BudgetAccessGuard access, IBudgetProfileRepository profiles)
     : IRequestHandler<SetBudgetAutoUpdatePlannedAmountCommand, BudgetProfileDto>
 {
     public async Task<BudgetProfileDto> Handle(SetBudgetAutoUpdatePlannedAmountCommand request, CancellationToken ct)
     {
         await access.EnsureAdminAsync(request.BudgetProfileId, request.UserId, ct);
         var profile = await profiles.SetAutoUpdatePlannedAmountAsync(request.BudgetProfileId, request.Enabled, ct);
-        return mapper.Map<BudgetProfileDto>(profile);
+        return profile.ToDto();
     }
 }

@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -19,14 +18,11 @@ public sealed class ChangeEmailCommandHandlerTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private readonly IEmailSender _emailSender = Substitute.For<IEmailSender>();
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<UserMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
     private ChangeEmailCommandHandler CreateHandler()
     {
         var options = Options.Create(new AuthOptions { FrontendUrl = "http://localhost:3000" });
         var mailer = new VerificationMailer(_users, _emailSender, options, NullLogger<VerificationMailer>.Instance);
-        return new ChangeEmailCommandHandler(_users, mailer, Mapper, _refreshTokens, NullLogger<ChangeEmailCommandHandler>.Instance);
+        return new ChangeEmailCommandHandler(_users, mailer, _refreshTokens, NullLogger<ChangeEmailCommandHandler>.Instance);
     }
 
     [Fact]

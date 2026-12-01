@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
@@ -13,7 +12,7 @@ public sealed record AddBudgetPeopleCommand(Guid UserId, Guid BudgetProfileId, L
     : IRequest<List<BudgetPersonDto>>;
 
 public sealed class AddBudgetPeopleCommandHandler(
-    BudgetAccessGuard access, IBudgetProfileRepository profiles, IUserRepository users, IMapper mapper)
+    BudgetAccessGuard access, IBudgetProfileRepository profiles, IUserRepository users)
     : IRequestHandler<AddBudgetPeopleCommand, List<BudgetPersonDto>>
 {
     public async Task<List<BudgetPersonDto>> Handle(AddBudgetPeopleCommand request, CancellationToken ct)
@@ -62,6 +61,6 @@ public sealed class AddBudgetPeopleCommandHandler(
             results.Add(added);
         }
 
-        return mapper.Map<List<BudgetPersonDto>>(results);
+        return results.ToDtos();
     }
 }

@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
@@ -16,11 +15,8 @@ public sealed class UpsertAlertSubscriptionCommandHandlerTests
     private readonly INotificationRepository _notifications = Substitute.For<INotificationRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<NotificationMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
     private UpsertAlertSubscriptionCommandHandler CreateHandler() =>
-        new(_notifications, _users, new BudgetAccessGuard(_profiles), Mapper);
+        new(_notifications, _users, new BudgetAccessGuard(_profiles));
 
     private (Guid UserId, Guid ProfileId) SetUpOwner(string plan)
     {

@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
@@ -16,9 +15,6 @@ public sealed class CreateBudgetProfileCommandHandlerTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private readonly ITransactionRepository _transactions = Substitute.For<ITransactionRepository>();
     private readonly IFixedExpenseRepository _fixedExpenses = Substitute.For<IFixedExpenseRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
     private TaxReserveRecalculator TaxReserve => new(_profiles, _users, NullLogger<TaxReserveRecalculator>.Instance);
 
     public CreateBudgetProfileCommandHandlerTests()
@@ -29,7 +25,7 @@ public sealed class CreateBudgetProfileCommandHandlerTests
     }
 
     private CreateBudgetProfileCommandHandler CreateHandler() =>
-        new(_profiles, _users, _transactions, _fixedExpenses, Mapper, TaxReserve,
+        new(_profiles, _users, _transactions, _fixedExpenses, TaxReserve,
             new PeriodPlanSnapshotter(_profiles, _transactions, Substitute.For<IExpenseAllocationRepository>(), _fixedExpenses, Substitute.For<IBudgetPeriodPlanRepository>(), NullLogger<PeriodPlanSnapshotter>.Instance),
             NullLogger<CreateBudgetProfileCommandHandler>.Instance);
 

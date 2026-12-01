@@ -1,4 +1,3 @@
-using AutoMapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
@@ -15,10 +14,7 @@ public sealed class AddBudgetPeopleCommandHandlerTests
 {
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
-    private static readonly IMapper Mapper = new MapperConfiguration(
-        cfg => cfg.AddProfile<BudgetMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-
-    private AddBudgetPeopleCommandHandler CreateHandler() => new(new BudgetAccessGuard(_profiles), _profiles, _users, Mapper);
+    private AddBudgetPeopleCommandHandler CreateHandler() => new(new BudgetAccessGuard(_profiles), _profiles, _users);
 
     private (Guid AdminId, Guid ProfileId) SetUpOwner(string plan = "pro", string? countryCode = "US")
     {

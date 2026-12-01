@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
@@ -9,7 +8,7 @@ namespace WellSpent.Application.Budgets.ConfirmPeriodReview;
 public sealed record ConfirmPeriodReviewCommand(Guid UserId, Guid Id) : IRequest<BudgetPeriodDto>;
 
 public sealed class ConfirmPeriodReviewCommandHandler(
-    BudgetAccessGuard access, IBudgetProfileRepository profiles, IMapper mapper)
+    BudgetAccessGuard access, IBudgetProfileRepository profiles)
     : IRequestHandler<ConfirmPeriodReviewCommand, BudgetPeriodDto>
 {
     public async Task<BudgetPeriodDto> Handle(ConfirmPeriodReviewCommand request, CancellationToken ct)
@@ -20,6 +19,6 @@ public sealed class ConfirmPeriodReviewCommandHandler(
             await profiles.SetPeriodNeedsReviewAsync(period.Id, false, ct);
             period.NeedsReview = false;
         }
-        return mapper.Map<BudgetPeriodDto>(period);
+        return period.ToDto();
     }
 }

@@ -1,8 +1,6 @@
 using System.Reflection;
-using AutoMapper;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace WellSpent.Application;
 
@@ -13,12 +11,6 @@ public static class DependencyInjection
         var thisAssembly = Assembly.GetExecutingAssembly();
 
         services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(thisAssembly));
-
-        services.AddSingleton<IMapper>(_ =>
-        {
-            var config = new MapperConfiguration(cfg => cfg.AddMaps(thisAssembly), NullLoggerFactory.Instance);
-            return config.CreateMapper();
-        });
 
         services.AddScoped<Common.VerificationMailer>();
         services.AddSingleton(_ => new AppAttest.AppAttestVerifier(AppAttest.AppAttestVerifier.LoadAppleRoot()));

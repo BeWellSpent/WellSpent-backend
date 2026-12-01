@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Exceptions;
@@ -12,7 +11,7 @@ namespace WellSpent.Application.Changelog.ListChangelog;
 /// </summary>
 public sealed record ListChangelogQuery(IReadOnlyList<string> Components, int LimitPerComponent) : IRequest<ChangelogListResult>;
 
-public sealed class ListChangelogQueryHandler(IChangelogRepository changelog, IMapper mapper)
+public sealed class ListChangelogQueryHandler(IChangelogRepository changelog)
     : IRequestHandler<ListChangelogQuery, ChangelogListResult>
 {
     public async Task<ChangelogListResult> Handle(ListChangelogQuery request, CancellationToken ct)
@@ -46,6 +45,6 @@ public sealed class ListChangelogQueryHandler(IChangelogRepository changelog, IM
             kept.Add(r);
         }
 
-        return new ChangelogListResult(mapper.Map<List<ChangelogReleaseDto>>(kept), ChangelogConstants.ServerVersion);
+        return new ChangelogListResult(kept.ToDtos(), ChangelogConstants.ServerVersion);
     }
 }

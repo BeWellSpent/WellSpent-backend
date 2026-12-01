@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
@@ -13,7 +12,7 @@ public sealed record UpsertAlertSubscriptionCommand(
     : IRequest<AlertSubscriptionDto>;
 
 public sealed class UpsertAlertSubscriptionCommandHandler(
-    INotificationRepository notifications, IUserRepository users, BudgetAccessGuard access, IMapper mapper)
+    INotificationRepository notifications, IUserRepository users, BudgetAccessGuard access)
     : IRequestHandler<UpsertAlertSubscriptionCommand, AlertSubscriptionDto>
 {
     public async Task<AlertSubscriptionDto> Handle(UpsertAlertSubscriptionCommand request, CancellationToken ct)
@@ -52,6 +51,6 @@ public sealed class UpsertAlertSubscriptionCommandHandler(
         };
 
         var saved = await notifications.UpsertSubscriptionAsync(subscription, ct);
-        return mapper.Map<AlertSubscriptionDto>(saved);
+        return saved.ToDto();
     }
 }

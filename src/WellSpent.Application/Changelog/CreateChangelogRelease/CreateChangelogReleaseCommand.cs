@@ -1,4 +1,3 @@
-using AutoMapper;
 using MediatR;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Entities;
@@ -20,7 +19,7 @@ public sealed record CreateChangelogReleaseCommand(
 /// from Go's unwrapped per-item loop.
 /// </summary>
 public sealed class CreateChangelogReleaseCommandHandler(
-    Domain.Abstractions.IChangelogRepository changelog, SuperuserGuard superuser, IMapper mapper)
+    Domain.Abstractions.IChangelogRepository changelog, SuperuserGuard superuser)
     : IRequestHandler<CreateChangelogReleaseCommand, ChangelogReleaseDto>
 {
     public async Task<ChangelogReleaseDto> Handle(CreateChangelogReleaseCommand request, CancellationToken ct)
@@ -74,6 +73,6 @@ public sealed class CreateChangelogReleaseCommandHandler(
         // DuplicateException — republishing a version has to fail loudly, not
         // list it twice.
         var created = await changelog.CreateReleaseAsync(release, ct);
-        return mapper.Map<ChangelogReleaseDto>(created);
+        return created.ToDto();
     }
 }
