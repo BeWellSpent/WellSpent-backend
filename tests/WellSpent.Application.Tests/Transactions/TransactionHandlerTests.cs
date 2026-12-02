@@ -370,7 +370,7 @@ public sealed class TransactionHandlerTests
         var tx = new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = periodId, PlaidTransactionId = "plaid-1" };
         _transactions.GetTransactionAsync(tx.Id, Arg.Any<CancellationToken>()).Returns(tx);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new DeleteTransactionCommandHandler(Access, _transactions)
+        await Assert.ThrowsAsync<AppValidationException>(() => new DeleteTransactionCommandHandler(Access, _transactions, NullLogger<DeleteTransactionCommandHandler>.Instance)
             .Handle(new DeleteTransactionCommand(adminId, tx.Id), CancellationToken.None));
     }
 
@@ -381,9 +381,26 @@ public sealed class TransactionHandlerTests
         var tx = new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = periodId };
         _transactions.GetTransactionAsync(tx.Id, Arg.Any<CancellationToken>()).Returns(tx);
 
-        await new DeleteTransactionCommandHandler(Access, _transactions).Handle(new DeleteTransactionCommand(adminId, tx.Id), CancellationToken.None);
+        await new DeleteTransactionCommandHandler(Access, _transactions, NullLogger<DeleteTransactionCommandHandler>.Instance).Handle(new DeleteTransactionCommand(adminId, tx.Id), CancellationToken.None);
 
         await _transactions.Received(1).DeleteTransactionAsync(tx.Id, periodId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delete_RestoresImportsMatchedToIt_BeforeDeleting()
+    {
+        var (adminId, _, periodId) = SetUpOpenPeriod();
+        var tx = new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = periodId, FixedExpenseId = Guid.NewGuid() };
+        _transactions.GetTransactionAsync(tx.Id, Arg.Any<CancellationToken>()).Returns(tx);
+
+        await new DeleteTransactionCommandHandler(Access, _transactions, NullLogger<DeleteTransactionCommandHandler>.Instance)
+            .Handle(new DeleteTransactionCommand(adminId, tx.Id), CancellationToken.None);
+
+        Received.InOrder(() =>
+        {
+            _transactions.RestoreExcludedImportsMatchedToAsync(Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == tx.Id), Arg.Any<CancellationToken>());
+            _transactions.DeleteTransactionAsync(tx.Id, periodId, Arg.Any<CancellationToken>());
+        });
     }
 
     // ── MarkAsPaid / UnmarkAsPaid / SetExcluded ──────────────────────────────

@@ -226,6 +226,27 @@ public sealed class FixedExpenseHandlerTests
     }
 
     [Fact]
+    public async Task Update_RescheduledToFuture_RestoresImportsMatchedToTheRowsItDeletes_BeforeDeleting()
+    {
+        var (adminId, profileId) = SetUpProfile();
+        var feId = Guid.NewGuid();
+        var unpaid = new List<Guid> { Guid.NewGuid() };
+        _profiles.GetLatestPeriodAsync(profileId, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profileId, StartDate = new DateOnly(2026, 2, 1), EndDate = new DateOnly(2026, 2, 28) });
+        _fixedExpenses.UpdateAsync(Arg.Any<FixedExpense>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<FixedExpense>());
+        _fixedExpenses.ListUnpaidTransactionIdsAsync(feId, profileId, Arg.Any<CancellationToken>()).Returns(unpaid);
+
+        await CreateUpdateFixedExpenseHandler()
+            .Handle(new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(anchorDate: new DateOnly(2030, 1, 1))), CancellationToken.None);
+
+        Received.InOrder(() =>
+        {
+            _transactions.RestoreExcludedImportsMatchedToAsync(unpaid, Arg.Any<CancellationToken>());
+            _fixedExpenses.DeleteUnpaidTransactionsAsync(feId, profileId, Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
     public async Task Update_NoTransactionYet_Spawns()
     {
         var (adminId, profileId) = SetUpProfile();
@@ -310,7 +331,7 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>())
             .Returns(new FixedExpense { Id = feId, BudgetProfileId = Guid.NewGuid(), Name = "Other" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses)
+        await Assert.ThrowsAsync<ForbiddenException>(() => new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses, _transactions, NullLogger<DeleteFixedExpenseCommandHandler>.Instance)
             .Handle(new DeleteFixedExpenseCommand(adminId, feId, profileId), CancellationToken.None));
     }
 
@@ -322,10 +343,45 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>())
             .Returns(new FixedExpense { Id = feId, BudgetProfileId = profileId, Name = "Rent" });
 
-        await new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses)
+        await new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses, _transactions, NullLogger<DeleteFixedExpenseCommandHandler>.Instance)
             .Handle(new DeleteFixedExpenseCommand(adminId, feId, profileId), CancellationToken.None);
 
         await _fixedExpenses.Received(1).DeleteUnpaidTransactionsAsync(feId, profileId, Arg.Any<CancellationToken>());
+        await _fixedExpenses.Received(1).DeactivateAsync(feId, profileId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delete_RestoresImportsMatchedToTheUnpaidRowsItRemoves_BeforeRemovingThem()
+    {
+        var (adminId, profileId) = SetUpProfile();
+        var feId = Guid.NewGuid();
+        var unpaid = new List<Guid> { Guid.NewGuid(), Guid.NewGuid() };
+        _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>()).Returns(new FixedExpense { Id = feId, BudgetProfileId = profileId, Name = "Mazda" });
+        _fixedExpenses.ListUnpaidTransactionIdsAsync(feId, profileId, Arg.Any<CancellationToken>()).Returns(unpaid);
+        _transactions.RestoreExcludedImportsMatchedToAsync(unpaid, Arg.Any<CancellationToken>()).Returns(1);
+
+        await new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses, _transactions, NullLogger<DeleteFixedExpenseCommandHandler>.Instance)
+            .Handle(new DeleteFixedExpenseCommand(adminId, feId, profileId), CancellationToken.None);
+
+        Received.InOrder(() =>
+        {
+            _transactions.RestoreExcludedImportsMatchedToAsync(unpaid, Arg.Any<CancellationToken>());
+            _fixedExpenses.DeleteUnpaidTransactionsAsync(feId, profileId, Arg.Any<CancellationToken>());
+            _fixedExpenses.DeactivateAsync(feId, profileId, Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
+    public async Task Delete_StillDeactivatesTheBill_WhenCleaningItsUnpaidRowsFails()
+    {
+        var (adminId, profileId) = SetUpProfile();
+        var feId = Guid.NewGuid();
+        _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>()).Returns(new FixedExpense { Id = feId, BudgetProfileId = profileId, Name = "Mazda" });
+        _fixedExpenses.ListUnpaidTransactionIdsAsync(feId, profileId, Arg.Any<CancellationToken>()).Returns<List<Guid>>(_ => throw new InvalidOperationException("db down"));
+
+        await new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses, _transactions, NullLogger<DeleteFixedExpenseCommandHandler>.Instance)
+            .Handle(new DeleteFixedExpenseCommand(adminId, feId, profileId), CancellationToken.None);
+
         await _fixedExpenses.Received(1).DeactivateAsync(feId, profileId, Arg.Any<CancellationToken>());
     }
 

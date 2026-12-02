@@ -1,0 +1,8 @@
+{
+  "component": "server",
+  "version": "2.38.13",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Deleting or editing a bill in the plan no longer changes that bill in earlier periods, and a bill missing from the current period is now created.", "es": "Eliminar o editar una factura del plan ya no cambia esa factura en períodos anteriores, y una factura que faltaba en el período actual ahora se crea." } },
+    { "changeType": "fixed", "summary": { "en": "A bank payment that was matched to a bill no longer disappears from your totals when that bill is deleted: it counts again as a normal transaction.", "es": "Un pago bancario que estaba asociado a una factura ya no desaparece de tus totales cuando se elimina esa factura: vuelve a contar como una transacción normal." } }
+  ]
+}

@@ -32,6 +32,13 @@ public interface ITransactionRepository
     /// </summary>
     Task DeleteTransactionAsync(Guid id, Guid? budgetPeriodId, CancellationToken ct);
 
+    /// <summary>
+    /// Deleting a bill cascades away the review that matched a bank import to it, which would leave that
+    /// import excluded and counted nowhere. Call this first: it makes every import confirmed against any of
+    /// these transactions count again, and returns how many it restored.
+    /// </summary>
+    Task<int> RestoreExcludedImportsMatchedToAsync(IReadOnlyCollection<Guid> matchedTransactionIds, CancellationToken ct);
+
     /// <summary>Null when no transaction carries this Plaid id — a normal case (not yet imported), not an error.</summary>
     Task<Transaction?> GetTransactionByPlaidIdAsync(string plaidTransactionId, CancellationToken ct);
 

@@ -90,29 +90,30 @@ public sealed class FixedExpenseRepository(WellSpentDbContext db) : IFixedExpens
     public async Task<bool> HasTransactionOnDateAsync(Guid fixedExpenseId, DateOnly targetDate, CancellationToken ct) =>
         await db.Transactions.AnyAsync(t => t.FixedExpenseId == fixedExpenseId && t.Date == targetDate, ct);
 
+    /// <summary>This bill's rows in the profile's open (latest) period only. A plan edit must never reach into an earlier period.</summary>
+    private IQueryable<Transaction> InCurrentPeriod(Guid fixedExpenseId, Guid budgetProfileId) =>
+        db.Transactions.Where(t => t.FixedExpenseId == fixedExpenseId &&
+            db.BudgetPeriods.Any(bp => bp.Id == t.BudgetPeriodId && bp.BudgetProfileId == budgetProfileId &&
+                bp.StartDate == db.BudgetPeriods.Where(x => x.BudgetProfileId == budgetProfileId).Max(x => x.StartDate)));
+
     public async Task<Transaction?> GetTransactionAsync(Guid fixedExpenseId, Guid budgetProfileId, CancellationToken ct) =>
-        await db.Transactions
-            .Where(t => t.FixedExpenseId == fixedExpenseId &&
-                db.BudgetPeriods.Any(bp => bp.Id == t.BudgetPeriodId && bp.BudgetProfileId == budgetProfileId && !bp.IsArchived))
+        await InCurrentPeriod(fixedExpenseId, budgetProfileId)
             .OrderBy(t => t.IsPaid).ThenByDescending(t => t.Date)
             .FirstOrDefaultAsync(ct);
 
+    public async Task<List<Guid>> ListUnpaidTransactionIdsAsync(Guid fixedExpenseId, Guid budgetProfileId, CancellationToken ct) =>
+        await InCurrentPeriod(fixedExpenseId, budgetProfileId).Where(t => !t.IsPaid).Select(t => t.Id).ToListAsync(ct);
+
     public async Task DeleteUnpaidTransactionsAsync(Guid fixedExpenseId, Guid budgetProfileId, CancellationToken ct)
     {
-        await db.Transactions
-            .Where(t => t.FixedExpenseId == fixedExpenseId && !t.IsPaid &&
-                db.BudgetPeriods.Any(bp => bp.Id == t.BudgetPeriodId && bp.BudgetProfileId == budgetProfileId && !bp.IsArchived))
-            .ExecuteDeleteAsync(ct);
+        await InCurrentPeriod(fixedExpenseId, budgetProfileId).Where(t => !t.IsPaid).ExecuteDeleteAsync(ct);
     }
 
     public async Task UpdateTransactionFromFixedExpenseAsync(
         Guid fixedExpenseId, Guid budgetProfileId, string name, decimal plannedAmount,
         int? categoryId, Guid? paymentMethodId, DateOnly date, CancellationToken ct, string? flow = null)
     {
-        var tx = await db.Transactions
-            .Where(t => t.FixedExpenseId == fixedExpenseId && !t.IsPaid &&
-                db.BudgetPeriods.Any(bp => bp.Id == t.BudgetPeriodId && bp.BudgetProfileId == budgetProfileId && !bp.IsArchived))
-            .FirstOrDefaultAsync(ct);
+        var tx = await InCurrentPeriod(fixedExpenseId, budgetProfileId).Where(t => !t.IsPaid).FirstOrDefaultAsync(ct);
         if (tx is null) return;
         tx.Name = name;
         tx.PlannedAmount = plannedAmount;
@@ -127,10 +128,7 @@ public sealed class FixedExpenseRepository(WellSpentDbContext db) : IFixedExpens
     public async Task UpdatePaidTransactionFromFixedExpenseAsync(
         Guid fixedExpenseId, Guid budgetProfileId, string name, int? categoryId, Guid? paymentMethodId, CancellationToken ct, string? flow = null)
     {
-        var tx = await db.Transactions
-            .Where(t => t.FixedExpenseId == fixedExpenseId && t.IsPaid &&
-                db.BudgetPeriods.Any(bp => bp.Id == t.BudgetPeriodId && bp.BudgetProfileId == budgetProfileId && !bp.IsArchived))
-            .FirstOrDefaultAsync(ct);
+        var tx = await InCurrentPeriod(fixedExpenseId, budgetProfileId).Where(t => t.IsPaid).FirstOrDefaultAsync(ct);
         if (tx is null) return;
         tx.Name = name;
         tx.CategoryId = categoryId;

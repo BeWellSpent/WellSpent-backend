@@ -78,6 +78,15 @@ public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionR
         await db.Transactions.Where(t => t.Id == id && t.BudgetPeriodId == budgetPeriodId).ExecuteDeleteAsync(ct);
     }
 
+    public async Task<int> RestoreExcludedImportsMatchedToAsync(IReadOnlyCollection<Guid> matchedTransactionIds, CancellationToken ct)
+    {
+        if (matchedTransactionIds.Count == 0) return 0;
+        return await db.Transactions
+            .Where(t => t.IsExcluded && db.TransactionReviews.Any(r =>
+                r.TransactionId == t.Id && r.Status == "confirmed" && matchedTransactionIds.Contains(r.MatchedTransactionId)))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsExcluded, false), ct);
+    }
+
     public async Task<Transaction?> GetTransactionByPlaidIdAsync(string plaidTransactionId, CancellationToken ct) =>
         await db.Transactions.FirstOrDefaultAsync(t => t.PlaidTransactionId == plaidTransactionId, ct);
 
