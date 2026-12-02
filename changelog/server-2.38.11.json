@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.11",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Paychecks, transfers and card payments from your bank now appear once they have posted, and carry the date your bank shows, instead of the earlier day they were authorized.", "es": "Los pagos de nómina, transferencias y pagos de tarjeta de tu banco ahora aparecen cuando se acreditan y llevan la fecha que muestra tu banco, en lugar del día anterior en que se autorizaron." } }
+  ]
+}

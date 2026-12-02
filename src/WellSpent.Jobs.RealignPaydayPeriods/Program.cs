@@ -18,6 +18,7 @@ using WellSpent.Infrastructure.Configuration;
 //   dotnet run --project src/WellSpent.Jobs.RealignPaydayPeriods -- [--profile=<guid>] [--apply]
 //   ... -- --pair-transfers --profile=<guid> [--apply]   marks matching transfer legs between own accounts as own_transfer (flow only)
 //   ... -- --audit-boundaries [--profile=<guid>] [--apply]   every period boundary against its real paychecks; --apply moves the wrong ones (nothing lost, per-budget rollback)
+//   ... -- --audit-posted-dates [--profile=<guid>] [--apply]   re-reads each bank connection's history from Plaid (read-only) and lists paychecks, transfers and card payments whose stored date is the authorized day rather than the posted day; --apply corrects them
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
@@ -46,6 +47,81 @@ if (only is not null) profileIds = profileIds.Where(id => id.ToString() == only)
 
 Console.WriteLine($"mode={(apply ? "APPLY" : "DRY RUN")} paydays_profiles={profileIds.Count}");
 var failed = 0;
+
+if (args.Contains("--audit-posted-dates"))
+{
+    foreach (var profileId in profileIds)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
+        var transactions = sp.GetRequiredService<ITransactionRepository>();
+        var plaidItems = sp.GetRequiredService<IPlaidItemRepository>();
+        var plaid = sp.GetRequiredService<WellSpent.Application.Abstractions.IPlaidClient>();
+        var crypto = sp.GetRequiredService<WellSpent.Application.Abstractions.ICryptoService>();
+        var db = sp.GetRequiredService<WellSpentDbContext>();
+        try
+        {
+            var periods = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).ToDictionary(p => p.Id);
+            var candidates = new List<(Transaction Local, string PlaidId, DateOnly NewDate, BudgetPeriod? Target)>();
+            var items = (await plaidItems.ListNonDisconnectedAsync(CancellationToken.None)).Where(i => i.BudgetProfileId == profileId).ToList();
+            Console.WriteLine($"{profileId}: {items.Count} bank connection(s)");
+            foreach (var item in items)
+            {
+                // Full history from an empty cursor; nothing is stored, so the connection's real cursor is untouched.
+                var sync = await plaid.SyncTransactionsAsync(crypto.Decrypt(item.AccessToken, config.EncryptionKey), "", CancellationToken.None);
+                foreach (var tx in sync.Added)
+                {
+                    var flow = WellSpent.Application.Plaid.PlaidFlowMapping.Resolve(tx.Name, tx.PfcPrimary, tx.PfcDetailed);
+                    if (!WellSpent.Application.Plaid.PlaidFlowMapping.IsBankMovement(flow) || tx.Pending || tx.PostedDate == default) continue;
+                    var local = await transactions.GetTransactionByPlaidIdAsync(tx.PlaidId, CancellationToken.None);
+                    if (local?.Date is not { } stored || stored == tx.PostedDate) continue;
+                    var target = await profiles.GetPeriodByDateAsync(profileId, tx.PostedDate, CancellationToken.None);
+                    candidates.Add((local, tx.PlaidId, tx.PostedDate, target));
+                }
+            }
+
+            foreach (var c in candidates.OrderBy(c => c.NewDate))
+            {
+                var from = periods.TryGetValue(c.Local.BudgetPeriodId ?? Guid.Empty, out var fromPeriod) ? fromPeriod : null;
+                var moves = c.Target is not null && c.Target.Id != c.Local.BudgetPeriodId && !c.Local.PeriodOverridden;
+                Console.WriteLine($"    {c.Local.Date:yyyy-MM-dd} -> {c.NewDate:yyyy-MM-dd} {c.Local.Flow,-9} {c.Local.Amount,10} {c.Local.Name?[..Math.Min(c.Local.Name.Length, 30)]}"
+                    + (moves ? $"   MOVES period {from?.StartDate:yyyy-MM-dd} -> {c.Target!.StartDate:yyyy-MM-dd}" : c.Target is null ? "   (no period holds the new date, left in place)" : ""));
+            }
+            Console.WriteLine($"{profileId}: {candidates.Count} row(s) differ from their posted date");
+            if (!apply || candidates.Count == 0) continue;
+
+            var before = new List<Transaction>();
+            foreach (var p in periods.Values) before.AddRange(await transactions.ListTransactionsAsync(p.Id, null, null, null, CancellationToken.None) ?? []);
+            var (countBefore, sumBefore) = (before.Count, before.Sum(t => t.Amount));
+            await using var dbTx = await db.Database.BeginTransactionAsync();
+            foreach (var c in candidates)
+            {
+                await transactions.RepointTransactionPlaidIdAsync(c.PlaidId, c.PlaidId, c.Local.Name ?? "", c.Local.Amount, c.NewDate, CancellationToken.None);
+                if (c.Target is not null && c.Target.Id != c.Local.BudgetPeriodId && !c.Local.PeriodOverridden)
+                    await transactions.ReassignPeriodAsync(c.Local.Id, c.Target.Id, CancellationToken.None);
+            }
+            var after = new List<Transaction>();
+            foreach (var p in periods.Values) after.AddRange(await transactions.ListTransactionsAsync(p.Id, null, null, null, CancellationToken.None) ?? []);
+            if (after.Count != countBefore || after.Sum(t => t.Amount) != sumBefore)
+            {
+                await dbTx.RollbackAsync();
+                failed++;
+                Console.Error.WriteLine($"{profileId}: ROLLED BACK — count {countBefore}->{after.Count}, sum {sumBefore}->{after.Sum(t => t.Amount)}");
+                continue;
+            }
+            await dbTx.CommitAsync();
+            Console.WriteLine($"{profileId}: committed — {candidates.Count} dates corrected, {countBefore} transactions and the same total before and after");
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            logger.LogError(ex, "realign.posted_dates_profile_failed profile_id={ProfileId}", profileId);
+            Console.Error.WriteLine($"{profileId}: failed — nothing written");
+        }
+    }
+    return failed == 0 ? 0 : 1;
+}
 
 if (args.Contains("--audit-boundaries"))
 {
