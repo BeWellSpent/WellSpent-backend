@@ -665,6 +665,49 @@ public sealed class PlaidSyncEngineTests
         await _budgets.DidNotReceive().GetPeriodByDateAsync(item.BudgetProfileId, new DateOnly(2026, 3, 15), Arg.Any<CancellationToken>());
     }
 
+    private async Task<(int Imported, Transaction? Created)> ImportOne(PlaidImportedTransaction tx)
+    {
+        var item = NewItem(Guid.NewGuid());
+        SetUpDefaults(item);
+        _plaid.SyncTransactionsAsync("real-access-token", "", Arg.Any<CancellationToken>()).Returns(new PlaidSyncResult([tx], [], [], "new-cursor"));
+        _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns(new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = item.BudgetProfileId, StartDate = tx.Date.AddDays(-30), EndDate = tx.Date.AddDays(30) });
+        Transaction? created = null;
+        _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
+            .Returns(info => { created = (Transaction)info[0]; created.Id = Guid.NewGuid(); return Task.FromResult(created); });
+        var result = await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+        return (result.Imported, created);
+    }
+
+    [Fact]
+    public async Task PendingPaycheck_IsNotImported_UntilItPosts()
+    {
+        var authorized = new DateOnly(2026, 11, 28);
+        var (imported, created) = await ImportOne(new("p1", "acct-1", "JPMORGAN CHASE B PAYROLL", -4445.11m, authorized, "INCOME", "INCOME_WAGES", "", "", "", new DateOnly(2026, 11, 30), Pending: true));
+
+        Assert.Equal(0, imported);
+        Assert.Null(created);
+    }
+
+    [Fact]
+    public async Task PostedPaycheck_IsDatedByWhenTheBankPostedIt()
+    {
+        var (imported, created) = await ImportOne(new("p1", "acct-1", "JPMORGAN CHASE B PAYROLL", -4445.11m, new DateOnly(2026, 11, 28), "INCOME", "INCOME_WAGES", "", "", "", new DateOnly(2026, 11, 30)));
+
+        Assert.Equal(1, imported);
+        Assert.Equal(new DateOnly(2026, 11, 30), created!.Date);
+        Assert.Equal(TransactionFlow.Income, created.Flow);
+    }
+
+    [Fact]
+    public async Task CardPurchase_KeepsItsAuthorizedDate_EvenWhilePending()
+    {
+        var (imported, created) = await ImportOne(new("p1", "acct-1", "Coffee Shop", 5m, new DateOnly(2026, 11, 28), "FOOD_AND_DRINK", "FOOD_AND_DRINK_COFFEE", "", "", "", new DateOnly(2026, 11, 30), Pending: true));
+
+        Assert.Equal(1, imported);
+        Assert.Equal(new DateOnly(2026, 11, 28), created!.Date);
+    }
+
     private async Task<Guid> ImportTransferWithMirror(bool pairingEnabled)
     {
         PairingEnabled = pairingEnabled;

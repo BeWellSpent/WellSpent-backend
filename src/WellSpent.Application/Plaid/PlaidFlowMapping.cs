@@ -1,3 +1,4 @@
+using WellSpent.Application.Abstractions;
 using WellSpent.Domain.Entities;
 
 namespace WellSpent.Application.Plaid;
@@ -21,5 +22,17 @@ public static class PlaidFlowMapping
             "TRANSFER_IN" or "TRANSFER_OUT" => TransactionFlow.Transfer,
             _ => null,
         };
+    }
+
+    /// <summary>Money moving through the bank itself (paychecks, transfers, card payments): it only exists once posted, and the posted day is the one the bank statement shows. Card purchases keep the day they were made.</summary>
+    public static bool IsBankMovement(string? flow) =>
+        flow is TransactionFlow.Income or TransactionFlow.Transfer or TransactionFlow.Payment;
+
+    /// <summary>Bank movements wait for the posted version and use its posted date; everything else is unchanged.</summary>
+    public static PlaidImportedTransaction? ForImport(PlaidImportedTransaction tx, string? flow)
+    {
+        if (!IsBankMovement(flow)) return tx;
+        if (tx.Pending) return null;
+        return tx.PostedDate == default ? tx : tx with { Date = tx.PostedDate };
     }
 }

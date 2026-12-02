@@ -208,7 +208,9 @@ public sealed class GoingPlaidClient(Going.Plaid.PlaidClient plaid, AppConfig co
             t.PersonalFinanceCategory?.Detailed ?? "",
             t.PaymentMeta?.ReferenceNumber ?? "",
             t.PaymentMeta?.PpdId ?? "",
-            t.PendingTransactionId ?? "");
+            t.PendingTransactionId ?? "",
+            t.Date ?? date.Value,
+            t.Pending ?? false);
     }
 
     private static string MapAccountType(AccountType type) => type switch

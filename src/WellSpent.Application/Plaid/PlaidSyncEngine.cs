@@ -200,8 +200,18 @@ public sealed class PlaidSyncEngine(
         // Read once per item, not per transaction: it cannot change mid-run, and a sync can import hundreds of rows.
         var autoUpdatePlanned = await FixedExpensePaymentSync.AutoUpdatePlannedAmountForAsync(budgets, item.BudgetProfileId, ct);
 
-        foreach (var tx in sync.Added)
+        var pendingBankMovements = 0;
+        foreach (var added in sync.Added)
         {
+            var flow = PlaidFlowMapping.Resolve(added.Name, added.PfcPrimary, added.PfcDetailed);
+            // A bank movement is imported once it posts, under its posted date; its pending version is not imported.
+            if (PlaidFlowMapping.ForImport(added, flow) is not { } tx)
+            {
+                pendingBankMovements++;
+                logger.LogInformation("plaid.sync_skipped_pending plaid_item_id={PlaidItemId} name={Name} flow={Flow} plaid_id={PlaidId}", item.Id, added.Name, flow, added.PlaidId);
+                continue;
+            }
+
             // A settled pending transaction arrives under a new PlaidId — repoint in place (issue #67).
             if (!string.IsNullOrEmpty(tx.PendingTransactionId))
             {
@@ -229,7 +239,6 @@ public sealed class PlaidSyncEngine(
             }
 
             var (categoryKey, categoryId) = PlaidSyncCategoryResolution.ResolveId(tx.Name, tx.PfcPrimary, tx.PfcDetailed, categoryIds);
-            var flow = PlaidFlowMapping.Resolve(tx.Name, tx.PfcPrimary, tx.PfcDetailed);
 
             // Resolved before period assignment: an Income deposit's funded-date resolution
             // prefers an income source attributed to the same person as this payment method.
@@ -472,8 +481,8 @@ public sealed class PlaidSyncEngine(
         result.Error = cursorError;
 
         logger.LogInformation(
-            "plaid.sync_done plaid_item_id={PlaidItemId} imported={Imported} auto_confirmed={AutoConfirmed} queued={Queued} modified={Modified} removed={Removed} repointed={Repointed} skipped_no_period={SkippedNoPeriod} skipped_duplicate={SkippedDuplicate}",
-            item.Id, importedAdded, autoConfirmed, queued, sync.Modified.Count, sync.RemovedIds.Count, repointedCount, skippedNoPeriod, skippedDuplicate);
+            "plaid.sync_done plaid_item_id={PlaidItemId} imported={Imported} auto_confirmed={AutoConfirmed} queued={Queued} modified={Modified} removed={Removed} repointed={Repointed} skipped_no_period={SkippedNoPeriod} skipped_duplicate={SkippedDuplicate} skipped_pending_bank_movements={SkippedPending}",
+            item.Id, importedAdded, autoConfirmed, queued, sync.Modified.Count, sync.RemovedIds.Count, repointedCount, skippedNoPeriod, skippedDuplicate, pendingBankMovements);
 
         return result;
     }

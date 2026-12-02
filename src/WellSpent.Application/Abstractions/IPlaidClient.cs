@@ -3,7 +3,7 @@ namespace WellSpent.Application.Abstractions;
 /// <summary>A Plaid-linked bank account normalised for WellSpent.</summary>
 public sealed record PlaidLinkedAccount(string PlaidAccountId, string Name, string Mask, string Type, string Subtype);
 
-/// <summary>A Plaid transaction normalised for import. PendingTransactionId links a settled transaction back to the pending one it replaces; empty otherwise.</summary>
+/// <summary>A Plaid transaction normalised for import. Date is when it was authorized (the purchase day); PostedDate is when the bank posted it, which is the date a bank statement shows. PendingTransactionId links a settled transaction back to the pending one it replaces; empty otherwise.</summary>
 public sealed record PlaidImportedTransaction(
     string PlaidId,
     string AccountId,
@@ -14,7 +14,9 @@ public sealed record PlaidImportedTransaction(
     string PfcDetailed,
     string ReferenceNumber,
     string PpdId,
-    string PendingTransactionId);
+    string PendingTransactionId,
+    DateOnly PostedDate = default,
+    bool Pending = false);
 
 public sealed record PlaidLinkToken(string LinkToken, string Expiration);
 
