@@ -63,7 +63,7 @@ if (args.Contains("--audit-posted-dates"))
         try
         {
             var periods = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).ToDictionary(p => p.Id);
-            var candidates = new List<(Transaction Local, string PlaidId, DateOnly NewDate, BudgetPeriod? Target)>();
+            var candidates = new List<(Transaction Local, string PlaidId, DateOnly NewDate, BudgetPeriod? Target, bool Settles)>();
             var items = (await plaidItems.ListNonDisconnectedAsync(CancellationToken.None)).Where(i => i.BudgetProfileId == profileId).ToList();
             Console.WriteLine($"{profileId}: {items.Count} bank connection(s)");
             foreach (var item in items)
@@ -74,10 +74,17 @@ if (args.Contains("--audit-posted-dates"))
                 {
                     var flow = WellSpent.Application.Plaid.PlaidFlowMapping.Resolve(tx.Name, tx.PfcPrimary, tx.PfcDetailed);
                     if (!WellSpent.Application.Plaid.PlaidFlowMapping.IsBankMovement(flow) || tx.Pending || tx.PostedDate == default) continue;
+                    // A row still stored under its pending id has not been settled by a regular sync yet.
                     var local = await transactions.GetTransactionByPlaidIdAsync(tx.PlaidId, CancellationToken.None);
-                    if (local?.Date is not { } stored || stored == tx.PostedDate) continue;
+                    var settles = false;
+                    if (local is null && !string.IsNullOrEmpty(tx.PendingTransactionId))
+                    {
+                        local = await transactions.GetTransactionByPlaidIdAsync(tx.PendingTransactionId, CancellationToken.None);
+                        settles = local is not null;
+                    }
+                    if (local?.Date is not { } stored || (stored == tx.PostedDate && !settles)) continue;
                     var target = await profiles.GetPeriodByDateAsync(profileId, tx.PostedDate, CancellationToken.None);
-                    candidates.Add((local, tx.PlaidId, tx.PostedDate, target));
+                    candidates.Add((local, tx.PlaidId, tx.PostedDate, target, settles));
                 }
             }
 
@@ -86,7 +93,7 @@ if (args.Contains("--audit-posted-dates"))
                 var from = periods.TryGetValue(c.Local.BudgetPeriodId ?? Guid.Empty, out var fromPeriod) ? fromPeriod : null;
                 var moves = c.Target is not null && c.Target.Id != c.Local.BudgetPeriodId && !c.Local.PeriodOverridden;
                 Console.WriteLine($"    {c.Local.Date:yyyy-MM-dd} -> {c.NewDate:yyyy-MM-dd} {c.Local.Flow,-9} {c.Local.Amount,10} {c.Local.Name?[..Math.Min(c.Local.Name.Length, 30)]}"
-                    + (moves ? $"   MOVES period {from?.StartDate:yyyy-MM-dd} -> {c.Target!.StartDate:yyyy-MM-dd}" : c.Target is null ? "   (no period holds the new date, left in place)" : ""));
+                    + (c.Settles ? "   [still stored under its pending id, will settle]" : "") + (moves ? $"   MOVES period {from?.StartDate:yyyy-MM-dd} -> {c.Target!.StartDate:yyyy-MM-dd}" : c.Target is null ? "   (no period holds the new date, left in place)" : ""));
             }
             Console.WriteLine($"{profileId}: {candidates.Count} row(s) differ from their posted date");
             if (!apply || candidates.Count == 0) continue;
@@ -97,7 +104,7 @@ if (args.Contains("--audit-posted-dates"))
             await using var dbTx = await db.Database.BeginTransactionAsync();
             foreach (var c in candidates)
             {
-                await transactions.RepointTransactionPlaidIdAsync(c.PlaidId, c.PlaidId, c.Local.Name ?? "", c.Local.Amount, c.NewDate, CancellationToken.None);
+                await transactions.RepointTransactionPlaidIdAsync(c.Local.PlaidTransactionId ?? c.PlaidId, c.PlaidId, c.Local.Name ?? "", c.Local.Amount, c.NewDate, CancellationToken.None);
                 if (c.Target is not null && c.Target.Id != c.Local.BudgetPeriodId && !c.Local.PeriodOverridden)
                     await transactions.ReassignPeriodAsync(c.Local.Id, c.Target.Id, CancellationToken.None);
             }
