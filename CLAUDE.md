@@ -158,6 +158,10 @@ Confirmed against `sops` 3.13.3's own error output on macOS, which lists every p
 a key that's definitely on disk, check it's at the path for the OS actually running it, not the
 other one.
 
+## Jobs and ops tools
+
+Two jobs run in production (`cycle-budgets`, `plaid-sync`); everything else under `src/WellSpent.Jobs.*` is a manual tool, most written to fix one specific situation. `../docs/operations/jobs.md` lists each one, what it does, how it is triggered and how to run it against prod safely. **A new one-off tool gets its row and section there in the same change that adds it**, and prefer a new mode on `RealignPaydayPeriods` to a new project. Writing to prod always needs an explicit yes first.
+
 ## Version bump (required for every feature)
 
 `src/WellSpent.Application/Changelog/ChangelogConstants.cs`'s `ServerVersion`. Bump it
