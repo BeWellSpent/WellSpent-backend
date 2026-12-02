@@ -19,6 +19,7 @@ using WellSpent.Infrastructure.Configuration;
 //   ... -- --pair-transfers --profile=<guid> [--apply]   marks matching transfer legs between own accounts as own_transfer (flow only)
 //   ... -- --audit-boundaries [--profile=<guid>] [--apply]   every period boundary against its real paychecks; --apply moves the wrong ones (nothing lost, per-budget rollback)
 //   ... -- --audit-posted-dates [--profile=<guid>] [--apply]   re-reads each bank connection's history from Plaid (read-only) and lists paychecks, transfers and card payments whose stored date is the authorized day rather than the posted day; --apply corrects them
+//   ... -- --audit-late-matches [--profile=<guid>] [--apply]   finds bank payments confirmed against an EARLIER period's bill while their own period has no bill for it; --apply re-points each to a paid bill in its own period and returns the old one to unpaid (or deletes it when it was a duplicate)
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
@@ -47,6 +48,93 @@ if (only is not null) profileIds = profileIds.Where(id => id.ToString() == only)
 
 Console.WriteLine($"mode={(apply ? "APPLY" : "DRY RUN")} paydays_profiles={profileIds.Count}");
 var failed = 0;
+
+if (args.Contains("--audit-late-matches"))
+{
+    foreach (var profileId in profileIds)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
+        var transactions = sp.GetRequiredService<ITransactionRepository>();
+        var db = sp.GetRequiredService<WellSpentDbContext>();
+        try
+        {
+            var periods = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).ToDictionary(p => p.Id);
+            var byId = new Dictionary<Guid, Transaction>();
+            foreach (var p in periods.Values)
+                foreach (var t in await transactions.ListTransactionsAsync(p.Id, null, null, null, CancellationToken.None) ?? [])
+                    byId[t.Id] = t;
+            var importIds = byId.Keys.ToList();
+            var reviews = await db.TransactionReviews.Where(r => r.Status == "confirmed" && importIds.Contains(r.TransactionId)).ToListAsync();
+
+            var cases = new List<(TransactionReview Review, Transaction Import, Transaction Bill, bool DuplicateBill)>();
+            foreach (var r in reviews)
+            {
+                if (!byId.TryGetValue(r.TransactionId, out var import) || !byId.TryGetValue(r.MatchedTransactionId, out var bill)) continue;
+                if (bill.FixedExpenseId is not { } templateId || import.BudgetPeriodId is not { } importPeriodId || bill.BudgetPeriodId is not { } billPeriodId) continue;
+                if (periods[billPeriodId].StartDate >= periods[importPeriodId].StartDate) continue; // paid early, or the same period: fine
+                // A long period can hold two due dates of one bill, so "has a bill" means one near the payment, not anywhere in the period.
+                if (byId.Values.Any(t => t.FixedExpenseId == templateId && t.BudgetPeriodId == importPeriodId
+                        && t.Date is { } nearDate && import.Date is { } importDate && Math.Abs(nearDate.DayNumber - importDate.DayNumber) <= 10)) continue;
+                // A true duplicate is another PAID instance of the same bill in that period for about the same amount and day.
+                var duplicate = byId.Values.Any(t => t.Id != bill.Id && t.FixedExpenseId == templateId && t.BudgetPeriodId == billPeriodId && t.IsPaid
+                    && t.Date is { } td && bill.Date is { } bd && Math.Abs(td.DayNumber - bd.DayNumber) <= 10
+                    && Math.Abs(t.Amount - bill.Amount) <= Math.Abs(bill.Amount) * 0.01m);
+                cases.Add((r, import, bill, duplicate));
+            }
+
+            Console.WriteLine($"{profileId}: {cases.Count} late match(es)");
+            foreach (var c in cases.OrderBy(c => c.Import.Date))
+                Console.WriteLine($"    payment {c.Import.Date:yyyy-MM-dd} {c.Import.Amount,9} {c.Import.Name?[..Math.Min(c.Import.Name.Length, 24)]}  matched bill {c.Bill.Date:yyyy-MM-dd} (period {periods[c.Bill.BudgetPeriodId!.Value].StartDate:MM-dd}) {c.Bill.Amount,9}"
+                    + $"  ->  new paid bill in period {periods[c.Import.BudgetPeriodId!.Value].StartDate:MM-dd}; old bill {(c.DuplicateBill ? "DELETED (duplicate of a paid one)" : "back to unpaid")}");
+            if (!apply || cases.Count == 0) continue;
+
+            var (countBefore, sumBefore) = (byId.Count, byId.Values.Sum(t => t.Amount));
+            await using var dbTx = await db.Database.BeginTransactionAsync();
+            var created = 0; var deleted = 0; var unpaid = 0;
+            foreach (var c in cases)
+            {
+                var fresh = await transactions.CreateTransactionAsync(new Transaction
+                {
+                    Name = c.Bill.Name, Amount = c.Import.Amount, PlannedAmount = c.Bill.PlannedAmount, Date = c.Import.Date,
+                    BudgetPeriodId = c.Import.BudgetPeriodId, CategoryId = c.Bill.CategoryId, PaymentMethodId = c.Bill.PaymentMethodId,
+                    TransactionTypeId = 1, FixedExpenseId = c.Bill.FixedExpenseId, Flow = c.Bill.Flow, IsPaid = true, PaidDate = c.Import.Date,
+                }, CancellationToken.None);
+                created++;
+                var review = await db.TransactionReviews.FirstAsync(r => r.Id == c.Review.Id);
+                review.MatchedTransactionId = fresh.Id; // before the old bill goes: its delete would cascade this review away
+                await db.SaveChangesAsync();
+                if (c.DuplicateBill) { await transactions.DeleteTransactionAsync(c.Bill.Id, c.Bill.BudgetPeriodId, CancellationToken.None); deleted++; }
+                else { await transactions.UnmarkTransactionAsPaidAsync(c.Bill.Id, c.Bill.BudgetPeriodId!.Value, CancellationToken.None); unpaid++; }
+                logger.LogInformation("late_match.repaired profile_id={ProfileId} import_id={ImportId} old_bill_id={OldBillId} new_bill_id={NewBillId} old_bill={Action}",
+                    profileId, c.Import.Id, c.Bill.Id, fresh.Id, c.DuplicateBill ? "deleted" : "unpaid");
+            }
+
+            // Nothing may vanish except the duplicates this run deleted; every other pre-existing row keeps its id.
+            var after = new Dictionary<Guid, Transaction>();
+            foreach (var p in periods.Values)
+                foreach (var t in await transactions.ListTransactionsAsync(p.Id, null, null, null, CancellationToken.None) ?? []) after[t.Id] = t;
+            var lost = byId.Keys.Count(id => !after.ContainsKey(id));
+            if (lost != deleted || after.Count != countBefore + created - deleted)
+            {
+                await dbTx.RollbackAsync();
+                failed++;
+                Console.Error.WriteLine($"{profileId}: ROLLED BACK — expected {countBefore + created - deleted} rows, found {after.Count}; lost {lost}, deleted {deleted}");
+                continue;
+            }
+            await dbTx.CommitAsync();
+            Console.WriteLine($"{profileId}: committed — {created} paid bill(s) created, {unpaid} old bill(s) back to unpaid, {deleted} duplicate(s) deleted; {countBefore} -> {after.Count} transactions");
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            logger.LogError(ex, "realign.late_matches_profile_failed profile_id={ProfileId}", profileId);
+            Console.Error.WriteLine($"{profileId}: failed — nothing written");
+        }
+    }
+    return failed == 0 ? 0 : 1;
+}
 
 if (args.Contains("--audit-posted-dates"))
 {

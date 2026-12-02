@@ -37,7 +37,11 @@ public interface IFixedExpenseRepository
     /// </summary>
     Task<Transaction?> GetTransactionAsync(Guid fixedExpenseId, Guid budgetProfileId, CancellationToken ct);
 
+    /// <summary>Deletes this bill's unpaid rows in the open period only; earlier periods are never touched.</summary>
     Task DeleteUnpaidTransactionsAsync(Guid fixedExpenseId, Guid budgetProfileId, CancellationToken ct);
+
+    /// <summary>The ids <see cref="DeleteUnpaidTransactionsAsync"/> would delete, so a caller can release what depends on them first.</summary>
+    Task<List<Guid>> ListUnpaidTransactionIdsAsync(Guid fixedExpenseId, Guid budgetProfileId, CancellationToken ct);
 
     /// <summary>Propagates a template edit onto the current period's unpaid transaction.</summary>
     Task UpdateTransactionFromFixedExpenseAsync(

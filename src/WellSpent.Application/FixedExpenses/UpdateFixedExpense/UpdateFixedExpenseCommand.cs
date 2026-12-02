@@ -62,11 +62,14 @@ public sealed class UpdateFixedExpenseCommandHandler(
         {
             try
             {
+                var ids = await fixedExpenses.ListUnpaidTransactionIdsAsync(fe.Id, request.BudgetProfileId, ct);
+                await transactions.RestoreExcludedImportsMatchedToAsync(ids, ct);
                 await fixedExpenses.DeleteUnpaidTransactionsAsync(fe.Id, request.BudgetProfileId, ct);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // A stale unpaid bill outlives the template change that should have replaced it.
+                logger.LogError(ex, "fixed_expense.update_cleanup_failed fixed_expense_id={FixedExpenseId} profile_id={ProfileId}", fe.Id, request.BudgetProfileId);
             }
             return FixedExpenseMapping.ToDto(fe, today, amountPaid);
         }
@@ -95,9 +98,10 @@ public sealed class UpdateFixedExpenseCommandHandler(
                     Flow = fe.Flow ?? TransactionFlow.Spend,
                 }, ct);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // A bill the user owes this period simply never appears.
+                logger.LogError(ex, "fixed_expense.update_spawn_failed fixed_expense_id={FixedExpenseId} period_id={PeriodId}", fe.Id, period.Id);
             }
         }
         else if (existing.IsPaid)
@@ -110,9 +114,10 @@ public sealed class UpdateFixedExpenseCommandHandler(
                     fe.Id, request.BudgetProfileId, fe.Name, fe.CategoryId, fe.PaymentMethodId, ct, fe.Flow);
                 await FixedExpenseReviewRefresh.RefreshForMatchedTransactionAsync(reviews, transactions, existing.Id, fe, logger, ct);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // The paid row keeps the old category/payment method while the template shows the new one.
+                logger.LogError(ex, "fixed_expense.update_paid_sync_failed fixed_expense_id={FixedExpenseId}", fe.Id);
             }
         }
         else
@@ -123,9 +128,10 @@ public sealed class UpdateFixedExpenseCommandHandler(
                     fe.Id, request.BudgetProfileId, fe.Name, fe.PlannedAmount, fe.CategoryId, fe.PaymentMethodId, txDate, ct, fe.Flow);
                 await FixedExpenseReviewRefresh.RefreshForMatchedTransactionAsync(reviews, transactions, existing.Id, fe, logger, ct);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // The current period keeps the old amount while the template shows the new one.
+                logger.LogError(ex, "fixed_expense.update_unpaid_sync_failed fixed_expense_id={FixedExpenseId}", fe.Id);
             }
         }
 
