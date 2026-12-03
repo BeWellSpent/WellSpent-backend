@@ -1,4 +1,5 @@
 using WellSpent.Application.ExpenseSummary;
+using WellSpent.Application.Reports;
 using WellSpent.Domain.Entities;
 using Xunit;
 
@@ -15,7 +16,7 @@ public sealed class ExpenseSummaryCalculatorTests
         List<SavingsSource>? savingsSources = null, List<FixedExpense>? activeFixedExpenses = null,
         List<IncomeSource>? incomeSources = null, List<IncomeEntry>? incomeEntries = null,
         List<PaymentMethod>? paymentMethods = null, List<Transaction>? transactions = null,
-        int? savingsCategoryId = null, List<Transaction>? incomeTransactions = null) =>
+        int? savingsCategoryId = null, List<Transaction>? incomeTransactions = null, List<Transaction>? allTransactions = null) =>
         new()
         {
             Period = new BudgetPeriod { Id = PeriodId, BudgetProfileId = ProfileId },
@@ -27,6 +28,7 @@ public sealed class ExpenseSummaryCalculatorTests
             IncomeEntries = incomeEntries ?? [],
             PaymentMethods = paymentMethods ?? [],
             Transactions = transactions ?? [],
+            AllTransactions = allTransactions ?? transactions ?? [],
             IncomeTransactions = incomeTransactions ?? [],
             SavingsCategoryId = savingsCategoryId,
             Now = Today,
@@ -749,5 +751,79 @@ public sealed class ExpenseSummaryCalculatorTests
         Assert.Equal(0m, resp.RemainderActualIncome.ToDecimal());
         Assert.NotNull(resp.ActualIncomeByPerson);
         Assert.Empty(resp.ActualIncomeByPerson);
+    }
+    // ── Cards charged vs paid ────────────────────────────────────────────────
+
+    private static Transaction Flow(decimal amount, string flow, Guid paymentMethodId) =>
+        new() { Id = Guid.NewGuid(), Amount = amount, PlannedAmount = amount, Flow = flow, TransactionTypeId = 2, PaymentMethodId = paymentMethodId, Date = Today };
+
+    [Fact]
+    public void PersonCards_ChargedIsTheCountedSpendOnTheirCredit_AndPaidCountsEachPaymentOnce()
+    {
+        const int me = 1;
+        var card = Guid.NewGuid();
+        var checking = Guid.NewGuid();
+        List<Transaction> all =
+        [
+            Flow(100m, TransactionFlow.Spend, card), Flow(-20m, TransactionFlow.Refund, card), Flow(50m, TransactionFlow.Spend, checking),
+            Flow(300m, TransactionFlow.Payment, checking), Flow(-300m, TransactionFlow.Payment, card),
+        ];
+        var spendOnly = all.Where(t => t.Flow != TransactionFlow.Payment).ToList();
+        var data = Data(
+            people: [new BudgetPerson { Id = me, UserName = "Me", Role = "admin" }],
+            paymentMethods:
+            [
+                new PaymentMethod { Name = "pm", Id = card, BudgetPersonId = me, PaymentTypeId = FlowTotals.CreditPaymentTypeId },
+                new PaymentMethod { Name = "pm", Id = checking, BudgetPersonId = me, PaymentTypeId = 3 },
+            ],
+            transactions: spendOnly, allTransactions: all);
+
+        var person = Assert.Single(new ExpenseSummaryCalculator(data).Response().People);
+
+        Assert.Equal(80m, person.CardsCharged!.Value.ToDecimal());
+        Assert.Equal(300m, person.CardsPaid!.Value.ToDecimal());
+        Assert.Equal(-220m, person.CardsOwedChange!.Value.ToDecimal()); // 80 charged, 300 paid: the amount owed went down
+        Assert.Equal(130m, person.SpentActual.ToDecimal()); // the card line is informational: Spent is unchanged
+    }
+
+    [Fact]
+    public void PersonCards_AreAbsentForSomeoneWithoutACreditCard()
+    {
+        const int me = 1;
+        var checking = Guid.NewGuid();
+        var data = Data(
+            people: [new BudgetPerson { Id = me, UserName = "Me", Role = "admin" }],
+            paymentMethods: [new PaymentMethod { Name = "pm", Id = checking, BudgetPersonId = me, PaymentTypeId = 3 }],
+            transactions: [Flow(50m, TransactionFlow.Spend, checking)]);
+
+        var person = Assert.Single(new ExpenseSummaryCalculator(data).Response().People);
+
+        Assert.Null(person.CardsCharged);
+        Assert.Null(person.CardsPaid);
+        Assert.Null(person.CardsOwedChange);
+    }
+
+    [Fact]
+    public void PersonCards_ExcludedAndOtherPeoplesRowsDoNotCount()
+    {
+        const int me = 1, sam = 2;
+        var mine = Guid.NewGuid();
+        var theirs = Guid.NewGuid();
+        var excluded = Flow(40m, TransactionFlow.Spend, mine);
+        excluded.IsExcluded = true;
+        var all = new List<Transaction> { Flow(25m, TransactionFlow.Spend, mine), excluded, Flow(999m, TransactionFlow.Spend, theirs) };
+        var data = Data(
+            people: [new BudgetPerson { Id = me, UserName = "Me", Role = "admin" }, new BudgetPerson { Id = sam, UserName = "Sam", Role = "admin" }],
+            paymentMethods:
+            [
+                new PaymentMethod { Name = "pm", Id = mine, BudgetPersonId = me, PaymentTypeId = FlowTotals.CreditPaymentTypeId },
+                new PaymentMethod { Name = "pm", Id = theirs, BudgetPersonId = sam, PaymentTypeId = FlowTotals.CreditPaymentTypeId },
+            ],
+            transactions: all.Where(t => !t.IsExcluded).ToList(), allTransactions: all);
+
+        var people = new ExpenseSummaryCalculator(data).Response().People;
+
+        Assert.Equal(25m, people.Single(p => p.BudgetPersonId == me).CardsCharged!.Value.ToDecimal());
+        Assert.Equal(999m, people.Single(p => p.BudgetPersonId == sam).CardsCharged!.Value.ToDecimal());
     }
 }
