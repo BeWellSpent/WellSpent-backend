@@ -45,7 +45,7 @@ public sealed class GetCategoryTrendsQueryHandler(
             }
             var data = await loader.LoadPeriodAsync(periods[i], inputs, ct);
             var summary = new ExpenseSummaryCalculator(data).Response();
-            spend.Add(Spend(summary, request.BudgetPersonId) with { Flows = FlowTotals.Compute(Mine(data.AllTransactions, inputs, request.BudgetPersonId)) });
+            spend.Add(Spend(summary, request.BudgetPersonId) with { Flows = FlowTotals.Compute(Mine(data.AllTransactions, inputs, request.BudgetPersonId), CreditMethods(inputs, request.BudgetPersonId)) });
         }
 
         var shown = periods.Count - Math.Min(requested, periods.Count);
@@ -63,6 +63,11 @@ public sealed class GetCategoryTrendsQueryHandler(
         var movers = currentIndex < 0 ? [] : Movers(spend.Take(currentIndex + 1).ToList());
         return new CategoryTrendsReportDto(periodDtos, movers, movers.Count > 0 ? periods[currentIndex].Id : null);
     }
+
+    /// <summary>The credit cards in scope: one person's, or everyone's.</summary>
+    private static HashSet<Guid> CreditMethods(ExpenseSummaryProfileInputs inputs, long? personId) =>
+        inputs.PaymentMethods.Where(pm => pm.PaymentTypeId == FlowTotals.CreditPaymentTypeId && (personId is null || pm.BudgetPersonId == personId))
+            .Select(pm => pm.Id).ToHashSet();
 
     /// <summary>One person's transactions by payment-method attribution, as the totals use; everyone's otherwise.</summary>
     private static IEnumerable<Transaction> Mine(List<Transaction> all, ExpenseSummaryProfileInputs inputs, long? personId)

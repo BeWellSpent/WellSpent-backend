@@ -1,5 +1,6 @@
 using WellSpent.Application.Common;
 using WellSpent.Application.FixedExpenses;
+using WellSpent.Application.Reports;
 using WellSpent.Domain.Entities;
 
 namespace WellSpent.Application.ExpenseSummary;
@@ -442,6 +443,7 @@ public sealed class ExpenseSummaryCalculator
             var expenses = spent - saved;
             var unplanned = expenses - plannedSpent - overPlan;
             var fixedToPay = _fixedToPayByPerson.GetValueOrDefault(p.Id);
+            var (cardsCharged, cardsPaid) = CardActivity(p.Id);
             return new PersonPeriodSummaryDto(
                 p.Id,
                 Money.FromDecimal(spent), Money.FromDecimal(planned),
@@ -451,8 +453,20 @@ public sealed class ExpenseSummaryCalculator
                 Money.FromDecimal(plannedSpent), Money.FromDecimal(expenses - plannedSpent),
                 Money.FromDecimal(overPlan), Money.FromDecimal(unplanned), Money.FromDecimal(fixedToPay),
                 // Planned savings is optional, so it never makes a person short.
-                Money.FromDecimal(incomePlanned - spent - fixedToPay));
+                Money.FromDecimal(incomePlanned - spent - fixedToPay),
+                cardsCharged, cardsPaid);
         }).ToList();
+    }
+
+    /// <summary>What went on this person's credit cards and what was paid toward them, from the same flow totals Reports uses. Null when they have no card.</summary>
+    private (Money? Charged, Money? Paid) CardActivity(int personId)
+    {
+        var cards = _data.PaymentMethods.Where(pm => pm.BudgetPersonId == personId && pm.PaymentTypeId == FlowTotals.CreditPaymentTypeId)
+            .Select(pm => pm.Id).ToHashSet();
+        if (cards.Count == 0) return (null, null);
+        var mine = _data.AllTransactions.Where(t => t.PaymentMethodId is { } id && _pmPersonMap.TryGetValue(id, out var owner) && owner == personId);
+        var totals = FlowTotals.Compute(mine, cards);
+        return (totals.CardsCharged, totals.PaidToCards);
     }
 
     /// <summary>Per planned category: paid fixed counts first at its real amount, unpaid fixed reserves its plan, other spending fills the rest; the excess is over plan.</summary>

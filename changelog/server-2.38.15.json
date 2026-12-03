@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.15",
+  "items": [
+    { "changeType": "added", "summary": { "en": "The server now reports, per person and per period, how much was charged on cards, how much was paid toward them and how much the amount owed moved, for Home and Reports.", "es": "El servidor ahora informa, por persona y por período, cuánto se cargó en tarjetas, cuánto se pagó y cuánto cambió lo que se debe, para Inicio y Reportes." } }
+  ]
+}
