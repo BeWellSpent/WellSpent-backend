@@ -782,6 +782,7 @@ public sealed class ExpenseSummaryCalculatorTests
 
         Assert.Equal(80m, person.CardsCharged!.Value.ToDecimal());
         Assert.Equal(300m, person.CardsPaid!.Value.ToDecimal());
+        Assert.Equal(-220m, person.CardsOwedChange!.Value.ToDecimal()); // 80 charged, 300 paid: the amount owed went down
         Assert.Equal(130m, person.SpentActual.ToDecimal()); // the card line is informational: Spent is unchanged
     }
 
@@ -799,6 +800,7 @@ public sealed class ExpenseSummaryCalculatorTests
 
         Assert.Null(person.CardsCharged);
         Assert.Null(person.CardsPaid);
+        Assert.Null(person.CardsOwedChange);
     }
 
     [Fact]
