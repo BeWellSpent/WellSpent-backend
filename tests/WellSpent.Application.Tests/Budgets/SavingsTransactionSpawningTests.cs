@@ -107,4 +107,32 @@ public sealed class SavingsTransactionSpawningTests
 
         await _transactions.Received(1).DeleteSavingsSourceTransactionsAsync(_profileId, "Fund", methodId, 7, Arg.Any<CancellationToken>());
     }
+    [Fact]
+    public async Task DeleteExistingTransactionsAsync_RestoresMatchedImports_BeforeDeleting_AndOnlyForTheSourceRows()
+    {
+        SetUpSavingsCategory(7);
+        var pm = Guid.NewGuid();
+        var source = new SavingsSource { Id = 1, BudgetProfileId = _profileId, Name = "Fund", PaymentMethodId = pm, PaymentDays = [1] };
+        var ids = new List<Guid> { Guid.NewGuid() };
+        _transactions.ListSavingsSourceTransactionIdsAsync(_profileId, "Fund", pm, 7, Arg.Any<CancellationToken>()).Returns(ids);
+
+        await SavingsTransactionSpawning.DeleteExistingTransactionsAsync(_transactions, NullLogger.Instance, _profileId, source, CancellationToken.None);
+
+        Received.InOrder(() =>
+        {
+            _transactions.RestoreExcludedImportsMatchedToAsync(ids, Arg.Any<CancellationToken>());
+            _transactions.DeleteSavingsSourceTransactionsAsync(_profileId, "Fund", pm, 7, Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
+    public async Task DeleteExistingTransactionsAsync_SourceWithoutPaymentMethod_TouchesNothing()
+    {
+        var source = new SavingsSource { Id = 1, BudgetProfileId = _profileId, Name = "Fund", PaymentMethodId = null, PaymentDays = [1] };
+
+        await SavingsTransactionSpawning.DeleteExistingTransactionsAsync(_transactions, NullLogger.Instance, _profileId, source, CancellationToken.None);
+
+        await _transactions.DidNotReceive().DeleteSavingsSourceTransactionsAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _transactions.DidNotReceive().RestoreExcludedImportsMatchedToAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>());
+    }
 }

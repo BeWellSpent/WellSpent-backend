@@ -65,8 +65,11 @@ public interface ITransactionRepository
     /// <summary>Deletes this period's carried-over rows so RetriggerPeriodReview can re-derive them from the previous period's current data.</summary>
     Task DeleteCarriedTransactionsAsync(Guid budgetPeriodId, Guid carriedFromBudgetPeriodId, CancellationToken ct);
 
-    /// <summary>Deletes a savings source's auto-created transactions in non-archived periods, matched by name/payment method/category (no FK links a transaction back to its savings_source).</summary>
+    /// <summary>Deletes a savings source's auto-created transactions in the open period only, matched by name/payment method/category (no FK links a transaction back to its savings_source).</summary>
     Task DeleteSavingsSourceTransactionsAsync(Guid budgetProfileId, string name, Guid paymentMethodId, int categoryId, CancellationToken ct);
+
+    /// <summary>The ids <see cref="DeleteSavingsSourceTransactionsAsync"/> would delete, so a caller can release what depends on them first.</summary>
+    Task<List<Guid>> ListSavingsSourceTransactionIdsAsync(Guid budgetProfileId, string name, Guid paymentMethodId, int categoryId, CancellationToken ct);
 
     /// <summary>Resets Amount back to PlannedAmount, matching Go's SQL exactly.</summary>
     Task<Transaction> UnmarkTransactionAsPaidAsync(Guid id, Guid budgetPeriodId, CancellationToken ct);

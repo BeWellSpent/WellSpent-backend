@@ -136,11 +136,17 @@ public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionR
         await db.Transactions.Where(t => t.BudgetPeriodId == budgetPeriodId && t.CarriedFromBudgetPeriodId == carriedFromBudgetPeriodId)
             .ExecuteDeleteAsync(ct);
 
+    /// <summary>A savings source's auto-created rows in the profile's open (latest) period only; earlier periods are never touched.</summary>
+    private IQueryable<Transaction> SavingsSourceRowsInCurrentPeriod(Guid budgetProfileId, string name, Guid paymentMethodId, int categoryId) =>
+        db.Transactions.Where(t => t.Name == name && t.PaymentMethodId == paymentMethodId && t.CategoryId == categoryId
+            && db.BudgetPeriods.Any(bp => bp.Id == t.BudgetPeriodId && bp.BudgetProfileId == budgetProfileId &&
+                bp.StartDate == db.BudgetPeriods.Where(x => x.BudgetProfileId == budgetProfileId).Max(x => x.StartDate)));
+
+    public async Task<List<Guid>> ListSavingsSourceTransactionIdsAsync(Guid budgetProfileId, string name, Guid paymentMethodId, int categoryId, CancellationToken ct) =>
+        await SavingsSourceRowsInCurrentPeriod(budgetProfileId, name, paymentMethodId, categoryId).Select(t => t.Id).ToListAsync(ct);
+
     public async Task DeleteSavingsSourceTransactionsAsync(Guid budgetProfileId, string name, Guid paymentMethodId, int categoryId, CancellationToken ct) =>
-        await db.Transactions
-            .Where(t => t.Name == name && t.PaymentMethodId == paymentMethodId && t.CategoryId == categoryId
-                && db.BudgetPeriods.Any(bp => bp.Id == t.BudgetPeriodId && bp.BudgetProfileId == budgetProfileId && !bp.IsArchived))
-            .ExecuteDeleteAsync(ct);
+        await SavingsSourceRowsInCurrentPeriod(budgetProfileId, name, paymentMethodId, categoryId).ExecuteDeleteAsync(ct);
 
     public async Task<Transaction> UnmarkTransactionAsPaidAsync(Guid id, Guid budgetPeriodId, CancellationToken ct)
     {
