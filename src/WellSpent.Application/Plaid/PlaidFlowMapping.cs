@@ -24,6 +24,16 @@ public static class PlaidFlowMapping
         };
     }
 
+    /// <summary>
+    /// Plaid filed the card-side leg of some card payments ("Payment Thank You-Mobile" on a Chase card) under a loan
+    /// disbursement on older rows, and files the same payment as a credit-card payment on newer ones. Read an older row
+    /// the way a new one arrives, or it would import as a refund and lower spending by the amount paid.
+    /// </summary>
+    public static (string Primary, string Detailed) NormalizeClassification(string name, decimal amount, string primary, string detailed) =>
+        detailed == "LOAN_DISBURSEMENTS_OTHER_DISBURSEMENT" && amount < 0 && name.Contains("payment", StringComparison.OrdinalIgnoreCase)
+            ? ("LOAN_PAYMENTS", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT")
+            : (primary, detailed);
+
     /// <summary>Money moving through the bank itself (paychecks, transfers, card payments): it only exists once posted, and the posted day is the one the bank statement shows. Card purchases keep the day they were made.</summary>
     public static bool IsBankMovement(string? flow) =>
         flow is TransactionFlow.Income or TransactionFlow.Transfer or TransactionFlow.Payment;

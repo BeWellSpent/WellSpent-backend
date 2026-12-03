@@ -7,6 +7,7 @@ using Going.Plaid.Transactions;
 using Going.Plaid.WebhookVerificationKey;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application.Abstractions;
+using WellSpent.Application.Plaid;
 using WellSpent.Infrastructure.Configuration;
 
 namespace WellSpent.Infrastructure.ExternalServices;
@@ -198,14 +199,17 @@ public sealed class GoingPlaidClient(Going.Plaid.PlaidClient plaid, AppConfig co
         var name = !string.IsNullOrEmpty(t.MerchantName) ? t.MerchantName : t.Name ?? "";
 #pragma warning restore CS0612
 
+        var amount = t.Amount ?? 0m;
+        var (pfcPrimary, pfcDetailed) = PlaidFlowMapping.NormalizeClassification(
+            name, amount, t.PersonalFinanceCategory?.Primary ?? "", t.PersonalFinanceCategory?.Detailed ?? "");
         return new PlaidImportedTransaction(
             t.TransactionId ?? "",
             t.AccountId ?? "",
             name,
-            t.Amount ?? 0m,
+            amount,
             date.Value,
-            t.PersonalFinanceCategory?.Primary ?? "",
-            t.PersonalFinanceCategory?.Detailed ?? "",
+            pfcPrimary,
+            pfcDetailed,
             t.PaymentMeta?.ReferenceNumber ?? "",
             t.PaymentMeta?.PpdId ?? "",
             t.PendingTransactionId ?? "",

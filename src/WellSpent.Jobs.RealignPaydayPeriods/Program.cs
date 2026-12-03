@@ -20,6 +20,7 @@ using WellSpent.Infrastructure.Configuration;
 //   ... -- --audit-boundaries [--profile=<guid>] [--apply]   every period boundary against its real paychecks; --apply moves the wrong ones (nothing lost, per-budget rollback)
 //   ... -- --audit-posted-dates [--profile=<guid>] [--apply]   re-reads each bank connection's history from Plaid (read-only) and lists paychecks, transfers and card payments whose stored date is the authorized day rather than the posted day; --apply corrects them
 //   ... -- --audit-late-matches [--profile=<guid>] [--apply]   finds bank payments confirmed against an EARLIER period's bill while their own period has no bill for it; --apply re-points each to a paid bill in its own period and returns the old one to unpaid (or deletes it when it was a duplicate)
+//   ... -- --audit-missing-imports [--profile=<guid>] [--apply]   reads each bank connection's full history from Plaid and lists what the app never imported (e.g. what the pre-2026-07-23 importer filtered out); --apply inserts those rows as sync would, with no bill matching or alerts
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
@@ -131,6 +132,105 @@ if (args.Contains("--audit-late-matches"))
             failed++;
             logger.LogError(ex, "realign.late_matches_profile_failed profile_id={ProfileId}", profileId);
             Console.Error.WriteLine($"{profileId}: failed — nothing written");
+        }
+    }
+    return failed == 0 ? 0 : 1;
+}
+
+if (args.Contains("--audit-missing-imports"))
+{
+    foreach (var profileId in profileIds)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
+        var transactions = sp.GetRequiredService<ITransactionRepository>();
+        var plaidItems = sp.GetRequiredService<IPlaidItemRepository>();
+        var plaid = sp.GetRequiredService<WellSpent.Application.Abstractions.IPlaidClient>();
+        var crypto = sp.GetRequiredService<WellSpent.Application.Abstractions.ICryptoService>();
+        var db = sp.GetRequiredService<WellSpentDbContext>();
+        try
+        {
+            var periods = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).OrderBy(p => p.StartDate).ToList();
+            var items = (await plaidItems.ListNonDisconnectedAsync(CancellationToken.None)).Where(i => i.BudgetProfileId == profileId).ToList();
+            var categoryIds = await transactions.ListSystemCategoriesAsync(CancellationToken.None);
+            Console.WriteLine($"{profileId}: {items.Count} bank connection(s), periods {periods.First().StartDate:yyyy-MM-dd}..{periods.Last().EndDate:yyyy-MM-dd}");
+            var existing = new List<Transaction>();
+            foreach (var pr in periods) existing.AddRange(await transactions.ListTransactionsAsync(pr.Id, null, null, null, CancellationToken.None) ?? []);
+
+            var candidates = new List<(WellSpent.Application.Abstractions.PlaidImportedTransaction Tx, string? Flow, PaymentMethod Method, BudgetPeriod Period)>();
+            int known = 0, pendingSkipped = 0, beforeFirst = 0, total = 0, noMethod = 0, noPeriod = 0;
+            foreach (var item in items)
+            {
+                var sync = await plaid.SyncTransactionsAsync(crypto.Decrypt(item.AccessToken, config.EncryptionKey), "", CancellationToken.None);
+                foreach (var raw in sync.Added)
+                {
+                    total++;
+                    var flow = WellSpent.Application.Plaid.PlaidFlowMapping.Resolve(raw.Name, raw.PfcPrimary, raw.PfcDetailed);
+                    if (WellSpent.Application.Plaid.PlaidFlowMapping.ForImport(raw, flow) is not { } tx) { pendingSkipped++; continue; }
+                    if (await transactions.GetTransactionByPlaidIdAsync(tx.PlaidId, CancellationToken.None) is not null
+                        || (!string.IsNullOrEmpty(tx.PendingTransactionId) && await transactions.GetTransactionByPlaidIdAsync(tx.PendingTransactionId, CancellationToken.None) is not null))
+                    { known++; continue; }
+                    if (tx.Date < periods.First().StartDate) { beforeFirst++; continue; }
+                    var method = string.IsNullOrEmpty(tx.AccountId) ? null : await transactions.GetPaymentMethodByPlaidAccountIdAsync(tx.AccountId, CancellationToken.None);
+                    if (method is null) { noMethod++; continue; }
+                    var period = await profiles.GetPeriodByDateAsync(profileId, tx.Date, CancellationToken.None);
+                    if (period is null) { noPeriod++; continue; }
+                    candidates.Add((tx, flow, method, period));
+                }
+            }
+
+            // A row whose account already holds the same amount within 5 days is probably already there under another Plaid id.
+            var claimed = new HashSet<Guid>();
+            var toImport = new List<(WellSpent.Application.Abstractions.PlaidImportedTransaction Tx, string? Flow, PaymentMethod Method, BudgetPeriod Period)>();
+            var twins = 0;
+            foreach (var c in candidates.OrderBy(c => c.Tx.Date))
+            {
+                var twin = existing.FirstOrDefault(e => !claimed.Contains(e.Id) && e.PaymentMethodId == c.Method.Id && e.Date is { } ed
+                    && Math.Abs(Math.Abs(e.Amount) - Math.Abs(c.Tx.Amount)) < 0.011m && Math.Abs(ed.DayNumber - c.Tx.Date.DayNumber) <= 5);
+                if (twin is not null) { claimed.Add(twin.Id); twins++; } else toImport.Add(c);
+            }
+
+            Console.WriteLine($"  Plaid returned {total}: {known} already in the app, {pendingSkipped} pending, {beforeFirst} before the first period, {noMethod} on an unlinked account, {noPeriod} outside every period, {twins} with a twin already");
+            Console.WriteLine($"  to import: {toImport.Count}");
+            foreach (var g in toImport.GroupBy(c => (Month: c.Tx.Date.ToString("yyyy-MM"), Flow: c.Flow ?? (c.Tx.Amount < 0 ? "refund" : "spend"))).OrderBy(g => g.Key.Month).ThenBy(g => g.Key.Flow))
+                Console.WriteLine($"    {g.Key.Month} {g.Key.Flow,-9} {g.Count(),3} rows  total {g.Sum(c => c.Tx.Amount),12:0.00}");
+            if (!apply || toImport.Count == 0) { if (!apply) Console.WriteLine("  (dry run: nothing written)"); continue; }
+
+            var (countBefore, sumBefore) = (existing.Count, existing.Sum(t => t.Amount));
+            await using var dbTx = await db.Database.BeginTransactionAsync();
+            foreach (var (tx, flow, method, period) in toImport)
+            {
+                var (categoryKey, categoryId) = WellSpent.Application.Plaid.PlaidSyncCategoryResolution.ResolveId(tx.Name, tx.PfcPrimary, tx.PfcDetailed, categoryIds);
+                await transactions.CreateTransactionAsync(new Transaction
+                {
+                    Name = tx.Name, Amount = tx.Amount, PlannedAmount = tx.Amount, Date = tx.Date, BudgetPeriodId = period.Id,
+                    CategoryId = categoryId, PaymentMethodId = method.Id, TransactionFrequencyId = 1, TransactionTypeId = 2,
+                    PlaidTransactionId = tx.PlaidId, Flow = flow,
+                    PlaidPfcPrimary = string.IsNullOrEmpty(tx.PfcPrimary) ? null : tx.PfcPrimary, PlaidPfcDetailed = string.IsNullOrEmpty(tx.PfcDetailed) ? null : tx.PfcDetailed,
+                    PlaidReferenceNumber = string.IsNullOrEmpty(tx.ReferenceNumber) ? null : tx.ReferenceNumber, PlaidPpdId = string.IsNullOrEmpty(tx.PpdId) ? null : tx.PpdId,
+                }, CancellationToken.None);
+                logger.LogInformation("missing_import.created profile_id={ProfileId} plaid_id={PlaidId} date={Date} amount={Amount} flow={Flow} category={Category}", profileId, tx.PlaidId, tx.Date, tx.Amount, flow, categoryKey);
+            }
+
+            var after = new List<Transaction>();
+            foreach (var pr in periods) after.AddRange(await transactions.ListTransactionsAsync(pr.Id, null, null, null, CancellationToken.None) ?? []);
+            var untouched = existing.All(e => after.Any(a => a.Id == e.Id && a.Amount == e.Amount && a.BudgetPeriodId == e.BudgetPeriodId));
+            if (after.Count != countBefore + toImport.Count || !untouched)
+            {
+                await dbTx.RollbackAsync();
+                failed++;
+                Console.Error.WriteLine($"{profileId}: ROLLED BACK - expected {countBefore + toImport.Count} rows, found {after.Count}; every existing row unchanged: {untouched}");
+                continue;
+            }
+            await dbTx.CommitAsync();
+            Console.WriteLine($"{profileId}: committed - {toImport.Count} rows added, {countBefore} existing rows untouched ({countBefore} -> {after.Count})");
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            logger.LogError(ex, "realign.missing_imports_profile_failed profile_id={ProfileId}", profileId);
+            Console.Error.WriteLine($"{profileId}: failed - nothing written");
         }
     }
     return failed == 0 ? 0 : 1;

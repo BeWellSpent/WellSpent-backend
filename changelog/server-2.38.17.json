@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.17",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Bank card payments that were never imported in the app's early weeks are now in, and a card payment the bank files as a loan disbursement is recognised as a payment instead of lowering your spending.", "es": "Los pagos de tarjeta del banco que no se importaron en las primeras semanas de la app ya están incluidos, y un pago de tarjeta que el banco clasifica como desembolso de préstamo se reconoce como pago en lugar de reducir tus gastos." } }
+  ]
+}
