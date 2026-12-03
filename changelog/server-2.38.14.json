@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.14",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Editing or deleting a savings source no longer changes its transactions in earlier periods, and a bank payment matched to one of them counts again if it is removed.", "es": "Editar o eliminar una fuente de ahorro ya no cambia sus transacciones en períodos anteriores, y un pago bancario asociado a una de ellas vuelve a contar si se elimina." } }
+  ]
+}

@@ -74,7 +74,12 @@ public static class SavingsTransactionSpawning
 
         try
         {
+            // Open period only. A bank import matched to one of these rows would stay excluded once the delete cascades its review away.
+            var ids = await transactions.ListSavingsSourceTransactionIdsAsync(profileId, source.Name, paymentMethodId, savingsCategoryId, ct);
+            var restored = await transactions.RestoreExcludedImportsMatchedToAsync(ids, ct);
             await transactions.DeleteSavingsSourceTransactionsAsync(profileId, source.Name, paymentMethodId, savingsCategoryId, ct);
+            logger.LogInformation("savings.rows_deleted savings_source_id={SavingsSourceId} profile_id={ProfileId} removed={Removed} restored_imports={Restored}",
+                source.Id, profileId, ids.Count, restored);
         }
         catch (Exception ex)
         {
