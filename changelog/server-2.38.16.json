@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.16",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Paid to cards in Reports now counts each card payment once, whether its two sides match or only one is linked, so a month's total reflects every payment.", "es": "Pagado a tarjetas en Reportes ahora cuenta cada pago de tarjeta una vez, tanto si sus dos lados coinciden como si solo uno está vinculado, así el total del mes refleja todos los pagos." } }
+  ]
+}
