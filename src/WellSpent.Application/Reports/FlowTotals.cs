@@ -13,7 +13,7 @@ public static class FlowTotals
 {
     /// <summary>
     /// Skips excluded rows and unpaid fixed bills, like every total. A card payment shows on both
-    /// accounts when both are linked, so it counts once: the larger of its outgoing and incoming legs.
+    /// accounts when both are linked, so it counts once (see <see cref="PaymentCounting"/>).
     /// </summary>
     /// <summary>The payment_type lookup id of Credit (seeded in migration 000001; mirrors PaymentType.CREDIT).</summary>
     public const int CreditPaymentTypeId = 2;
@@ -21,7 +21,8 @@ public static class FlowTotals
     /// <param name="creditMethodIds">The credit-card payment methods in this scope. When present, the totals also carry what was charged on them and how much the amount owed moved (charged minus paid); null or empty leaves those two off, since no card means nothing to compare.</param>
     public static FlowTotalsDto Compute(IEnumerable<Transaction> transactions, IReadOnlySet<Guid>? creditMethodIds = null)
     {
-        decimal income = 0, refunds = 0, transfersIn = 0, spent = 0, transfersOut = 0, paymentsOut = 0, paymentsIn = 0, movedOut = 0, movedIn = 0, charged = 0;
+        decimal income = 0, refunds = 0, transfersIn = 0, spent = 0, transfersOut = 0, movedOut = 0, movedIn = 0, charged = 0;
+        var paymentRows = new List<Transaction>();
         foreach (var tx in transactions)
         {
             if (tx.IsExcluded || SpendFilter.IsUnpaidFixed(tx)) continue;
@@ -37,8 +38,7 @@ public static class FlowTotals
                 case TransactionFlow.Spend: spent += amount; break;
                 case TransactionFlow.Transfer when amount < 0: transfersIn -= amount; break;
                 case TransactionFlow.Transfer: transfersOut += amount; break;
-                case TransactionFlow.Payment when amount < 0: paymentsIn -= amount; break;
-                case TransactionFlow.Payment: paymentsOut += amount; break;
+                case TransactionFlow.Payment: paymentRows.Add(tx); break;
                 case TransactionFlow.OwnTransfer when amount < 0: movedIn -= amount; break;
                 case TransactionFlow.OwnTransfer: movedOut += amount; break;
             }
@@ -47,7 +47,7 @@ public static class FlowTotals
         static Money M(decimal v) => Money.FromDecimal(v);
         // Card payments stay out of moneyOut: the purchases they settle already counted. So do moves between
         // the person's own accounts, counted once (the larger of their legs, since both may be linked).
-        var paidToCards = P(Math.Max(paymentsOut, paymentsIn));
+        var paidToCards = PaymentCounting.Total(paymentRows, creditMethodIds);
         var hasCards = creditMethodIds is { Count: > 0 };
         return new FlowTotalsDto(
             M(P(income) + P(refunds) + P(transfersIn)), M(P(spent) + P(transfersOut)),

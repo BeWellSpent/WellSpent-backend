@@ -6,6 +6,14 @@ namespace WellSpent.Application.Tests.Reports;
 
 public sealed class FlowTotalsTests
 {
+    private static Transaction OnMethod(decimal amount, Guid method)
+    {
+        var tx = Tx(amount, TransactionFlow.Payment);
+        tx.PaymentMethodId = method;
+        tx.Date = new DateOnly(2026, 12, 1);
+        return tx;
+    }
+
     private static Transaction Tx(decimal amount, string flow, bool excluded = false, int type = 2, bool paid = true) =>
         new() { Id = Guid.NewGuid(), Amount = amount, Flow = flow, IsExcluded = excluded, TransactionTypeId = type, IsPaid = paid };
 
@@ -35,7 +43,7 @@ public sealed class FlowTotalsTests
 
     [Fact]
     public void Compute_CountsACardPaymentOnce_WhenBothLegsAreLinked() =>
-        Assert.Equal(500m, FlowTotals.Compute([Tx(500m, TransactionFlow.Payment), Tx(-500m, TransactionFlow.Payment)]).PaidToCards.ToDecimal());
+        Assert.Equal(500m, FlowTotals.Compute([OnMethod(500m, Guid.NewGuid()), OnMethod(-500m, Guid.NewGuid())]).PaidToCards.ToDecimal());
 
     [Fact]
     public void Compute_CountsACardPayment_WhenOnlyTheCardSideIsLinked() =>
