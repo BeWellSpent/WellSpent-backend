@@ -21,7 +21,7 @@ public sealed class GetCategoryTrendsQueryHandler(
     private const int MoverBaselinePeriods = 3;
     private const int MaxMovers = 5;
 
-    private sealed record PeriodSpend(Dictionary<int, decimal> ByCategory, decimal Total, decimal PlannedIncome, FlowTotalsDto? Flows = null);
+    private sealed record PeriodSpend(Dictionary<int, decimal> ByCategory, decimal Total, decimal PlannedIncome, decimal Left, FlowTotalsDto? Flows = null);
 
     public async Task<CategoryTrendsReportDto> Handle(GetCategoryTrendsQuery request, CancellationToken ct)
     {
@@ -49,12 +49,18 @@ public sealed class GetCategoryTrendsQueryHandler(
         }
 
         var shown = periods.Count - Math.Min(requested, periods.Count);
-        var periodDtos = periods.Select((p, i) => spend[i] is not { } s
-                ? new TrendPeriodDto(p.Id, p.StartDate, p.EndDate, true, null, null, [], InProgress: p.EndDate >= today)
-                : new TrendPeriodDto(p.Id, p.StartDate, p.EndDate, false, Money.FromDecimal(s.Total), ReportRules.Percent(s.Total, s.PlannedIncome),
+        // Running total over the periods shown, oldest first; a locked period adds nothing.
+        var running = 0m;
+        var periodDtos = periods.Select((p, i) =>
+            {
+                if (spend[i] is not { } s)
+                    return new TrendPeriodDto(p.Id, p.StartDate, p.EndDate, true, null, null, [], InProgress: p.EndDate >= today);
+                if (i >= shown) running += s.Left;
+                return new TrendPeriodDto(p.Id, p.StartDate, p.EndDate, false, Money.FromDecimal(s.Total), ReportRules.Percent(s.Total, s.PlannedIncome),
                     s.ByCategory.Where(c => c.Value != 0).OrderByDescending(c => c.Value)
                         .Select(c => new CategoryAmountDto(c.Key, Money.FromDecimal(c.Value), ReportRules.Percent(c.Value, s.PlannedIncome))).ToList(), s.Flows,
-                    InProgress: p.EndDate >= today))
+                    InProgress: p.EndDate >= today, LeftAfterBills: Money.FromDecimal(s.Left), LeftRunningTotal: Money.FromDecimal(running));
+            })
             .Skip(shown)
             .ToList();
 
@@ -86,13 +92,13 @@ public sealed class GetCategoryTrendsQueryHandler(
             var byCategory = summary.OverviewCategories.ToDictionary(
                 c => c.CategoryId,
                 c => c.PersonBreakdowns.FirstOrDefault(b => b.BudgetPersonId == person)?.ActualTotal.ToDecimal() ?? 0m);
-            return new PeriodSpend(byCategory, mine?.SpentActual.ToDecimal() ?? 0m, mine?.IncomePlanned.ToDecimal() ?? 0m);
+            return new PeriodSpend(byCategory, mine?.SpentActual.ToDecimal() ?? 0m, mine?.IncomePlanned.ToDecimal() ?? 0m, mine?.LeftAfterBills.ToDecimal() ?? 0m);
         }
 
         var all = summary.OverviewCategories.ToDictionary(c => c.CategoryId, c => c.ActualTotal?.ToDecimal() ?? 0m);
         var uncategorized = summary.UncategorizedActual.ToDecimal();
         if (uncategorized != 0) all[0] = uncategorized;
-        return new PeriodSpend(all, summary.TotalActualIncludingSavings.ToDecimal(), summary.IncomeFromSources.ToDecimal());
+        return new PeriodSpend(all, summary.TotalActualIncludingSavings.ToDecimal(), summary.IncomeFromSources.ToDecimal(), summary.People.Sum(p => p.LeftAfterBills.ToDecimal()));
     }
 
     private static List<CategoryMoverDto> Movers(List<PeriodSpend?> spend)

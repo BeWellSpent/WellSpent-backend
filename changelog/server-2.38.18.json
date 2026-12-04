@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.38.18",
+  "items": [
+    { "changeType": "added", "summary": { "en": "Reports now totals what was left after bills across the periods shown, so a shortfall in one month is paid back by a surplus in the next.", "es": "Reportes ahora suma lo que sobró después de las cuentas en los períodos mostrados, así un faltante de un mes se compensa con el sobrante del siguiente." } }
+  ]
+}
