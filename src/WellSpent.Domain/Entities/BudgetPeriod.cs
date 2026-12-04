@@ -9,9 +9,6 @@ public sealed class BudgetPeriod
     public DateOnly EndDate { get; set; }
     public bool IsArchived { get; set; }
 
-    /// <summary>True right after a genuine cycle until the user confirms or retriggers the review.</summary>
-    public bool NeedsReview { get; set; }
-
     /// <summary>False while EndDate is only the expected end of an open paydays period.</summary>
     public bool EndConfirmed { get; set; } = true;
     public DateTime CreatedAt { get; set; }

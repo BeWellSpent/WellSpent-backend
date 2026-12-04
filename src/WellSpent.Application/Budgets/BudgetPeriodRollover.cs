@@ -58,7 +58,6 @@ public static class BudgetPeriodRollover
             BudgetProfileId = profile.Id,
             StartDate = start,
             EndDate = end,
-            NeedsReview = latest is not null,
             EndConfirmed = !profile.IsPaydays,
         }, ct);
 
@@ -137,11 +136,6 @@ public static class BudgetPeriodRollover
         foreach (var src in savingsSources.Where(s => s.PaymentMethodId is not null && s.PaymentDays.Length > 0))
         {
             await SavingsTransactionSpawning.SpawnAsync(profiles, transactions, logger, profile.Id, src, ct);
-        }
-
-        if (latest is not null)
-        {
-            await PeriodCarryover.ApplyAsync(profiles, transactions, logger, profile, latest, period, ct);
         }
 
         // HOOK: period-created notification.

@@ -153,10 +153,10 @@ public sealed class PaycheckPeriodTrigger(
 
         foreach (var tx in inFrom.Where(t => t.Date is { } d && d < newStart))
         {
-            if (tx.PeriodOverridden || tx.CarriedFromBudgetPeriodId is not null)
+            if (tx.PeriodOverridden)
             {
                 kept++;
-                logger.LogInformation("period.rehome profile_id={ProfileId} period_id={PeriodId} tx_id={TxId} reason=kept_overridden_or_carried", from.BudgetProfileId, from.Id, tx.Id);
+                logger.LogInformation("period.rehome profile_id={ProfileId} period_id={PeriodId} tx_id={TxId} reason=kept_overridden", from.BudgetProfileId, from.Id, tx.Id);
                 continue;
             }
 

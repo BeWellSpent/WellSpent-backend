@@ -5,7 +5,6 @@ using WellSpent.Application.Budgets.DeleteBudgetProfile;
 using WellSpent.Application.Budgets.GetBudgetProfile;
 using WellSpent.Application.Budgets.ListBudgetProfiles;
 using WellSpent.Application.Budgets.SetBudgetAutoUpdatePlannedAmount;
-using WellSpent.Application.Budgets.SetBudgetCarryoverEnabled;
 using WellSpent.Application.Budgets.UpdateBudgetProfile;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
@@ -75,18 +74,6 @@ public sealed class BudgetProfileCrudTests
             new UpdateBudgetProfileCommand(adminId, profileId, "New Name", "weekly"), CancellationToken.None);
 
         Assert.Equal("New Name", result.Name);
-    }
-
-    [Fact]
-    public async Task SetCarryoverEnabled_RequiresAdmin()
-    {
-        var (_, profileId) = SetUpOwner();
-        var viewerId = Guid.NewGuid();
-        _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
-            .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "collaborator" });
-
-        await Assert.ThrowsAsync<ForbiddenException>(() => new SetBudgetCarryoverEnabledCommandHandler(Access, _profiles).Handle(
-            new SetBudgetCarryoverEnabledCommand(viewerId, profileId, true), CancellationToken.None));
     }
 
     [Fact]

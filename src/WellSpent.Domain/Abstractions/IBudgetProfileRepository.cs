@@ -15,7 +15,6 @@ public interface IBudgetProfileRepository
     Task<bool> ExistsByNameAndUserAsync(string name, Guid userId, CancellationToken ct);
     Task<BudgetProfile> CreateAsync(BudgetProfile profile, CancellationToken ct);
     Task<BudgetProfile> UpdateAsync(Guid id, string name, string cycle, CancellationToken ct);
-    Task<BudgetProfile> SetCarryoverEnabledAsync(Guid id, bool enabled, CancellationToken ct);
     Task<BudgetProfile> SetAutoUpdatePlannedAmountAsync(Guid id, bool enabled, CancellationToken ct);
     Task<BudgetProfile> SetPeriodSettingsAsync(Guid id, string mode, int? closeDay, CancellationToken ct);
     Task DeleteAsync(Guid id, CancellationToken ct);
@@ -44,7 +43,6 @@ public interface IBudgetProfileRepository
 
     Task ArchivePeriodAsync(Guid id, CancellationToken ct);
 
-    Task SetPeriodNeedsReviewAsync(Guid id, bool value, CancellationToken ct);
 
     /// <summary>Moves a period's boundaries; used when a paycheck closes an open period early or pulls its start back.</summary>
     Task UpdatePeriodDatesAsync(Guid id, DateOnly start, DateOnly end, bool endConfirmed, CancellationToken ct);

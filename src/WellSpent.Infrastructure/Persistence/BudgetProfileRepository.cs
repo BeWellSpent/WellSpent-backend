@@ -42,14 +42,6 @@ public sealed class BudgetProfileRepository(WellSpentDbContext db) : IBudgetProf
         return profile;
     }
 
-    public async Task<BudgetProfile> SetCarryoverEnabledAsync(Guid id, bool enabled, CancellationToken ct)
-    {
-        var profile = await GetByIdAsync(id, ct);
-        profile.CarryoverEnabled = enabled;
-        await db.SaveChangesAsync(ct);
-        return profile;
-    }
-
     public async Task<BudgetProfile> SetAutoUpdatePlannedAmountAsync(Guid id, bool enabled, CancellationToken ct)
     {
         var profile = await GetByIdAsync(id, ct);
@@ -282,10 +274,6 @@ public sealed class BudgetProfileRepository(WellSpentDbContext db) : IBudgetProf
         await db.BudgetPeriods.Where(p => p.Id == id).ExecuteUpdateAsync(
             s => s.SetProperty(p => p.IsArchived, true), ct);
     }
-
-    public async Task SetPeriodNeedsReviewAsync(Guid id, bool value, CancellationToken ct) =>
-        await db.BudgetPeriods.Where(p => p.Id == id).ExecuteUpdateAsync(
-            s => s.SetProperty(p => p.NeedsReview, value), ct);
 
     public async Task<List<Guid>> ListPaydaysProfileIdsAsync(CancellationToken ct) =>
         await db.BudgetProfiles.Where(p => p.PeriodMode == "paydays").Select(p => p.Id).ToListAsync(ct);

@@ -6,10 +6,10 @@ namespace WellSpent.Application.Budgets;
 public static class BudgetMapping
 {
     public static BudgetProfileDto ToDto(this BudgetProfile p) =>
-        new(p.Id, p.UserId, p.Name, p.Cycle, p.CountryCode, p.CarryoverEnabled, p.AutoUpdatePlannedAmount, p.PeriodMode, p.PeriodCloseDay);
+        new(p.Id, p.UserId, p.Name, p.Cycle, p.CountryCode, false, p.AutoUpdatePlannedAmount, p.PeriodMode, p.PeriodCloseDay);
 
     public static BudgetPeriodDto ToDto(this BudgetPeriod p) =>
-        new(p.Id, p.BudgetProfileId, p.StartDate, p.EndDate, p.IsArchived, p.NeedsReview, p.EndConfirmed);
+        new(p.Id, p.BudgetProfileId, p.StartDate, p.EndDate, p.IsArchived, false, p.EndConfirmed);
 
     public static BudgetPersonDto ToDto(this BudgetPerson p) =>
         new(p.Id, p.BudgetProfileId, p.UserName, p.UserId, p.Color, p.Role, p.PlanChartType, p.OverviewChartType, p.ManualMatchReviewEnabled, p.FocusedViewEnabled);

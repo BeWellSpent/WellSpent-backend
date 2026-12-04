@@ -163,7 +163,7 @@ public sealed class BudgetAccessGuard(IBudgetProfileRepository profiles)
         {
             throw new ForbiddenException("access denied");
         }
-        // Closed (archived) periods stay editable (#120): moving, carryover and flows all need them.
+        // Closed (archived) periods stay editable (#120): moving and flows both need them.
         return period;
     }
 }
