@@ -82,4 +82,34 @@ public sealed class PlaidPaymentMethodSync(
 
         return created;
     }
+
+    /// <summary>
+    /// Stores the bank's reported balance on each linked credit card (balance.current = amount owed). Non-fatal
+    /// per account: a card without a figure keeps whatever it had.
+    /// </summary>
+    public async Task<int> ApplyBalancesAsync(PlaidItem item, List<PlaidLinkedAccount> accounts, CancellationToken ct)
+    {
+        var updated = 0;
+        var asOf = DateTimeOffset.UtcNow;
+        foreach (var account in accounts.Where(a => a.CurrentBalance is not null
+            && PlaidAccountMapping.PaymentTypeId(a.Type, a.Subtype) == CreditPaymentTypeId))
+        {
+            try
+            {
+                var method = await transactions.GetPaymentMethodByPlaidAccountIdAsync(account.PlaidAccountId, ct);
+                if (method is null) continue;
+                await transactions.SetPaymentMethodBalanceAsync(method.Id, account.CurrentBalance!.Value, asOf, "plaid", ct);
+                updated++;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "plaid.balance_update_failed plaid_account_id={PlaidAccountId} plaid_item_id={PlaidItemId}", account.PlaidAccountId, item.Id);
+            }
+        }
+
+        logger.LogInformation("plaid.balances_updated plaid_item_id={PlaidItemId} cards={Cards}", item.Id, updated);
+        return updated;
+    }
+
+    private const int CreditPaymentTypeId = 2;
 }

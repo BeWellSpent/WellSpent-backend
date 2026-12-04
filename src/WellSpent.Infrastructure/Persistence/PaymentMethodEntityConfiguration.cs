@@ -22,5 +22,8 @@ public sealed class PaymentMethodEntityConfiguration : IEntityTypeConfiguration<
         b.Property(x => x.IsActive).HasColumnName("is_active");
         b.Property(x => x.PlaidAccountId).HasColumnName("plaid_account_id");
         b.Property(x => x.PlaidItemId).HasColumnName("plaid_item_id");
+        b.Property(x => x.BalanceOwed).HasColumnName("balance_owed");
+        b.Property(x => x.BalanceAsOf).HasColumnName("balance_as_of");
+        b.Property(x => x.BalanceSource).HasColumnName("balance_source");
     }
 }

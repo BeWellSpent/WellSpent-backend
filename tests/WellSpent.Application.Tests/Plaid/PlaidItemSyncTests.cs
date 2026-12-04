@@ -41,6 +41,7 @@ public sealed class PlaidItemSyncTests
                 Substitute.For<IExpenseAllocationRepository>(), Substitute.For<IEmailSender>(), Options.Create(new AuthOptions()), NullLogger<NotificationDispatcher>.Instance),
             PaycheckTriggerFactory.Create(budgets, transactions, fixedExpenses, users),
             new OwnTransferPairer(transactions, NullLogger<OwnTransferPairer>.Instance),
+            new PlaidPaymentMethodSync(budgets, transactions, NullLogger<PlaidPaymentMethodSync>.Instance),
             Options.Create(new AuthOptions { EncryptionKey = "test-key" }), NullLogger<PlaidSyncEngine>.Instance);
 
         var services = new ServiceCollection();

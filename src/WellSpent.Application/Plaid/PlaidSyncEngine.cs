@@ -26,6 +26,7 @@ public sealed class PlaidSyncEngine(
     NotificationDispatcher notifications,
     PaycheckPeriodTrigger paycheckTrigger,
     OwnTransferPairer transferPairer,
+    PlaidPaymentMethodSync paymentMethodSync,
     IOptions<AuthOptions> options,
     ILogger<PlaidSyncEngine> logger)
 {
@@ -467,6 +468,17 @@ public sealed class PlaidSyncEngine(
                 logger.LogError(ex, "plaid.sync_update_cursor_failed plaid_item_id={PlaidItemId}", item.Id);
                 cursorError = ex;
             }
+        }
+
+        // Cards' owed balance, so Reports can show what is still owed. A failure leaves the last figure in place.
+        try
+        {
+            var accounts = await plaid.GetAccountsAsync(accessToken, ct);
+            await paymentMethodSync.ApplyBalancesAsync(item, accounts.Accounts, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "plaid.sync_balances_failed plaid_item_id={PlaidItemId}", item.Id);
         }
 
         result.Imported = importedAdded;

@@ -1,0 +1,68 @@
+using WellSpent.Application.Reports;
+using WellSpent.Domain.Entities;
+
+namespace WellSpent.Application.Tests.Reports;
+
+public class CardBalancesTests
+{
+    private static readonly DateOnly[] Ends = [new(2026, 9, 30), new(2026, 10, 31), new(2026, 11, 30)];
+
+    private static PaymentMethod Card(decimal owed, string source, DateOnly asOf) =>
+        new() { Name = "Card", BalanceOwed = owed, BalanceSource = source, BalanceAsOf = new DateTimeOffset(asOf.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) };
+
+    [Fact]
+    public void Plaid_LatestPeriodIsTheBanksFigure_AndEarlierOnesUndoWhatMovedAfter()
+    {
+        var owed = CardBalances.OwedByPeriod(Card(1000m, "plaid", new DateOnly(2026, 12, 1)), Ends, [0m, -600m, 200m]);
+
+        Assert.Equal(1000m, owed[2]);
+        Assert.Equal(800m, owed[1]);   // 1000 less November's +200
+        Assert.Equal(1400m, owed[0]);  // 800 less October's -600
+    }
+
+    [Fact]
+    public void Manual_WalksForwardsFromTheOpeningBalance_AndSkipsPeriodsThatEndedBefore()
+    {
+        var owed = CardBalances.OwedByPeriod(Card(500m, "manual", new DateOnly(2026, 10, 1)), Ends, [999m, 300m, -800m]);
+
+        Assert.Null(owed[0]);
+        Assert.Equal(800m, owed[1]);   // 500 + 300
+        Assert.Equal(0m, owed[2]);     // 800 - 800: paid off
+    }
+
+    [Fact]
+    public void NoBalance_GivesNoFigures() =>
+        Assert.All(CardBalances.OwedByPeriod(new PaymentMethod { Name = "Card" }, Ends, [1m, 2m, 3m]), o => Assert.Null(o));
+
+    [Fact]
+    public void Movement_CountsChargesRefundsAndPayments_NotExcludedRows()
+    {
+        var card = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        Transaction Row(decimal amount, string flow, Guid method, bool excluded = false) =>
+            new() { Id = Guid.NewGuid(), Amount = amount, Flow = flow, PaymentMethodId = method, IsExcluded = excluded, TransactionTypeId = 2, Date = new DateOnly(2026, 11, 5) };
+
+        var net = CardBalances.Movement([
+            Row(100m, TransactionFlow.Spend, card),
+            Row(-20m, TransactionFlow.Refund, card),
+            Row(-70m, TransactionFlow.Payment, card),
+            Row(999m, TransactionFlow.Spend, card, excluded: true),
+            Row(50m, TransactionFlow.Spend, other),
+        ], card);
+
+        Assert.Equal(10m, net);
+    }
+
+    [Fact]
+    public void Movement_FromADate_IgnoresEarlierRows()
+    {
+        var card = Guid.NewGuid();
+        var rows = new[]
+        {
+            new Transaction { Id = Guid.NewGuid(), Amount = 40m, Flow = TransactionFlow.Spend, PaymentMethodId = card, TransactionTypeId = 2, Date = new DateOnly(2026, 10, 1) },
+            new Transaction { Id = Guid.NewGuid(), Amount = 60m, Flow = TransactionFlow.Spend, PaymentMethodId = card, TransactionTypeId = 2, Date = new DateOnly(2026, 10, 10) },
+        };
+
+        Assert.Equal(60m, CardBalances.Movement(rows, card, new DateOnly(2026, 10, 5)));
+    }
+}

@@ -34,6 +34,7 @@ public sealed class RefreshPlaidAccountsCommandHandler(
         var result = await plaid.GetAccountsAsync(accessToken, ct);
 
         var created = await paymentMethodSync.CreateMissingPaymentMethodsAsync(item, request.UserId, result.Accounts, ct);
+        await paymentMethodSync.ApplyBalancesAsync(item, result.Accounts, ct);
 
         var stillPresent = result.Accounts.Select(a => a.PlaidAccountId).ToHashSet();
         var deactivated = 0;

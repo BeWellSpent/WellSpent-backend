@@ -36,19 +36,23 @@ public sealed class GetCategoryTrendsQueryHandler(
         var periods = ReportRules.RecentStarted(await profiles.ListPeriodsAsync(request.BudgetProfileId, ct) ?? [], today, Math.Max(requested, MoverBaselinePeriods + 1));
 
         var spend = new List<PeriodSpend?>();
+        var rowsByPeriod = new List<List<Transaction>?>();
         for (var i = 0; i < periods.Count; i++)
         {
             if (ReportRules.IsLocked(isPro, periods.Count - 1 - i))
             {
                 spend.Add(null);
+                rowsByPeriod.Add(null);
                 continue;
             }
             var data = await loader.LoadPeriodAsync(periods[i], inputs, ct);
             var summary = new ExpenseSummaryCalculator(data).Response();
+            rowsByPeriod.Add(Mine(data.AllTransactions, inputs, request.BudgetPersonId).ToList());
             spend.Add(Spend(summary, request.BudgetPersonId) with { Flows = FlowTotals.Compute(Mine(data.AllTransactions, inputs, request.BudgetPersonId), CreditMethods(inputs, request.BudgetPersonId)) });
         }
 
         var shown = periods.Count - Math.Min(requested, periods.Count);
+        var cardsByPeriod = CardsAt(periods, rowsByPeriod, inputs, request.BudgetPersonId);
         // Running total over the periods shown, oldest first; a locked period adds nothing.
         var running = 0m;
         var periodDtos = periods.Select((p, i) =>
@@ -59,7 +63,8 @@ public sealed class GetCategoryTrendsQueryHandler(
                 return new TrendPeriodDto(p.Id, p.StartDate, p.EndDate, false, Money.FromDecimal(s.Total), ReportRules.Percent(s.Total, s.PlannedIncome),
                     s.ByCategory.Where(c => c.Value != 0).OrderByDescending(c => c.Value)
                         .Select(c => new CategoryAmountDto(c.Key, Money.FromDecimal(c.Value), ReportRules.Percent(c.Value, s.PlannedIncome))).ToList(), s.Flows,
-                    InProgress: p.EndDate >= today, LeftAfterBills: Money.FromDecimal(s.Left), LeftRunningTotal: Money.FromDecimal(running));
+                    InProgress: p.EndDate >= today, LeftAfterBills: Money.FromDecimal(s.Left), LeftRunningTotal: Money.FromDecimal(running),
+                    CardsOwed: cardsByPeriod[i].Owed, Cards: cardsByPeriod[i].Cards);
             })
             .Skip(shown)
             .ToList();
@@ -68,6 +73,46 @@ public sealed class GetCategoryTrendsQueryHandler(
         var currentIndex = periods.FindLastIndex(p => p.EndDate < today);
         var movers = currentIndex < 0 ? [] : Movers(spend.Take(currentIndex + 1).ToList());
         return new CategoryTrendsReportDto(periodDtos, movers, movers.Count > 0 ? periods[currentIndex].Id : null);
+    }
+
+    /// <summary>Owed on each credit card in scope at the end of every period (see <see cref="CardBalances"/>); empty for a locked period.</summary>
+    private static List<(Money? Owed, List<CardOwedDto> Cards)> CardsAt(
+        List<BudgetPeriod> periods, List<List<Transaction>?> rows, ExpenseSummaryProfileInputs inputs, long? personId)
+    {
+        var result = periods.Select(_ => (Owed: (Money?)null, Cards: new List<CardOwedDto>())).ToList();
+        var ends = periods.Select(p => p.EndDate).ToList();
+        var allRows = rows.Where(r => r is not null).SelectMany(r => r!).ToList();
+        var creditIds = CreditMethods(inputs, personId);
+        foreach (var card in inputs.PaymentMethods.Where(pm => creditIds.Contains(pm.Id)))
+        {
+            var hasBalance = card.BalanceOwed is not null && card.BalanceAsOf is not null;
+            if (!hasBalance || (card.BalanceSource == "manual" && !CardBalances.HasPayment(allRows, card.Id)))
+            {
+                var status = hasBalance ? CardBalances.NoPayments : CardBalances.SetBalance;
+                for (var i = 0; i < periods.Count; i++)
+                    if (rows[i] is not null) result[i].Cards.Add(new CardOwedDto(card.Id, null, status));
+                continue;
+            }
+
+            var from = card.BalanceSource == "manual" ? DateOnly.FromDateTime(card.BalanceAsOf!.Value.UtcDateTime) : (DateOnly?)null;
+            var movements = rows.Select(r => r is null ? 0m : CardBalances.Movement(r, card.Id, from)).ToList();
+            var owed = CardBalances.OwedByPeriod(card, ends, movements);
+            // A manual card's forward walk cannot cross a locked period, whose movement is unknown.
+            var blocked = false;
+            for (var i = 0; i < periods.Count; i++)
+            {
+                if (rows[i] is null && card.BalanceSource == "manual" && ends[i] >= from) blocked = true;
+                if (rows[i] is null || blocked || owed[i] is not { } figure) continue;
+                result[i].Cards.Add(new CardOwedDto(card.Id, Money.FromDecimal(figure), CardBalances.Ok));
+            }
+        }
+
+        for (var i = 0; i < result.Count; i++)
+        {
+            var figures = result[i].Cards.Where(c => c.Owed is not null).Select(c => c.Owed!.Value.ToDecimal()).ToList();
+            result[i] = (figures.Count > 0 ? Money.FromDecimal(figures.Sum()) : null, result[i].Cards);
+        }
+        return result;
     }
 
     /// <summary>The credit cards in scope: one person's, or everyone's.</summary>

@@ -92,7 +92,8 @@ public sealed class GoingPlaidClient(Going.Plaid.PlaidClient plaid, AppConfig co
             a.Name,
             a.Mask ?? "",
             MapAccountType(a.Type),
-            MapAccountSubtype(a.Subtype))).ToList();
+            MapAccountSubtype(a.Subtype),
+            a.Balances?.Current)).ToList();
 
         return new PlaidAccountsResult(accounts, institutionId);
     }

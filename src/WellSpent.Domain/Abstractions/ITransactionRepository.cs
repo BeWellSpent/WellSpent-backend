@@ -143,6 +143,9 @@ public interface ITransactionRepository
 
     Task UpdatePaymentMethodPlaidAccountIdAsync(Guid id, string plaidAccountId, CancellationToken ct);
 
+    /// <summary>Stores what is owed on a card and where the figure came from (see PaymentMethod.BalanceSource).</summary>
+    Task SetPaymentMethodBalanceAsync(Guid id, decimal owed, DateTimeOffset asOf, string source, CancellationToken ct);
+
     Task<List<PaymentMethod>> ListActivePaymentMethodsByPlaidItemIdAsync(Guid plaidItemId, CancellationToken ct);
 
     /// <summary>
