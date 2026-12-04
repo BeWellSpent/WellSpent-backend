@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.40.1",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Behind the scenes: removed the leftover database fields from carryover and the new-period review.", "es": "Detrás de escena: se eliminaron los campos sobrantes de la base de datos del arrastre de saldo y la revisión de período nuevo." } }
+  ]
+}
