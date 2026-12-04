@@ -98,6 +98,6 @@ public static class SavingsTransactionSpawning
             logger.LogError(ex, "savings.list_system_categories_failed profile_id={ProfileId}", profileId);
             return null;
         }
-        return systemCategories.TryGetValue(Carryover.SavingsSystemKey, out var id) ? id : null;
+        return systemCategories.TryGetValue("savings", out var id) ? id : null;
     }
 }

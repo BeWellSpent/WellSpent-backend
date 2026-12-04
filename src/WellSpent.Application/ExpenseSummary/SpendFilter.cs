@@ -3,10 +3,8 @@ using WellSpent.Domain.Entities;
 namespace WellSpent.Application.ExpenseSummary;
 
 /// <summary>
-/// What counts as spend, in one place. Mirrors Go's spend_filter.go — shared
-/// by the Expense Summary (computes the balance the user is shown) and, once
-/// ported, period carryover (turns that balance into next period's
-/// transactions). They must agree.
+/// What counts as spend, in one place, shared by the Expense Summary and the
+/// Reports totals so they agree.
 /// </summary>
 public static class SpendFilter
 {

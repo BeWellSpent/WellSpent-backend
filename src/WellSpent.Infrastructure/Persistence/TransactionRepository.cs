@@ -129,13 +129,6 @@ public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionR
         return tx;
     }
 
-    public async Task<int> CountCarriedAsync(Guid budgetPeriodId, Guid carriedFromBudgetPeriodId, CancellationToken ct) =>
-        await db.Transactions.CountAsync(t => t.BudgetPeriodId == budgetPeriodId && t.CarriedFromBudgetPeriodId == carriedFromBudgetPeriodId, ct);
-
-    public async Task DeleteCarriedTransactionsAsync(Guid budgetPeriodId, Guid carriedFromBudgetPeriodId, CancellationToken ct) =>
-        await db.Transactions.Where(t => t.BudgetPeriodId == budgetPeriodId && t.CarriedFromBudgetPeriodId == carriedFromBudgetPeriodId)
-            .ExecuteDeleteAsync(ct);
-
     /// <summary>A savings source's auto-created rows in the profile's open (latest) period only; earlier periods are never touched.</summary>
     private IQueryable<Transaction> SavingsSourceRowsInCurrentPeriod(Guid budgetProfileId, string name, Guid paymentMethodId, int categoryId) =>
         db.Transactions.Where(t => t.Name == name && t.PaymentMethodId == paymentMethodId && t.CategoryId == categoryId

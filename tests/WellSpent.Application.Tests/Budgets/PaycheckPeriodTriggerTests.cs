@@ -338,12 +338,12 @@ public sealed class PaycheckPeriodTriggerTests
     }
 
     [Fact]
-    public async Task RealignBoundary_MovingLater_PushesEarlierDatedRowsBack_ButKeepsCarriedOverRowsWhereTheyWere()
+    public async Task RealignBoundary_MovingLater_PushesEarlierDatedRowsBack_ButKeepsOverriddenRowsWhereTheyWere()
     {
         var w = TwoClosedPeriods(out var earlier, out var later);
         var movesBack = w.AddTx(later, "2026-08-30", 25m);
         var carried = w.AddTx(later, "2026-08-30", 300m);
-        carried.CarriedFromBudgetPeriodId = earlier.Id;
+        carried.PeriodOverridden = true;
         var staysLater = w.AddTx(later, "2026-09-02", 12m);
         var count = w.Count; var sum = w.Sum;
 

@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.39.0",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Carryover is removed: a new period no longer creates Savings or Debt rows from the last one's balance, and the review screen after a new period is gone.", "es": "Se elimina el arrastre de saldo: un período nuevo ya no crea filas de Ahorro o Deuda con el saldo del anterior, y la pantalla de revisión tras un período nuevo desaparece." } }
+  ]
+}

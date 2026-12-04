@@ -87,7 +87,6 @@ public sealed class BudgetPeriodRolloverTests
         var period = await CreateNextPeriod(profile);
 
         Assert.Equal(profile.Id, period.BudgetProfileId);
-        Assert.False(period.NeedsReview);
         await _profiles.DidNotReceive().ArchivePeriodAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
@@ -153,7 +152,6 @@ public sealed class BudgetPeriodRolloverTests
         var period = await CreateNextPeriod(profile);
 
         Assert.Equal(new DateOnly(2020, 2, 1), period.StartDate);
-        Assert.True(period.NeedsReview);
         await _profiles.DidNotReceive().ArchivePeriodAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 

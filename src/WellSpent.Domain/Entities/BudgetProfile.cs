@@ -12,7 +12,6 @@ public sealed class BudgetProfile
     /// <summary>Propagated from the owner at creation; ISO 3166-1 alpha-2.</summary>
     public string? CountryCode { get; set; }
 
-    public bool CarryoverEnabled { get; set; }
     public bool AutoUpdatePlannedAmount { get; set; } = true;
 
     /// <summary>"calendar" (1st to last day of the month) or "paydays" (open until a qualifying paycheck or the close-by day).</summary>
