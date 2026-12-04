@@ -373,9 +373,16 @@ public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionR
     public async Task<PaymentMethod?> GetPaymentMethodByUserAndNameAsync(Guid userId, string name, CancellationToken ct) =>
         await db.PaymentMethods.FirstOrDefaultAsync(m => m.UserId == userId && m.Name == name && m.IsActive, ct);
 
-    public async Task SetPaymentMethodBalanceAsync(Guid id, decimal owed, DateTimeOffset asOf, string source, CancellationToken ct) =>
-        await db.PaymentMethods.Where(m => m.Id == id).ExecuteUpdateAsync(
-            s => s.SetProperty(m => m.BalanceOwed, owed).SetProperty(m => m.BalanceAsOf, asOf).SetProperty(m => m.BalanceSource, source), ct);
+    public async Task SetPaymentMethodBalanceAsync(Guid id, decimal owed, DateTimeOffset asOf, string source, CancellationToken ct)
+    {
+        // Tracked update, not ExecuteUpdate: a method read earlier in the same request must show the new balance.
+        var method = await db.PaymentMethods.FirstOrDefaultAsync(m => m.Id == id, ct)
+            ?? throw new NotFoundException("payment_method", id.ToString());
+        method.BalanceOwed = owed;
+        method.BalanceAsOf = asOf;
+        method.BalanceSource = source;
+        await db.SaveChangesAsync(ct);
+    }
 
     public async Task UpdatePaymentMethodPlaidAccountIdAsync(Guid id, string plaidAccountId, CancellationToken ct)
     {

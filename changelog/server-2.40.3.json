@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.40.3",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Adding a credit card now shows the amount owed you entered straight away, instead of only after the next refresh.", "es": "Al agregar una tarjeta de crédito ahora se ve de inmediato el monto que debes que ingresaste, en lugar de solo después de la siguiente actualización." } }
+  ]
+}
