@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.40.2",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "A credit card linked to your bank no longer asks you to type what you owe on it; the balance always comes from the bank.", "es": "Una tarjeta de crédito vinculada a tu banco ya no te pide escribir lo que debes; el saldo siempre viene del banco." } }
+  ]
+}

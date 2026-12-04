@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Common;
+using WellSpent.Application.PaymentMethods;
 using WellSpent.Application.PaymentMethods.CreatePaymentMethod;
 using WellSpent.Application.PaymentMethods.SetPaymentMethodOpeningBalance;
 using WellSpent.Application.Plaid;
@@ -90,4 +91,13 @@ public sealed class OpeningBalanceTests
         Assert.Equal(1, updated);
         await _transactions.Received(1).SetPaymentMethodBalanceAsync(credit.Id, 421.5m, Arg.Any<DateTimeOffset>(), "plaid", Arg.Any<CancellationToken>());
     }
+}
+
+public sealed class PaymentMethodBankLinkedTests
+{
+    [Theory]
+    [InlineData("acct-1", true)]
+    [InlineData(null, false)]
+    public void ToDto_FlagsABankLinkedMethod(string? plaidAccountId, bool expected) =>
+        Assert.Equal(expected, PaymentMethodMapping.ToDto(new PaymentMethod { Name = "Card", PlaidAccountId = plaidAccountId }).BankLinked);
 }
