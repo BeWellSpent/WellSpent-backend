@@ -21,6 +21,7 @@ using WellSpent.Infrastructure.Configuration;
 //   ... -- --audit-posted-dates [--profile=<guid>] [--apply]   re-reads each bank connection's history from Plaid (read-only) and lists paychecks, transfers and card payments whose stored date is the authorized day rather than the posted day; --apply corrects them
 //   ... -- --audit-late-matches [--profile=<guid>] [--apply]   finds bank payments confirmed against an EARLIER period's bill while their own period has no bill for it; --apply re-points each to a paid bill in its own period and returns the old one to unpaid (or deletes it when it was a duplicate)
 //   ... -- --audit-missing-imports [--profile=<guid>] [--apply]   reads each bank connection's full history from Plaid and lists what the app never imported (e.g. what the pre-2026-07-23 importer filtered out); --apply inserts those rows as sync would, with no bill matching or alerts
+//   ... -- --delete-carried-rows [--profile=<guid>] [--apply]   lists the transactions the removed carryover feature created (every budget, calendar ones too); --apply deletes only those, per-budget rollback if any other row changes
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
@@ -49,6 +50,58 @@ if (only is not null) profileIds = profileIds.Where(id => id.ToString() == only)
 
 Console.WriteLine($"mode={(apply ? "APPLY" : "DRY RUN")} paydays_profiles={profileIds.Count}");
 var failed = 0;
+
+if (args.Contains("--delete-carried-rows"))
+{
+    // Carryover is gone (issue #134); this clears what it left behind. Covers every budget, not only paydays ones.
+    List<Guid> allProfileIds;
+    await using (var listScope = provider.CreateAsyncScope())
+        allProfileIds = await listScope.ServiceProvider.GetRequiredService<WellSpentDbContext>().BudgetProfiles.Select(p => p.Id).ToListAsync();
+    if (only is not null) allProfileIds = allProfileIds.Where(id => id.ToString() == only).ToList();
+
+    foreach (var profileId in allProfileIds)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<WellSpentDbContext>();
+        try
+        {
+            var periodIds = await db.BudgetPeriods.Where(p => p.BudgetProfileId == profileId).Select(p => p.Id).ToListAsync();
+            var all = await db.Transactions.Where(t => t.BudgetPeriodId != null && periodIds.Contains(t.BudgetPeriodId.Value)).Select(t => new { t.Id, t.Amount, t.CarriedFromBudgetPeriodId }).ToListAsync();
+            var carried = await db.Transactions.Where(t => t.BudgetPeriodId != null && periodIds.Contains(t.BudgetPeriodId.Value) && t.CarriedFromBudgetPeriodId != null)
+                .OrderBy(t => t.Date).Select(t => new { t.Id, t.Name, t.Amount, t.Date, t.Flow }).ToListAsync();
+            if (carried.Count == 0) continue;
+
+            Console.WriteLine($"{profileId}: {carried.Count} carried-over row(s), total {carried.Sum(t => t.Amount)}");
+            foreach (var t in carried)
+                Console.WriteLine($"    {t.Date:yyyy-MM-dd} {t.Amount,10} {t.Flow,-8} {t.Name}");
+            if (!apply) { Console.WriteLine("  (dry run: nothing written)"); continue; }
+
+            var carriedIds = carried.Select(t => t.Id).ToHashSet();
+            var keep = all.Where(t => !carriedIds.Contains(t.Id)).ToList();
+            await using var dbTx = await db.Database.BeginTransactionAsync();
+            var deleted = await db.Transactions.Where(t => carriedIds.Contains(t.Id)).ExecuteDeleteAsync();
+            var remaining = await db.Transactions.Where(t => t.BudgetPeriodId != null && periodIds.Contains(t.BudgetPeriodId.Value)).Select(t => new { t.Id, t.Amount }).ToListAsync();
+            // Nothing may change except the carried rows: same ids, same total on what is left.
+            if (deleted != carried.Count || remaining.Count != keep.Count || remaining.Sum(t => t.Amount) != keep.Sum(t => t.Amount))
+            {
+                await dbTx.RollbackAsync();
+                failed++;
+                Console.Error.WriteLine($"{profileId}: ROLLED BACK — expected {keep.Count} rows, found {remaining.Count}; deleted {deleted} of {carried.Count}");
+                continue;
+            }
+            await dbTx.CommitAsync();
+            logger.LogInformation("carried_rows.deleted profile_id={ProfileId} rows={Rows}", profileId, deleted);
+            Console.WriteLine($"{profileId}: committed — {deleted} carried-over row(s) deleted; {all.Count} -> {remaining.Count} transactions");
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            logger.LogError(ex, "carried_rows.profile_failed profile_id={ProfileId}", profileId);
+            Console.Error.WriteLine($"{profileId}: failed — nothing written");
+        }
+    }
+    return failed == 0 ? 0 : 1;
+}
 
 if (args.Contains("--audit-late-matches"))
 {
