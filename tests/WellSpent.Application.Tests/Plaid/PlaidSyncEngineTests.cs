@@ -35,6 +35,7 @@ public sealed class PlaidSyncEngineTests
         _items, _users, _budgets, _transactions, _fixedExpenses, _reviews, _plaid, _crypto, Notifications,
         PaycheckTriggerFactory.Create(_budgets, _transactions, _fixedExpenses, _users),
         new OwnTransferPairer(_transactions, NullLogger<OwnTransferPairer>.Instance),
+        new PlaidPaymentMethodSync(_budgets, _transactions, NullLogger<PlaidPaymentMethodSync>.Instance),
         Options.Create(new AuthOptions { EncryptionKey = "test-key", OwnTransferPairingEnabled = PairingEnabled }),
         NullLogger<PlaidSyncEngine>.Instance);
 

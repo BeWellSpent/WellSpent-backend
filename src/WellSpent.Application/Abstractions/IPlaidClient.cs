@@ -1,7 +1,8 @@
 namespace WellSpent.Application.Abstractions;
 
 /// <summary>A Plaid-linked bank account normalised for WellSpent.</summary>
-public sealed record PlaidLinkedAccount(string PlaidAccountId, string Name, string Mask, string Type, string Subtype);
+/// <summary>CurrentBalance is Plaid's balance.current: the amount owed on a credit account. Null when the bank did not report one.</summary>
+public sealed record PlaidLinkedAccount(string PlaidAccountId, string Name, string Mask, string Type, string Subtype, decimal? CurrentBalance = null);
 
 /// <summary>A Plaid transaction normalised for import. Date is when it was authorized (the purchase day); PostedDate is when the bank posted it, which is the date a bank statement shows. PendingTransactionId links a settled transaction back to the pending one it replaces; empty otherwise.</summary>
 public sealed record PlaidImportedTransaction(

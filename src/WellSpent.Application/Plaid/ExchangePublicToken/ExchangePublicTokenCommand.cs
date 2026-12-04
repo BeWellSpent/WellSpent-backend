@@ -74,6 +74,7 @@ public sealed class ExchangePublicTokenCommandHandler(
         }, ct);
 
         var created = await paymentMethodSync.CreateMissingPaymentMethodsAsync(item, request.UserId, accounts, ct);
+        await paymentMethodSync.ApplyBalancesAsync(item, accounts, ct);
         logger.LogInformation(
             "plaid.item_connected plaid_item_id={PlaidItemId} item_id={ItemId} institution={InstitutionName} user_id={UserId} payment_methods_created={PaymentMethodsCreated}",
             item.Id, item.ItemId, institutionName ?? "", request.UserId, created);

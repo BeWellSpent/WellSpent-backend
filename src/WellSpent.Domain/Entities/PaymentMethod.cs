@@ -20,4 +20,12 @@ public sealed class PaymentMethod
 
     /// <summary>The PlaidItem this method was created from. Null for a manually-created method.</summary>
     public Guid? PlaidItemId { get; set; }
+
+    /// <summary>Credit cards: what is owed as of <see cref="BalanceAsOf"/>. Null until known.</summary>
+    public decimal? BalanceOwed { get; set; }
+
+    public DateTimeOffset? BalanceAsOf { get; set; }
+
+    /// <summary>"plaid" (the bank's figure) or "manual" (the user's opening balance).</summary>
+    public string? BalanceSource { get; set; }
 }

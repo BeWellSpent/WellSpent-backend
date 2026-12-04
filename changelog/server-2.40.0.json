@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.40.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "Reports now shows what you owe on each credit card at the end of every period: the bank's balance for linked cards, or the opening balance you enter for the others.", "es": "Reportes ahora muestra cuánto debes en cada tarjeta de crédito al final de cada período: el saldo del banco para las tarjetas vinculadas, o el saldo inicial que ingreses para las demás." } }
+  ]
+}
