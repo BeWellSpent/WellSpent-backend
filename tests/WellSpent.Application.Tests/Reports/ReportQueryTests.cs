@@ -167,6 +167,32 @@ public sealed class ReportQueryTests
         Assert.Equal(7.0, current.TotalPercentOfIncome); // 70 of Sam's 1000 planned
     }
 
+    [Fact]
+    public async Task Trends_RunningTotalAddsEachPeriodsLeft_OldestFirst()
+    {
+        Bills(Started(2), Spent(GroceriesId, 4500m, _myCard)); // overspent: left -500
+        Bills(Started(1), Spent(GroceriesId, 1000m, _myCard)); // left 3000
+        Bills(Started(0), Spent(GroceriesId, 500m, _myCard));  // left 3500
+
+        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 3, null), CancellationToken.None);
+
+        Assert.Equal([-500m, 3000m, 3500m], report.Periods.Select(p => p.LeftAfterBills!.Value.ToDecimal()));
+        Assert.Equal([-500m, 2500m, 6000m], report.Periods.Select(p => p.LeftRunningTotal!.Value.ToDecimal()));
+    }
+
+    [Fact]
+    public async Task Trends_RunningTotal_LockedPeriodsContributeNothing_AndPersonFilterUsesTheirLeft()
+    {
+        SetPlan("free");
+        Bills(Started(0), Spent(GroceriesId, 70m, _myCard), Spent(GroceriesId, 70m, _samCard));
+
+        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 6, Sam), CancellationToken.None);
+
+        Assert.All(report.Periods.Where(p => p.Locked), p => Assert.Null(p.LeftRunningTotal));
+        Assert.Equal(930m, report.Periods[^1].LeftAfterBills!.Value.ToDecimal()); // Sam's 1000 less 70
+        Assert.Equal(report.Periods.Where(p => !p.Locked).Sum(p => p.LeftAfterBills!.Value.ToDecimal()), report.Periods[^1].LeftRunningTotal!.Value.ToDecimal());
+    }
+
     private void Saved(BudgetPeriod period, int category, decimal amount, int? person = null) =>
         _savedPlans.Add(new BudgetPeriodPlan { BudgetPeriodId = period.Id, CategoryId = category, BudgetPersonId = person, PlannedAmount = amount });
 

@@ -6,7 +6,8 @@ public sealed record CategoryAmountDto(int CategoryId, Money Amount, double? Per
 
 public sealed record TrendPeriodDto(
     Guid BudgetPeriodId, DateOnly StartDate, DateOnly EndDate, bool Locked,
-    Money? Total, double? TotalPercentOfIncome, List<CategoryAmountDto> Categories, FlowTotalsDto? Flows = null, bool InProgress = false);
+    Money? Total, double? TotalPercentOfIncome, List<CategoryAmountDto> Categories, FlowTotalsDto? Flows = null, bool InProgress = false,
+    Money? LeftAfterBills = null, Money? LeftRunningTotal = null);
 
 public sealed record CategoryMoverDto(int CategoryId, Money Current, Money Average, Money Delta, double? DeltaPercentOfIncome);
 
