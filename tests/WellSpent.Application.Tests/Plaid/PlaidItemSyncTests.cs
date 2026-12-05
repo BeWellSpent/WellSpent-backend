@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using WellSpent.Application.TransferSuggestions;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Notifications;
@@ -42,6 +43,7 @@ public sealed class PlaidItemSyncTests
             PaycheckTriggerFactory.Create(budgets, transactions, fixedExpenses, users),
             new OwnTransferPairer(transactions, NullLogger<OwnTransferPairer>.Instance),
             new PlaidPaymentMethodSync(budgets, transactions, NullLogger<PlaidPaymentMethodSync>.Instance),
+            new TransferSuggestionService(Substitute.For<ITransferSuggestionRepository>(), NullLogger<TransferSuggestionService>.Instance),
             Options.Create(new AuthOptions { EncryptionKey = "test-key" }), NullLogger<PlaidSyncEngine>.Instance);
 
         var services = new ServiceCollection();

@@ -21,6 +21,7 @@ using WellSpent.Infrastructure.Configuration;
 //   ... -- --audit-posted-dates [--profile=<guid>] [--apply]   re-reads each bank connection's history from Plaid (read-only) and lists paychecks, transfers and card payments whose stored date is the authorized day rather than the posted day; --apply corrects them
 //   ... -- --audit-late-matches [--profile=<guid>] [--apply]   finds bank payments confirmed against an EARLIER period's bill while their own period has no bill for it; --apply re-points each to a paid bill in its own period and returns the old one to unpaid (or deletes it when it was a duplicate)
 //   ... -- --audit-missing-imports [--profile=<guid>] [--apply]   reads each bank connection's full history from Plaid and lists what the app never imported (e.g. what the pre-2026-07-23 importer filtered out); --apply inserts those rows as sync would, with no bill matching or alerts
+//   ... -- --suggest-transfers [--profile=<guid>] [--apply]   offers transfer suggestions for existing history (pairs and groups); --apply stores them and sends one batch notification; no transaction is changed
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
@@ -49,6 +50,46 @@ if (only is not null) profileIds = profileIds.Where(id => id.ToString() == only)
 
 Console.WriteLine($"mode={(apply ? "APPLY" : "DRY RUN")} paydays_profiles={profileIds.Count}");
 var failed = 0;
+
+if (args.Contains("--suggest-transfers"))
+{
+    List<Guid> allProfileIds;
+    await using (var listScope = provider.CreateAsyncScope())
+        allProfileIds = await listScope.ServiceProvider.GetRequiredService<WellSpentDbContext>().BudgetProfiles.Select(p => p.Id).ToListAsync();
+    if (only is not null) allProfileIds = allProfileIds.Where(id => id.ToString() == only).ToList();
+
+    foreach (var profileId in allProfileIds)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        try
+        {
+            var rows = await sp.GetRequiredService<ITransferSuggestionRepository>().ListUnsuggestedTransfersAsync(profileId, CancellationToken.None);
+            var drafts = WellSpent.Application.TransferSuggestions.TransferSuggestionDetector.Detect(rows);
+            if (drafts.Count == 0) continue;
+            var byId = rows.ToDictionary(r => r.Id);
+
+            Console.WriteLine($"{profileId}: {drafts.Count} suggestion(s) from {rows.Count} unsuggested transfers");
+            foreach (var d in drafts)
+            {
+                var items = d.TransactionIds.Select(id => byId[id]).ToList();
+                Console.WriteLine($"    {d.Kind,-5} {d.Direction ?? "-",-3} rows={items.Count,-3} total={items.Sum(t => Math.Abs(t.Amount)),10} {items.Min(t => t.Date):yyyy-MM-dd}..{items.Max(t => t.Date):yyyy-MM-dd}  {d.Description}");
+            }
+            if (!apply) { Console.WriteLine("  (dry run: nothing written)"); continue; }
+
+            var created = await sp.GetRequiredService<WellSpent.Application.TransferSuggestions.TransferSuggestionService>().DetectAsync(profileId, CancellationToken.None);
+            await sp.GetRequiredService<WellSpent.Application.Notifications.NotificationDispatcher>().HandleTransferSuggestionsAsync(profileId, created, CancellationToken.None);
+            Console.WriteLine($"{profileId}: stored {created} suggestion(s) and notified");
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            logger.LogError(ex, "transfer_suggestions.backfill_failed profile_id={ProfileId}", profileId);
+            Console.Error.WriteLine($"{profileId}: failed, nothing written");
+        }
+    }
+    return failed == 0 ? 0 : 1;
+}
 
 if (args.Contains("--audit-late-matches"))
 {

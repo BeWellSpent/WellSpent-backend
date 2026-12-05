@@ -8,6 +8,7 @@ using WellSpent.Application.Notifications;
 using WellSpent.Application.TransactionReviews;
 using WellSpent.Application.Transactions;
 using WellSpent.Domain.Abstractions;
+using WellSpent.Application.TransferSuggestions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
 
@@ -27,6 +28,7 @@ public sealed class PlaidSyncEngine(
     PaycheckPeriodTrigger paycheckTrigger,
     OwnTransferPairer transferPairer,
     PlaidPaymentMethodSync paymentMethodSync,
+    TransferSuggestionService transferSuggestions,
     IOptions<AuthOptions> options,
     ILogger<PlaidSyncEngine> logger)
 {
@@ -105,6 +107,19 @@ public sealed class PlaidSyncEngine(
         if (queued > 0)
         {
             await notifications.HandleReviewPendingBatchAsync(profile.ProfileId, queued, ct);
+        }
+        if (imports.Count > 0)
+        {
+            try
+            {
+                var cards = await transferSuggestions.DetectAsync(profile.ProfileId, ct);
+                await notifications.HandleTransferSuggestionsAsync(profile.ProfileId, cards, ct);
+            }
+            catch (Exception ex)
+            {
+                // A failed detection must not fail the sync; the next run looks again.
+                logger.LogError(ex, "transfer_suggestions.detect_failed profile_id={ProfileId}", profile.ProfileId);
+            }
         }
     }
 

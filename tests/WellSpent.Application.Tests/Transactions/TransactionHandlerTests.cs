@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using WellSpent.Application.TransferSuggestions;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
@@ -37,7 +38,8 @@ public sealed class TransactionHandlerTests
 
     private CreateTransactionCommandHandler CreateCreateHandler() => new(
         Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications,
-        PaycheckTriggerFactory.Create(_profiles, _transactions, _fixedExpenses, _users), NullLogger<CreateTransactionCommandHandler>.Instance);
+        PaycheckTriggerFactory.Create(_profiles, _transactions, _fixedExpenses, _users),
+        new TransferSuggestionService(Substitute.For<ITransferSuggestionRepository>(), NullLogger<TransferSuggestionService>.Instance), NullLogger<CreateTransactionCommandHandler>.Instance);
 
     private UpdateTransactionCommandHandler CreateUpdateHandler() => new(
         Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications, NullLogger<UpdateTransactionCommandHandler>.Instance);

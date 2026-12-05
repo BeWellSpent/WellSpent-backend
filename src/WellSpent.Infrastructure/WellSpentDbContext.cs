@@ -41,10 +41,14 @@ public class WellSpentDbContext(DbContextOptions<WellSpentDbContext> options) : 
     public DbSet<DeviceToken> DeviceTokens => Set<DeviceToken>();
     public DbSet<BudgetInvite> BudgetInvites => Set<BudgetInvite>();
     public DbSet<PlaidItem> PlaidItems => Set<PlaidItem>();
+    public DbSet<TransferSuggestion> TransferSuggestions => Set<TransferSuggestion>();
+    public DbSet<TransferSuggestionTransaction> TransferSuggestionTransactions => Set<TransferSuggestionTransaction>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.ApplyConfiguration(new TransferSuggestionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new TransferSuggestionTransactionEntityConfiguration());
         modelBuilder.ApplyConfiguration(new UserEntityConfiguration());
         modelBuilder.ApplyConfiguration(new OAuthAccountEntityConfiguration());
         modelBuilder.ApplyConfiguration(new CountryEntityConfiguration());

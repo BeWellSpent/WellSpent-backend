@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.41.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "Transfers the app can't place now come up in Review: matching moves in and out, and repeating transfers with the same description. You say whether they were between your own accounts, and you're notified when new ones appear.", "es": "Los traspasos que la app no puede ubicar ahora aparecen en Revisión: movimientos de entrada y salida que coinciden, y traspasos repetidos con la misma descripción. Tú dices si fueron entre tus propias cuentas, y recibes un aviso cuando aparecen nuevos." } }
+  ]
+}

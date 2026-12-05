@@ -36,6 +36,7 @@ public static class DependencyInjection
         services.AddScoped<IBudgetPeriodPlanRepository, BudgetPeriodPlanRepository>();
         services.AddScoped<IAppAttestRepository, AppAttestRepository>();
         services.AddScoped<ITransactionReviewRepository, TransactionReviewRepository>();
+        services.AddScoped<ITransferSuggestionRepository, TransferSuggestionRepository>();
         services.AddScoped<IPlaidItemRepository, PlaidItemRepository>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
 
