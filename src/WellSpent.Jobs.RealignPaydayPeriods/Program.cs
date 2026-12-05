@@ -22,6 +22,7 @@ using WellSpent.Infrastructure.Configuration;
 //   ... -- --audit-late-matches [--profile=<guid>] [--apply]   finds bank payments confirmed against an EARLIER period's bill while their own period has no bill for it; --apply re-points each to a paid bill in its own period and returns the old one to unpaid (or deletes it when it was a duplicate)
 //   ... -- --audit-missing-imports [--profile=<guid>] [--apply]   reads each bank connection's full history from Plaid and lists what the app never imported (e.g. what the pre-2026-07-23 importer filtered out); --apply inserts those rows as sync would, with no bill matching or alerts
 //   ... -- --suggest-transfers [--profile=<guid>] [--apply]   offers transfer suggestions for existing history (pairs and groups); --apply stores them and sends one batch notification; no transaction is changed
+//   ... -- --remove-reimported --profile=<guid> --since=<UTC time of the reconnect, e.g. 2026-12-05T02:05:00Z> [--apply]   after a bank was disconnected and linked again, finds transactions imported a second time under new ids (same account, date, amount, name and flow as an older row) and removes only the newer copy; the older row keeps its matches and edits
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
@@ -89,6 +90,74 @@ if (args.Contains("--suggest-transfers"))
         }
     }
     return failed == 0 ? 0 : 1;
+}
+
+if (args.Contains("--remove-reimported"))
+{
+    var sinceArg = args.FirstOrDefault(a => a.StartsWith("--since=", StringComparison.Ordinal))?["--since=".Length..];
+    if (only is null || sinceArg is null || !DateTimeOffset.TryParse(sinceArg, out var since))
+    {
+        Console.Error.WriteLine("--remove-reimported needs --profile=<guid> and --since=<UTC time of the reconnect>");
+        return 2;
+    }
+
+    await using var scope = provider.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<WellSpentDbContext>();
+    try
+    {
+        // Transactions carry no creation time, so insert order (xmin) is the marker: everything inserted from the
+        // first row behind a review created after the reconnect onward belongs to the new import.
+        var copies = await db.Database.SqlQuery<ReimportedCopy>($@"
+            with m as (
+              select min(t.xmin::text::bigint) as s from transaction t
+              join transaction_review r on r.transaction_id = t.id join budget_period bp on bp.id = r.budget_period_id
+              where bp.budget_profile_id = {Guid.Parse(only)} and r.created_at >= {since}),
+            x as (
+              select t.id, t.payment_method_id as pm, t.date, t.amount, t.name, t.flow, t.xmin::text::bigint as x
+              from transaction t join budget_period bp on bp.id = t.budget_period_id
+              where bp.budget_profile_id = {Guid.Parse(only)} and t.plaid_transaction_id is not null),
+            g as (
+              select pm, date, amount, name, flow, count(*) filter (where x < (select s from m)) as old_n
+              from x group by pm, date, amount, name, flow),
+            c as (
+              select x.id, x.date, x.amount, x.name, x.pm, g.old_n,
+                     row_number() over (partition by x.pm, x.date, x.amount, x.name, x.flow order by x.x) as rn
+              from x join g on g.pm is not distinct from x.pm and g.date = x.date and g.amount = x.amount and g.name = x.name and g.flow = x.flow
+              where x.x >= (select s from m) and g.old_n >= 1)
+            select c.id as ""Id"", c.date as ""Date"", c.amount as ""Amount"", left(c.name, 30) as ""Name"", left(coalesce(p.name, ''), 20) as ""Account""
+            from c left join payment_methods p on p.id = c.pm where c.rn <= c.old_n order by c.date, c.name").ToListAsync();
+
+        Console.WriteLine($"{only}: {copies.Count} re-imported copies (newer rows with an older twin)");
+        foreach (var byAccount in copies.GroupBy(c => c.Account))
+            Console.WriteLine($"    {byAccount.Key,-22} {byAccount.Count(),4} rows  {byAccount.Min(c => c.Date):yyyy-MM-dd}..{byAccount.Max(c => c.Date):yyyy-MM-dd}  net {byAccount.Sum(c => c.Amount)}");
+        foreach (var c in copies.Take(15))
+            Console.WriteLine($"      {c.Date:yyyy-MM-dd} {c.Amount,10} {c.Account,-20} {c.Name}");
+        if (copies.Count > 15) Console.WriteLine($"      ... and {copies.Count - 15} more");
+        if (!apply || copies.Count == 0) { Console.WriteLine("  (dry run: nothing written)"); return 0; }
+
+        var ids = copies.Select(c => c.Id).ToList();
+        var before = await db.Transactions.CountAsync(t => db.BudgetPeriods.Any(p => p.Id == t.BudgetPeriodId && p.BudgetProfileId == Guid.Parse(only)));
+        await using var dbTx = await db.Database.BeginTransactionAsync();
+        var deleted = await db.Transactions.Where(t => ids.Contains(t.Id)).ExecuteDeleteAsync();
+        var after = await db.Transactions.CountAsync(t => db.BudgetPeriods.Any(p => p.Id == t.BudgetPeriodId && p.BudgetProfileId == Guid.Parse(only)));
+        // Only the listed copies may go: nothing else in the budget may change.
+        if (deleted != ids.Count || after != before - ids.Count)
+        {
+            await dbTx.RollbackAsync();
+            Console.Error.WriteLine($"ROLLED BACK: expected {before - ids.Count} rows, found {after}; deleted {deleted} of {ids.Count}");
+            return 1;
+        }
+        await dbTx.CommitAsync();
+        logger.LogInformation("reimported.removed profile_id={ProfileId} rows={Rows}", only, deleted);
+        Console.WriteLine($"committed: {deleted} copies removed; {before} -> {after} transactions");
+        return 0;
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "reimported.failed profile_id={ProfileId}", only);
+        Console.Error.WriteLine("failed, nothing written");
+        return 1;
+    }
 }
 
 if (args.Contains("--audit-late-matches"))
@@ -639,3 +708,5 @@ foreach (var profileId in profileIds)
 
 Console.WriteLine(failed == 0 ? "done" : $"done with {failed} failed budget(s)");
 return failed == 0 ? 0 : 1;
+
+internal sealed record ReimportedCopy(Guid Id, DateOnly Date, decimal Amount, string Name, string Account);
