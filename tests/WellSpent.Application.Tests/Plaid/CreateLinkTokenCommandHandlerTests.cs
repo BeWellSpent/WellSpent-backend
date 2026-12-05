@@ -21,7 +21,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
     private readonly ICryptoService _crypto = Substitute.For<ICryptoService>();
 
     private CreateLinkTokenCommandHandler CreateHandler() =>
-        new(new PlaidAccessGuard(_users), new BudgetAccessGuard(_profiles), _items, _plaid, _crypto,
+        new(new PlaidAccessGuard(_users), new BudgetAccessGuard(_profiles), _items, _profiles, _plaid, _crypto,
             Options.Create(new AuthOptions { EncryptionKey = "test-key" }));
 
     private static User UsUser(string plan = "lifetime") => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = plan };
@@ -33,7 +33,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
         var profileId = Guid.NewGuid();
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = user.Id, Name = "x", Cycle = "monthly" });
-        _plaid.CreateLinkTokenAsync(user.Id.ToString(), "", "", Arg.Any<CancellationToken>())
+        _plaid.CreateLinkTokenAsync(user.Id.ToString(), "", "", Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("link-token", "2099-01-01T00:00:00Z"));
 
         var result = await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, null, ""), CancellationToken.None);
@@ -48,12 +48,12 @@ public sealed class CreateLinkTokenCommandHandlerTests
         var profileId = Guid.NewGuid();
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = user.Id, Name = "x", Cycle = "monthly" });
-        _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("link-token", "2099-01-01T00:00:00Z"));
 
         await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, null, "https://bewellspent.com/plaid-oauth-redirect"), CancellationToken.None);
 
-        await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "https://bewellspent.com/plaid-oauth-redirect", Arg.Any<CancellationToken>());
+        await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "https://bewellspent.com/plaid-oauth-redirect", Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -63,12 +63,12 @@ public sealed class CreateLinkTokenCommandHandlerTests
         var profileId = Guid.NewGuid();
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = user.Id, Name = "x", Cycle = "monthly" });
-        _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("link-token", "2099-01-01T00:00:00Z"));
 
         await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, null, ""), CancellationToken.None);
 
-        await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "", Arg.Any<CancellationToken>());
+        await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "", Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -102,13 +102,13 @@ public sealed class CreateLinkTokenCommandHandlerTests
         _items.GetByIdAsync(connectionId, Arg.Any<CancellationToken>())
             .Returns(new PlaidItem { Id = connectionId, UserId = user.Id, AccessToken = "encrypted", ItemId = "item-1" });
         _crypto.Decrypt("encrypted", "test-key").Returns("real-access-token");
-        _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("update-link-token", "2099-01-01T00:00:00Z"));
 
         var result = await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, connectionId, ""), CancellationToken.None);
 
         Assert.Equal("update-link-token", result.LinkToken);
-        await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "real-access-token", "", Arg.Any<CancellationToken>());
+        await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "real-access-token", "", Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -125,5 +125,28 @@ public sealed class CreateLinkTokenCommandHandlerTests
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
             CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, connectionId, ""), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(200, 207)]   // back to the oldest period, plus a week
+    [InlineData(10, 90)]     // never below Plaid's default
+    [InlineData(2000, 730)]  // never above Plaid's cap
+    public async Task NewLink_AsksForHistoryBackToTheOldestPeriod(int periodAgeDays, int expectedDays)
+    {
+        var user = UsUser();
+        var profileId = Guid.NewGuid();
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = user.Id, Name = "x", Cycle = "monthly" });
+        var oldest = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-periodAgeDays);
+        _profiles.ListPeriodsAsync(profileId, Arg.Any<CancellationToken>()).Returns([
+            new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profileId, StartDate = oldest, EndDate = oldest.AddDays(30) },
+            new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profileId, StartDate = oldest.AddDays(31), EndDate = oldest.AddDays(60) },
+        ]);
+        _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new PlaidLinkToken("link-token", "2099-01-01T00:00:00Z"));
+
+        await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, null, ""), CancellationToken.None);
+
+        await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "", expectedDays, Arg.Any<CancellationToken>());
     }
 }

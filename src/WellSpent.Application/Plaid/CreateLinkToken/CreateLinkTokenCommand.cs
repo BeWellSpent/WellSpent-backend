@@ -16,6 +16,7 @@ public sealed class CreateLinkTokenCommandHandler(
     PlaidAccessGuard plaidAccess,
     BudgetAccessGuard budgetAccess,
     IPlaidItemRepository items,
+    IBudgetProfileRepository profiles,
     IPlaidClient plaid,
     ICryptoService crypto,
     IOptions<AuthOptions> options) : IRequestHandler<CreateLinkTokenCommand, PlaidLinkToken>
@@ -39,6 +40,17 @@ public sealed class CreateLinkTokenCommandHandler(
             updateAccessToken = crypto.Decrypt(item.AccessToken, options.Value.EncryptionKey);
         }
 
-        return await plaid.CreateLinkTokenAsync(request.UserId.ToString(), updateAccessToken, request.RedirectUri, ct);
+        var days = updateAccessToken == "" ? await HistoryDaysAsync(request.BudgetProfileId, ct) : 0;
+        return await plaid.CreateLinkTokenAsync(request.UserId.ToString(), updateAccessToken, request.RedirectUri, days, ct);
+    }
+
+    /// <summary>History a new link should ask for: back to the budget's oldest period, within Plaid's 730-day cap, never less than its 90-day default.</summary>
+    internal async Task<int> HistoryDaysAsync(Guid budgetProfileId, CancellationToken ct)
+    {
+        var periods = await profiles.ListPeriodsAsync(budgetProfileId, ct) ?? [];
+        if (periods.Count == 0) return 0;
+        var oldest = periods.Min(p => p.StartDate);
+        var days = DateOnly.FromDateTime(DateTime.UtcNow).DayNumber - oldest.DayNumber + 7;
+        return Math.Clamp(days, 90, 730);
     }
 }
