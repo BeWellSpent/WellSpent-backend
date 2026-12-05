@@ -70,4 +70,40 @@ public sealed class DisconnectPlaidCommandHandlerTests
 
         await _items.Received(1).UpdateStatusAsync(connId, "disconnected", Arg.Any<CancellationToken>());
     }
+
+    private (User user, Guid connId) Arrange()
+    {
+        var user = UsUser();
+        var connId = Guid.NewGuid();
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _items.GetByIdAsync(connId, Arg.Any<CancellationToken>())
+            .Returns(new PlaidItem { Id = connId, UserId = user.Id, AccessToken = "access-sandbox", ItemId = "item-1" });
+        _crypto.Decrypt("access-sandbox", "test-key").Returns("decrypted");
+        return (user, connId);
+    }
+
+    [Fact]
+    public async Task PlaidRefuses_ThrowsAndStaysConnected()
+    {
+        var (user, connId) = Arrange();
+        _plaid.RemoveItemAsync("decrypted", Arg.Any<CancellationToken>()).Returns<Task>(_ => throw new InvalidOperationException("plaid: item/remove: INTERNAL_SERVER_ERROR boom"));
+
+        await Assert.ThrowsAsync<AppValidationException>(() =>
+            CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None));
+
+        await _items.DidNotReceive().UpdateStatusAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("plaid: item/remove: ITEM_NOT_FOUND gone")]
+    [InlineData("plaid: item/remove: INVALID_ACCESS_TOKEN bad")]
+    public async Task AlreadyGoneAtPlaid_StillDisconnects(string message)
+    {
+        var (user, connId) = Arrange();
+        _plaid.RemoveItemAsync("decrypted", Arg.Any<CancellationToken>()).Returns<Task>(_ => throw new InvalidOperationException(message));
+
+        await CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None);
+
+        await _items.Received(1).UpdateStatusAsync(connId, "disconnected", Arg.Any<CancellationToken>());
+    }
 }

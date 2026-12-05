@@ -59,6 +59,8 @@ public sealed class PlaidItemRepository(WellSpentDbContext db) : IPlaidItemRepos
     {
         var item = await db.PlaidItems.FirstOrDefaultAsync(i => i.Id == id, ct)
             ?? throw new NotFoundException("plaid_item", id.ToString());
+        // Disconnected is final: a late sync failure or error webhook must not bring the link back as "error".
+        if (item.Status == "disconnected" && status != "disconnected") return item;
         item.Status = status;
         await db.SaveChangesAsync(ct);
         return item;

@@ -216,6 +216,12 @@ public sealed class PlaidSyncEngine(
         // Read once per item, not per transaction: it cannot change mid-run, and a sync can import hundreds of rows.
         var autoUpdatePlanned = await FixedExpensePaymentSync.AutoUpdatePlannedAmountForAsync(budgets, item.BudgetProfileId, ct);
 
+        // A connection's first import (empty cursor): history it carries a second time under new ids is recognised and skipped.
+        var initialImport = string.IsNullOrEmpty(item.Cursor);
+        var incomingIds = initialImport ? sync.Added.Select(a => a.PlaidId).ToHashSet() : [];
+        var reimportPools = new Dictionary<Guid, ReimportPool>();
+        var skippedReimport = 0;
+
         var pendingBankMovements = 0;
         foreach (var added in sync.Added)
         {
@@ -283,6 +289,23 @@ public sealed class PlaidSyncEngine(
             if (string.IsNullOrEmpty(accountName))
             {
                 accountName = "Unknown account";
+            }
+
+            if (initialImport && paymentMethodId is { } poolMethodId)
+            {
+                if (!reimportPools.TryGetValue(poolMethodId, out var pool))
+                {
+                    pool = ReimportPool.Build(await transactions.ListPlaidRowKeysAsync(poolMethodId, ct) ?? [], incomingIds);
+                    reimportPools[poolMethodId] = pool;
+                }
+                if (pool.TryConsume(tx.Date, tx.Amount, tx.Name, flow ?? TransactionFlow.BySign(tx.Amount)))
+                {
+                    skippedDuplicate++;
+                    skippedReimport++;
+                    logger.LogInformation("plaid.sync_skipped_reimport plaid_item_id={PlaidItemId} name={Name} date={Date} amount={Amount} plaid_id={PlaidId}",
+                        item.Id, tx.Name, tx.Date, tx.Amount, tx.PlaidId);
+                    continue;
+                }
             }
 
             var period = await budgets.GetPeriodByDateAsync(item.BudgetProfileId, tx.Date, ct);
@@ -501,6 +524,8 @@ public sealed class PlaidSyncEngine(
         result.Queued = queued;
         result.SkippedNoPeriod = skippedNoPeriod;
         result.SkippedDuplicate = skippedDuplicate;
+        if (skippedReimport > 0)
+            logger.LogWarning("plaid.sync_reimport_detected plaid_item_id={PlaidItemId} rows={Rows}: this connection carries history already imported under another link", item.Id, skippedReimport);
         result.Modified = sync.Modified.Count;
         result.Removed = sync.RemovedIds.Count;
         result.Repointed = repointedCount;

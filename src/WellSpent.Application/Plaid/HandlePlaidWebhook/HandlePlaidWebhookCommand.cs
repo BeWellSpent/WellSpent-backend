@@ -50,6 +50,12 @@ public sealed class HandlePlaidWebhookCommandHandler(
             return;
         }
 
+        if (item.Status == "disconnected")
+        {
+            logger.LogInformation("plaid.webhook.ignored_disconnected plaid_item_id={PlaidItemId} item_id={ItemId} webhook_code=SYNC_UPDATES_AVAILABLE", item.Id, itemId);
+            return;
+        }
+
         // Awaited so the instance keeps its CPU until the sync finishes; a Plaid retry of a slow reply joins the run already going.
         logger.LogInformation("plaid.webhook.sync_requested plaid_item_id={PlaidItemId} item_id={ItemId}", item.Id, itemId);
         await itemSync.SyncItemAsync(item.Id);
@@ -62,6 +68,12 @@ public sealed class HandlePlaidWebhookCommandHandler(
         if (item is null)
         {
             logger.LogWarning("plaid.webhook.unknown_item item_id={ItemId} webhook_code=ERROR", itemId);
+            return;
+        }
+
+        if (item.Status == "disconnected")
+        {
+            logger.LogInformation("plaid.webhook.ignored_disconnected plaid_item_id={PlaidItemId} item_id={ItemId} webhook_code=ERROR", item.Id, itemId);
             return;
         }
 

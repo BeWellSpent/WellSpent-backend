@@ -1,0 +1,8 @@
+{
+  "component": "server",
+  "version": "2.42.0",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Reconnecting a bank no longer imports the same transactions twice: history that is already on an account is recognised and skipped.", "es": "Reconectar un banco ya no importa dos veces las mismas transacciones: el historial que ya está en una cuenta se reconoce y se omite." } },
+    { "changeType": "fixed", "summary": { "en": "Disconnecting a bank now tells you if the bank could not be reached, instead of saying it is disconnected while the link stays live. A disconnected link no longer comes back as an error.", "es": "Al desconectar un banco ahora se te avisa si no se pudo contactar al banco, en lugar de decir que está desconectado mientras el enlace sigue activo. Un enlace desconectado ya no vuelve como error." } }
+  ]
+}

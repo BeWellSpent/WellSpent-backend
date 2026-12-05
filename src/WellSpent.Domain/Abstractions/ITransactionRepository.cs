@@ -6,6 +6,8 @@ namespace WellSpent.Domain.Abstractions;
 public sealed record MismatchedPeriodAssignmentRow(Guid TransactionId, DateOnly? Date, Guid? CurrentBudgetPeriodId, Guid? BudgetProfileId);
 
 /// <summary>Covers Transaction, Category, and PaymentMethod — mirroring Go's single transactionRepository grouping all three.</summary>
+public sealed record PlaidRowKey(string PlaidTransactionId, DateOnly Date, decimal Amount, string Name, string Flow);
+
 public interface ITransactionRepository
 {
     // ── Transactions ─────────────────────────────────────────────────────────
@@ -18,6 +20,9 @@ public interface ITransactionRepository
     Task<List<Transaction>> ListTransferCandidatesAsync(Guid budgetProfileId, decimal amount, DateOnly from, DateOnly to, CancellationToken ct);
 
     Task SetFlowAsync(Guid transactionId, string flow, CancellationToken ct);
+
+    /// <summary>The bank-imported rows already on a payment method, reduced to what identifies a purchase: used to recognise history a new connection brings in a second time.</summary>
+    Task<List<PlaidRowKey>> ListPlaidRowKeysAsync(Guid paymentMethodId, CancellationToken ct);
 
     Task<Transaction> CreateTransactionAsync(Transaction transaction, CancellationToken ct);
 
