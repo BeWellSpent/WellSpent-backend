@@ -4,6 +4,7 @@ using WellSpent.Application.Budgets;
 using WellSpent.Application.Common;
 using WellSpent.Application.Notifications;
 using WellSpent.Application.TransactionReviews;
+using WellSpent.Application.TransferSuggestions;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 
@@ -24,7 +25,8 @@ public sealed record CreateTransactionCommand(
 public sealed class CreateTransactionCommandHandler(
     BudgetAccessGuard access, ITransactionRepository transactions, IBudgetProfileRepository profiles,
     IFixedExpenseRepository fixedExpenses, ITransactionReviewRepository reviews, IUserRepository users,
-    NotificationDispatcher notifications, PaycheckPeriodTrigger paycheckTrigger, ILogger<CreateTransactionCommandHandler> logger)
+    NotificationDispatcher notifications, PaycheckPeriodTrigger paycheckTrigger, TransferSuggestionService transferSuggestions,
+    ILogger<CreateTransactionCommandHandler> logger)
     : IRequestHandler<CreateTransactionCommand, TransactionDto>
 {
     public async Task<TransactionDto> Handle(CreateTransactionCommand request, CancellationToken ct)
@@ -70,6 +72,20 @@ public sealed class CreateTransactionCommandHandler(
             catch (Exception ex)
             {
                 logger.LogError(ex, "transaction.paycheck_trigger_failed tx_id={TxId} period_id={PeriodId}", created.Id, incomePeriodId);
+            }
+        }
+
+        if (created.Flow == TransactionFlow.Transfer && request.BudgetPeriodId is { } transferPeriodId)
+        {
+            // A transfer typed by hand may complete a pair; the answer is still the user's, so nobody is notified.
+            try
+            {
+                var period = await profiles.GetPeriodByIdAsync(transferPeriodId, ct);
+                await transferSuggestions.DetectAsync(period.BudgetProfileId, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "transfer_suggestions.detect_failed tx_id={TxId} period_id={PeriodId}", created.Id, transferPeriodId);
             }
         }
 

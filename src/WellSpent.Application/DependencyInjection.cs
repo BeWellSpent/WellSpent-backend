@@ -24,6 +24,7 @@ public static class DependencyInjection
         services.AddScoped<Notifications.NotificationDispatcher>();
         services.AddScoped<Plaid.PlaidAccessGuard>();
         services.AddScoped<Plaid.PlaidPaymentMethodSync>();
+        services.AddScoped<TransferSuggestions.TransferSuggestionService>();
         services.AddScoped<Plaid.PlaidSyncEngine>();
         services.AddSingleton<Plaid.PlaidItemSync>();
 

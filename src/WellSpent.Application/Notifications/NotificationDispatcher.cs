@@ -76,6 +76,18 @@ public sealed class NotificationDispatcher(
         }
     }
 
+    /// <summary>Fires when a sync (or the one-off backfill) creates transfer suggestions: one notification for the batch, counting cards.</summary>
+    public async Task HandleTransferSuggestionsAsync(Guid profileId, int cards, CancellationToken ct)
+    {
+        if (cards <= 0) return;
+        var subs = await GetSubscribersSafeAsync(profileId, "review_pending", "handle_transfer_suggestions", ct);
+        var body = cards > 1 ? $"{cards} transfers to confirm: were they between your own accounts?" : "A transfer to confirm: was it between your own accounts?";
+        foreach (var sub in subs)
+        {
+            await DeliverAsync(sub, profileId, "review_pending", "Transfers to confirm", body, ct);
+        }
+    }
+
     /// <summary>Fires once per Plaid sync run when one or more new Variable transactions were imported that didn't need review. Every subscriber is notified — there's no caller to exclude.</summary>
     public async Task HandlePlaidTransactionsImportedAsync(Guid profileId, List<AccountImport> imports, CancellationToken ct)
     {

@@ -180,6 +180,7 @@ try
     app.MapCategoryEndpoints();
     app.MapPaymentMethodEndpoints();
     app.MapTransactionEndpoints();
+    app.MapTransferSuggestionEndpoints();
     app.MapPlaidEndpoints();
     app.MapWebhookEndpoints();
     mapMs = phase.ElapsedMilliseconds;
