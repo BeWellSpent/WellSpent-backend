@@ -71,4 +71,46 @@ public sealed class ExchangePublicTokenCommandHandlerTests
         await Assert.ThrowsAsync<AppValidationException>(() =>
             CreateHandler().Handle(new ExchangePublicTokenCommand(user.Id, Guid.NewGuid(), "public-token-sandbox"), CancellationToken.None));
     }
+
+    private (User user, Guid profileId) ArrangeLinkOf(string institutionId, params PlaidItem[] existing)
+    {
+        var user = UsUser();
+        var profileId = Guid.NewGuid();
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = user.Id, Name = "x", Cycle = "monthly" });
+        _plaid.ExchangePublicTokenAsync("public", Arg.Any<CancellationToken>()).Returns(new PlaidExchangedToken("access-token", "new-item"));
+        _crypto.Encrypt("access-token", "test-key").Returns("enc");
+        _plaid.GetAccountsAsync("access-token", Arg.Any<CancellationToken>()).Returns(new PlaidAccountsResult([], institutionId));
+        foreach (var e in existing) { e.BudgetProfileId = profileId; e.UserId = user.Id; }
+        _items.ListByUserIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(existing.ToList());
+        _items.CreateAsync(Arg.Any<PlaidItem>(), Arg.Any<CancellationToken>()).Returns(i => { var it = (PlaidItem)i[0]; it.Id = Guid.NewGuid(); it.Status = "active"; return Task.FromResult(it); });
+        return (user, profileId);
+    }
+
+    [Theory]
+    [InlineData("active")]
+    [InlineData("error")]
+    public async Task InstitutionAlreadyLinked_RejectsAndRemovesNewItem(string status)
+    {
+        var (user, profileId) = ArrangeLinkOf("ins_1", new PlaidItem { AccessToken = "x", ItemId = "old", Id = Guid.NewGuid(), InstitutionId = "ins_1", Status = status });
+
+        await Assert.ThrowsAsync<AppValidationException>(() =>
+            CreateHandler().Handle(new ExchangePublicTokenCommand(user.Id, profileId, "public"), CancellationToken.None));
+
+        await _plaid.Received(1).RemoveItemAsync("access-token", Arg.Any<CancellationToken>());
+        await _items.DidNotReceive().CreateAsync(Arg.Any<PlaidItem>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task DisconnectedOrOtherBank_IsAllowed()
+    {
+        var (user, profileId) = ArrangeLinkOf("ins_1",
+            new PlaidItem { AccessToken = "x", ItemId = "old", Id = Guid.NewGuid(), InstitutionId = "ins_1", Status = "disconnected" },
+            new PlaidItem { AccessToken = "x", ItemId = "old", Id = Guid.NewGuid(), InstitutionId = "ins_2", Status = "active" });
+
+        await CreateHandler().Handle(new ExchangePublicTokenCommand(user.Id, profileId, "public"), CancellationToken.None);
+
+        await _items.Received(1).CreateAsync(Arg.Any<PlaidItem>(), Arg.Any<CancellationToken>());
+        await _plaid.DidNotReceive().RemoveItemAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
 }
