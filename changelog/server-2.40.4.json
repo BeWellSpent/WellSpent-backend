@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.40.4",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Linking a new bank account now brings in history back to your oldest period (up to what the bank provides, at most two years) instead of only the last few weeks.", "es": "Al vincular una cuenta bancaria nueva ahora se importa el historial hasta tu período más antiguo (hasta lo que ofrezca el banco, máximo dos años) en lugar de solo las últimas semanas." } }
+  ]
+}

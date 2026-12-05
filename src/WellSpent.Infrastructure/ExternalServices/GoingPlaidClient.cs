@@ -23,7 +23,7 @@ public sealed class GoingPlaidClient(Going.Plaid.PlaidClient plaid, AppConfig co
 
     private const string MutationDuringPagination = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION";
 
-    public async Task<PlaidLinkToken> CreateLinkTokenAsync(string userId, string updateAccessToken, string redirectUri, CancellationToken ct)
+    public async Task<PlaidLinkToken> CreateLinkTokenAsync(string userId, string updateAccessToken, string redirectUri, int daysRequested, CancellationToken ct)
     {
         var request = new LinkTokenCreateRequest
         {
@@ -38,6 +38,10 @@ public sealed class GoingPlaidClient(Going.Plaid.PlaidClient plaid, AppConfig co
         {
             request.AccessToken = updateAccessToken;
             request.Update = new LinkTokenCreateRequestUpdate { AccountSelectionEnabled = true };
+        }
+        else if (daysRequested > 0)
+        {
+            request.Transactions = new LinkTokenTransactions { DaysRequested = daysRequested };
         }
 
         // Only native clients (iOS) need an OAuth redirect URI.

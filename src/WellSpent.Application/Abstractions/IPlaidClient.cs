@@ -38,7 +38,8 @@ public sealed record PlaidWebhookVerificationKey(string Kid, string Crv, string 
 public interface IPlaidClient
 {
     /// <summary>Pass a non-empty updateAccessToken to request update mode (add/remove accounts) for an existing item instead of a fresh connect flow.</summary>
-    Task<PlaidLinkToken> CreateLinkTokenAsync(string userId, string updateAccessToken, string redirectUri, CancellationToken ct);
+    /// <param name="daysRequested">How much transaction history a new item asks for (Plaid fixes it at link time and caps it at 730); 0 leaves Plaid's default. Ignored in update mode.</param>
+    Task<PlaidLinkToken> CreateLinkTokenAsync(string userId, string updateAccessToken, string redirectUri, int daysRequested, CancellationToken ct);
 
     Task<PlaidExchangedToken> ExchangePublicTokenAsync(string publicToken, CancellationToken ct);
 
