@@ -69,4 +69,15 @@ public sealed class HandlePlaidWebhookCommandHandlerTests
 
         await _items.DidNotReceive().GetByItemIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task ItemError_DisconnectedItem_IsIgnored()
+    {
+        var item = new PlaidItem { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), BudgetProfileId = Guid.NewGuid(), AccessToken = "enc", ItemId = "item-789", Status = "disconnected" };
+        _items.GetByItemIdAsync("item-789", Arg.Any<CancellationToken>()).Returns(item);
+
+        await CreateHandler().Handle(new HandlePlaidWebhookCommand(new ItemErrorWebhook { ItemId = "item-789" }), CancellationToken.None);
+
+        await _items.DidNotReceive().UpdateStatusAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
 }

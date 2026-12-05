@@ -209,6 +209,12 @@ public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionR
                 && db.BudgetPeriods.Any(p => p.Id == t.BudgetPeriodId && p.BudgetProfileId == budgetProfileId))
             .ToListAsync(ct);
 
+    public async Task<List<PlaidRowKey>> ListPlaidRowKeysAsync(Guid paymentMethodId, CancellationToken ct) =>
+        await db.Transactions.AsNoTracking()
+            .Where(t => t.PaymentMethodId == paymentMethodId && t.PlaidTransactionId != null && t.Date != null)
+            .Select(t => new PlaidRowKey(t.PlaidTransactionId!, t.Date!.Value, t.Amount, t.Name ?? "", t.Flow ?? ""))
+            .ToListAsync(ct);
+
     public async Task SetFlowAsync(Guid transactionId, string flow, CancellationToken ct) =>
         await db.Transactions.Where(t => t.Id == transactionId).ExecuteUpdateAsync(s => s.SetProperty(t => t.Flow, flow), ct);
 

@@ -434,6 +434,49 @@ public sealed class PlaidSyncEngineTests
         await _transactions.DidNotReceive().CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
     }
 
+    private async Task<ItemSyncResult> FirstImportOf(string existingName, string cursor)
+    {
+        var item = NewItem(Guid.NewGuid());
+        item.Cursor = cursor;
+        SetUpDefaults(item);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var pmId = Guid.NewGuid();
+        _plaid.SyncTransactionsAsync("real-access-token", cursor, Arg.Any<CancellationToken>())
+            .Returns(new PlaidSyncResult([Tx("new-id", "Coffee", 4m, today, accountId: "acct-1")], [], [], "new-cursor"));
+        _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(OpenPeriod(item.BudgetProfileId));
+        _transactions.GetPaymentMethodByPlaidAccountIdAsync("acct-1", Arg.Any<CancellationToken>()).Returns(new PaymentMethod { Id = pmId, Name = "Checking" });
+        _transactions.ListPlaidRowKeysAsync(pmId, Arg.Any<CancellationToken>())
+            .Returns([new PlaidRowKey("old-id", today, 4m, existingName, "spend")]);
+        return await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task FirstImport_SkipsHistoryAlreadyOnTheAccountUnderAnotherLink()
+    {
+        var result = await FirstImportOf("Coffee", cursor: "");
+
+        Assert.Equal(1, result.SkippedDuplicate);
+        Assert.Equal(0, result.Imported);
+        await _transactions.DidNotReceive().CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task FirstImport_ImportsRowsThatAreNotOnTheAccount()
+    {
+        var result = await FirstImportOf("Something else", cursor: "");
+
+        Assert.Equal(1, result.Imported);
+    }
+
+    [Fact]
+    public async Task LaterSync_NeverMatchesByPurchase()
+    {
+        var result = await FirstImportOf("Coffee", cursor: "existing-cursor");
+
+        Assert.Equal(1, result.Imported);
+        await _transactions.DidNotReceive().ListPlaidRowKeysAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task SkipsUnentitledOwner_ReportsRatherThanSwallows()
     {
