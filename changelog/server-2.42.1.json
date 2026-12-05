@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.42.1",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Adding accounts to a connected bank, or re-syncing one, no longer imports transactions twice when that history is already on the account, even if you changed how a transaction is classified.", "es": "Agregar cuentas a un banco conectado, o volver a sincronizarlo, ya no importa dos veces las transacciones cuando ese historial ya está en la cuenta, aunque hayas cambiado cómo se clasifica una transacción." } }
+  ]
+}

@@ -34,6 +34,7 @@ public sealed class PlaidSyncEngine(
 {
     private const int VariableTypeId = 2;
     private const int OneOffFrequencyId = 1;
+    private const int BackfillRows = 25;
 
     /// <summary>Syncs every connection currently due, grouped by budget profile — entitlement, periods, and notifications are all per-profile.</summary>
     public async Task<List<ProfileSyncResult>> SyncAllAsync(CancellationToken ct)
@@ -216,9 +217,10 @@ public sealed class PlaidSyncEngine(
         // Read once per item, not per transaction: it cannot change mid-run, and a sync can import hundreds of rows.
         var autoUpdatePlanned = await FixedExpensePaymentSync.AutoUpdatePlannedAmountForAsync(budgets, item.BudgetProfileId, ct);
 
-        // A connection's first import (empty cursor): history it carries a second time under new ids is recognised and skipped.
-        var initialImport = string.IsNullOrEmpty(item.Cursor);
-        var incomingIds = initialImport ? sync.Added.Select(a => a.PlaidId).ToHashSet() : [];
+        // A first import (empty cursor) or any large batch (an account added through Manage accounts, a resync): history it
+        // carries a second time under new ids is recognised and skipped. shortcut: a catch-up over BackfillRows is treated alike.
+        var backfill = string.IsNullOrEmpty(item.Cursor) || sync.Added.Count >= BackfillRows;
+        var incomingIds = backfill ? sync.Added.Select(a => a.PlaidId).ToHashSet() : [];
         var reimportPools = new Dictionary<Guid, ReimportPool>();
         var skippedReimport = 0;
 
@@ -291,14 +293,14 @@ public sealed class PlaidSyncEngine(
                 accountName = "Unknown account";
             }
 
-            if (initialImport && paymentMethodId is { } poolMethodId)
+            if (backfill && paymentMethodId is { } poolMethodId)
             {
                 if (!reimportPools.TryGetValue(poolMethodId, out var pool))
                 {
                     pool = ReimportPool.Build(await transactions.ListPlaidRowKeysAsync(poolMethodId, ct) ?? [], incomingIds);
                     reimportPools[poolMethodId] = pool;
                 }
-                if (pool.TryConsume(tx.Date, tx.Amount, tx.Name, flow ?? TransactionFlow.BySign(tx.Amount)))
+                if (pool.TryConsume(tx.Date, tx.Amount, tx.Name))
                 {
                     skippedDuplicate++;
                     skippedReimport++;

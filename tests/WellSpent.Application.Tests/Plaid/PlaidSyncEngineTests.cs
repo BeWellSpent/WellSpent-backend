@@ -434,7 +434,7 @@ public sealed class PlaidSyncEngineTests
         await _transactions.DidNotReceive().CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
     }
 
-    private async Task<ItemSyncResult> FirstImportOf(string existingName, string cursor)
+    private async Task<ItemSyncResult> FirstImportOf(string existingName, string cursor, int otherRows = 0)
     {
         var item = NewItem(Guid.NewGuid());
         item.Cursor = cursor;
@@ -442,11 +442,12 @@ public sealed class PlaidSyncEngineTests
         var today = DateOnly.FromDateTime(DateTime.Today);
         var pmId = Guid.NewGuid();
         _plaid.SyncTransactionsAsync("real-access-token", cursor, Arg.Any<CancellationToken>())
-            .Returns(new PlaidSyncResult([Tx("new-id", "Coffee", 4m, today, accountId: "acct-1")], [], [], "new-cursor"));
+            .Returns(new PlaidSyncResult([Tx("new-id", "Coffee", 4m, today, accountId: "acct-1"),
+                .. Enumerable.Range(0, otherRows).Select(i => Tx($"other-{i}", $"Other {i}", 1m, today))], [], [], "new-cursor"));
         _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(OpenPeriod(item.BudgetProfileId));
         _transactions.GetPaymentMethodByPlaidAccountIdAsync("acct-1", Arg.Any<CancellationToken>()).Returns(new PaymentMethod { Id = pmId, Name = "Checking" });
         _transactions.ListPlaidRowKeysAsync(pmId, Arg.Any<CancellationToken>())
-            .Returns([new PlaidRowKey("old-id", today, 4m, existingName, "spend")]);
+            .Returns([new PlaidRowKey("old-id", today, 4m, existingName)]);
         return await CreateEngine().SyncItemAsync(item, CancellationToken.None);
     }
 
@@ -475,6 +476,15 @@ public sealed class PlaidSyncEngineTests
 
         Assert.Equal(1, result.Imported);
         await _transactions.DidNotReceive().ListPlaidRowKeysAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task LargeBatchOnAnExistingCursor_StillSkipsHistoryAlreadyOnTheAccount()
+    {
+        var result = await FirstImportOf("Coffee", cursor: "existing-cursor", otherRows: 30);
+
+        Assert.Equal(1, result.SkippedDuplicate);
+        Assert.Equal(30, result.Imported);
     }
 
     [Fact]
