@@ -6,6 +6,7 @@ using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
+using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Application.Plaid.ExchangePublicToken;
 
@@ -63,6 +64,8 @@ public sealed class ExchangePublicTokenCommandHandler(
             }
         }
 
+        await RejectIfInstitutionAlreadyLinkedAsync(request, exchanged, institutionId, ct);
+
         var item = await items.CreateAsync(new PlaidItem
         {
             UserId = request.UserId,
@@ -83,5 +86,28 @@ public sealed class ExchangePublicTokenCommandHandler(
         await itemSync.SyncItemAsync(item.Id);
 
         return PlaidConnectionMapping.ToDto(item);
+    }
+
+    /// <summary>A second link to a bank this user already has on the budget would import its history twice. Drop the new item at Plaid and point to Manage accounts instead.</summary>
+    private async Task RejectIfInstitutionAlreadyLinkedAsync(ExchangePublicTokenCommand request, PlaidExchangedToken exchanged, string institutionId, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(institutionId)) return;
+
+        var existing = (await items.ListByUserIdAsync(request.UserId, ct) ?? [])
+            .FirstOrDefault(i => i.BudgetProfileId == request.BudgetProfileId && i.Status != "disconnected" && i.InstitutionId == institutionId);
+        if (existing is null) return;
+
+        logger.LogWarning(
+            "plaid.connect_rejected_institution_already_linked plaid_item_id={PlaidItemId} new_item_id={ItemId} institution_id={InstitutionId} user_id={UserId}",
+            existing.Id, exchanged.ItemId, institutionId, request.UserId);
+        try
+        {
+            await plaid.RemoveItemAsync(exchanged.AccessToken, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "plaid.remove_rejected_item_failed new_item_id={ItemId}", exchanged.ItemId);
+        }
+        throw new AppValidationException("This bank is already connected. Use Manage accounts on it to add more accounts.");
     }
 }
