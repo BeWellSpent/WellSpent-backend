@@ -6,7 +6,7 @@ namespace WellSpent.Domain.Abstractions;
 public sealed record MismatchedPeriodAssignmentRow(Guid TransactionId, DateOnly? Date, Guid? CurrentBudgetPeriodId, Guid? BudgetProfileId);
 
 /// <summary>Covers Transaction, Category, and PaymentMethod — mirroring Go's single transactionRepository grouping all three.</summary>
-public sealed record PlaidRowKey(string PlaidTransactionId, DateOnly Date, decimal Amount, string Name, string Flow);
+public sealed record PlaidRowKey(string PlaidTransactionId, DateOnly Date, decimal Amount, string Name);
 
 public interface ITransactionRepository
 {
