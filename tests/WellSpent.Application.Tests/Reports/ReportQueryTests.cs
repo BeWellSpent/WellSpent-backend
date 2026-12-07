@@ -67,6 +67,10 @@ public sealed class ReportQueryTests
     private void Bills(BudgetPeriod period, params Transaction[] txs) =>
         _transactions.ListTransactionsAsync(period.Id, null, null, null, Arg.Any<CancellationToken>()).Returns(txs.ToList());
 
+    /// <summary>Income received (money in is stored negative), counted for the card's person.</summary>
+    private Transaction Received(decimal amount, Guid card) =>
+        new() { Id = Guid.NewGuid(), Amount = -amount, PlannedAmount = -amount, TransactionTypeId = 2, PaymentMethodId = card, Flow = TransactionFlow.Income };
+
     private Transaction Spent(int category, decimal amount, Guid card) =>
         new() { Id = Guid.NewGuid(), CategoryId = category, Amount = amount, PlannedAmount = amount, TransactionTypeId = 2, PaymentMethodId = card };
 
@@ -170,14 +174,27 @@ public sealed class ReportQueryTests
     [Fact]
     public async Task Trends_RunningTotalAddsEachPeriodsLeft_OldestFirst()
     {
-        Bills(Started(2), Spent(GroceriesId, 4500m, _myCard)); // overspent: left -500
-        Bills(Started(1), Spent(GroceriesId, 1000m, _myCard)); // left 3000
-        Bills(Started(0), Spent(GroceriesId, 500m, _myCard));  // left 3500
+        // The two ended months count income actually received (here, the planned 3000 and 1000 did arrive); the current one stays planned.
+        Bills(Started(2), Spent(GroceriesId, 4500m, _myCard), Received(3000m, _myCard), Received(1000m, _samCard)); // overspent: left -500
+        Bills(Started(1), Spent(GroceriesId, 1000m, _myCard), Received(3000m, _myCard), Received(1000m, _samCard)); // left 3000
+        Bills(Started(0), Spent(GroceriesId, 500m, _myCard));  // in progress, planned income: left 3500
 
         var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 3, null), CancellationToken.None);
 
         Assert.Equal([-500m, 3000m, 3500m], report.Periods.Select(p => p.LeftAfterBills!.Value.ToDecimal()));
         Assert.Equal([-500m, 2500m, 6000m], report.Periods.Select(p => p.LeftRunningTotal!.Value.ToDecimal()));
+    }
+
+    [Fact]
+    public async Task Trends_EndedPeriod_WithNoIncomeReceived_IsAShortfall_NotPlannedIncome()
+    {
+        Bills(Started(1), Spent(GroceriesId, 55m, _samCard)); // ended: nothing was received, so Sam is 55 short, not 945 ahead
+        Bills(Started(0), Spent(GroceriesId, 55m, _samCard)); // in progress: planned 1000 less 55
+
+        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 2, Sam), CancellationToken.None);
+
+        Assert.Equal([-55m, 945m], report.Periods.Select(p => p.LeftAfterBills!.Value.ToDecimal()));
+        Assert.Equal([-55m, 890m], report.Periods.Select(p => p.LeftRunningTotal!.Value.ToDecimal()));
     }
 
     [Fact]

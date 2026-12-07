@@ -287,8 +287,8 @@ public sealed class GetExpenseSummaryQueryHandlerTests
 
     private static readonly DateOnly Jan = new(2026, 1, 1);
 
-    /// <summary>A budget with one person who earns 1000 a period; each earlier period spends the given amount, in order, oldest first.</summary>
-    private (GetExpenseSummaryQueryHandler Handler, List<Guid> PeriodIds, Guid UserId) BudgetWith(params decimal[] earlierSpend)
+    /// <summary>A budget with one person who plans 1000 of income a period; each earlier period spends and receives the given amounts, oldest first.</summary>
+    private (GetExpenseSummaryQueryHandler Handler, List<Guid> PeriodIds, Guid UserId) BudgetWith(params (decimal Spent, decimal Received)[] earlier)
     {
         var profileId = Guid.NewGuid();
         var userId = Guid.NewGuid();
@@ -300,13 +300,15 @@ public sealed class GetExpenseSummaryQueryHandlerTests
         _transactions.ListPaymentMethodsAsync(profileId, Arg.Any<CancellationToken>()).Returns([method]);
 
         var periods = new List<BudgetPeriod>();
-        for (var i = 0; i <= earlierSpend.Length; i++)
+        for (var i = 0; i <= earlier.Length; i++)
         {
             var period = new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profileId, StartDate = Jan.AddMonths(i), EndDate = Jan.AddMonths(i + 1).AddDays(-1) };
             periods.Add(period);
-            var spend = i < earlierSpend.Length ? earlierSpend[i] : 0m;
-            _transactions.ListTransactionsAsync(period.Id, null, null, null, Arg.Any<CancellationToken>()).Returns(spend == 0m ? [] : [
-                new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = period.Id, PaymentMethodId = method.Id, CategoryId = 5, Amount = spend, PlannedAmount = spend, TransactionTypeId = 2, Flow = TransactionFlow.Spend }]);
+            var (spend, received) = i < earlier.Length ? earlier[i] : (0m, 0m);
+            var rows = new List<Transaction>();
+            if (spend != 0m) rows.Add(new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = period.Id, PaymentMethodId = method.Id, CategoryId = 5, Amount = spend, PlannedAmount = spend, TransactionTypeId = 2, Flow = TransactionFlow.Spend });
+            if (received != 0m) rows.Add(new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = period.Id, PaymentMethodId = method.Id, Amount = -received, PlannedAmount = -received, TransactionTypeId = 2, Flow = TransactionFlow.Income });
+            _transactions.ListTransactionsAsync(period.Id, null, null, null, Arg.Any<CancellationToken>()).Returns(rows);
             _profiles.GetPeriodByIdAsync(period.Id, Arg.Any<CancellationToken>()).Returns(period);
         }
         // The repository lists newest first.
@@ -317,7 +319,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     [Fact]
     public async Task BroughtIn_IsOmitted_UnlessAskedFor()
     {
-        var (handler, periodIds, userId) = BudgetWith(300m, 1500m);
+        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
         var currentId = periodIds[^1];
 
         var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, currentId, false), CancellationToken.None);
@@ -329,8 +331,8 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     [Fact]
     public async Task BroughtIn_SumsTheLeftOfEveryEarlierPeriod_SignedAcrossMonths()
     {
-        // Left per earlier month: 1000-300 = +700, then 1000-1500 = -500, so +200 comes in.
-        var (handler, periodIds, userId) = BudgetWith(300m, 1500m);
+        // Left per earlier month: 1000 received - 300 = +700, then 1000 - 1500 = -500, so +200 comes in.
+        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
         var currentId = periodIds[^1];
 
         var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, currentId, false, IncludeBroughtIn: true), CancellationToken.None);
@@ -341,7 +343,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     [Fact]
     public async Task BroughtIn_IsAbsent_OnTheFirstPeriod_BecauseNothingIsEarlier()
     {
-        var (handler, periodIds, userId) = BudgetWith(300m, 1500m);
+        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
 
         var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, periodIds[0], false, IncludeBroughtIn: true), CancellationToken.None);
 
@@ -351,7 +353,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     [Fact]
     public async Task BroughtIn_OnAMiddlePeriod_OnlyCountsWhatCameBefore()
     {
-        var (handler, periodIds, userId) = BudgetWith(300m, 1500m);
+        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
 
         var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, periodIds[1], false, IncludeBroughtIn: true), CancellationToken.None);
 
@@ -359,9 +361,20 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     }
 
     [Fact]
+    public async Task BroughtIn_CountsIncomeActuallyReceived_NotThePlannedIncome()
+    {
+        // Planned income is 1000, but only 400 arrived in the first period and nothing in the second.
+        var (handler, periodIds, userId) = BudgetWith((55m, 400m), (55m, 0m));
+
+        var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, periodIds[^1], false, IncludeBroughtIn: true), CancellationToken.None);
+
+        Assert.Equal(345m + -55m, Assert.Single(summary.People).BroughtIn!.Value.ToDecimal()); // 400-55 then 0-55: +290, not +1890
+    }
+
+    [Fact]
     public async Task BroughtIn_FocusedView_StillCountsTheCallersOwnPerson()
     {
-        var (handler, periodIds, userId) = BudgetWith(300m, 1500m);
+        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
         var currentId = periodIds[^1];
 
         var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, currentId, true, IncludeBroughtIn: true), CancellationToken.None);
