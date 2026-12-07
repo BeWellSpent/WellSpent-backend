@@ -326,9 +326,9 @@ public static class BudgetEndpoints
             Results.Ok(await sender.Send(new GetCategoryTrendsQuery(CurrentUser.GetId(ctx), id, periods ?? 6, budgetPersonId), ct)));
 
         // ── Expense summary ──────────────────────────────────────────────
-        periodGroup.MapGet("/{id:guid}/expense-summary", async (Guid id, bool? focusedView, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        periodGroup.MapGet("/{id:guid}/expense-summary", async (Guid id, bool? focusedView, bool? includeBroughtIn, HttpContext ctx, ISender sender, CancellationToken ct) =>
         {
-            var summary = await sender.Send(new GetExpenseSummaryQuery(CurrentUser.GetId(ctx), id, focusedView ?? false), ct);
+            var summary = await sender.Send(new GetExpenseSummaryQuery(CurrentUser.GetId(ctx), id, focusedView ?? false, includeBroughtIn ?? false), ct);
             return Results.Ok(summary);
         });
     }
