@@ -34,6 +34,7 @@ public sealed class TransactionEntityConfiguration : IEntityTypeConfiguration<Tr
         b.Property(x => x.PaidDate).HasColumnName("paid_date");
         b.Property(x => x.FixedExpenseId).HasColumnName("fixed_expense_id");
         b.Property(x => x.PlaidTransactionId).HasColumnName("plaid_transaction_id");
+        b.Property(x => x.PlaidItemId).HasColumnName("plaid_item_id");
         b.Property(x => x.IsExcluded).HasColumnName("is_excluded");
         b.Property(x => x.InstallmentFixedExpenseId).HasColumnName("installment_fixed_expense_id");
         b.Property(x => x.PlaidPfcPrimary).HasColumnName("plaid_pfc_primary");
