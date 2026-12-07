@@ -72,9 +72,9 @@ public static class AuthEndpoints
             return Results.Ok(new { success = true });
         });
 
-        group.MapPost("/resend-verification-email", async (ResendVerificationEmailRequestBody body, ISender sender, CancellationToken ct) =>
+        group.MapPost("/resend-verification-email", async (ResendVerificationEmailRequestBody body, HttpContext http, ISender sender, CancellationToken ct) =>
         {
-            await sender.Send(new ResendVerificationEmailCommand(body.Email), ct);
+            await sender.Send(new ResendVerificationEmailCommand(body.Email, ClientIp(http)), ct);
             return Results.Ok();
         });
     }
