@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.42.3",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Requesting a new verification email is now limited per device network and per address, so nobody can flood an inbox with them.", "es": "Pedir un nuevo correo de verificación ahora tiene un límite por red y por dirección, para que nadie pueda inundar una bandeja de entrada." } }
+  ]
+}
