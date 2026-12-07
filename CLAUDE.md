@@ -6,6 +6,11 @@ This is the WellSpent backend — ASP.NET Core / .NET 10, REST + JWT. The Go/Con
 backend that used to live here was fully decommissioned (all clients had cut over to
 this one) and deleted; `dotnet/` was promoted to the repo root in the same change.
 
+Specs this repo needs, loaded with it:
+
+@../docs/specs/02-architecture.md
+@../docs/specs/03-data-model.md
+
 ## Commands
 
 ```bash
@@ -162,7 +167,14 @@ other one.
 
 Two jobs run in production (`cycle-budgets`, `plaid-sync`); everything else under `src/WellSpent.Jobs.*` is a manual tool, most written to fix one specific situation. `../docs/operations/jobs.md` lists each one, what it does, how it is triggered and how to run it against prod safely. **A new one-off tool gets its row and section there in the same change that adds it**, and prefer a new mode on `RealignPaydayPeriods` to a new project. Writing to prod always needs an explicit yes first.
 
-## Version bump (required for every feature)
+## Test
+
+- **Build:** `make build` (0 warnings, 0 errors). **Test:** `make test`; one test: `dotnet test WellSpent.slnx --filter "FullyQualifiedName~<Name>"`.
+- **Coverage:** at least 80% on changed code; every new or modified handler gets NSubstitute-mocked unit tests for the success path, each error case and permission checks.
+- **Live checks:** none required for a handler change. After adding a migration file, run `make migrate ENV=dev` straight away and say if the dev database was unreachable. Never run migrations or ad-hoc writes against prod without an explicit yes.
+- **Extra checks:** none.
+
+## Version bump
 
 `src/WellSpent.Application/Changelog/ChangelogConstants.cs`'s `ServerVersion`. Bump it
 once per feature, same convention as every other repo here — patch for fixes, minor for new
@@ -172,12 +184,18 @@ It is not decorative. `ListChangelog` reports it so a client can tell which serv
 are new to it, and a changelog release is keyed on it. If the constant doesn't move, the
 changelog has nothing to hang off and readers never see what shipped.
 
-Write the matching release notes in the same change: `changelog/server-<version>.json`
-(see `changelog/README.md`). Authoring is part of the feature; **publishing is
+## Release notes
+
+Written in the same change as `changelog/server-<version>.json` (format in `changelog/README.md`). Authoring is part of the feature; **publishing is
 not** — that happens at release time via `./scripts/changelog.sh publish`,
 because at feature time nothing has shipped yet.
 
 ## Git workflow
+
+- **Base branch:** `main` (production). **Working branch:** `develop`.
+- **How changes land:** `PR + auto-merge`: PR from `develop` to `main`, then `gh pr merge develop --auto --merge`.
+- **When to push:** immediately after the checks pass; commit, push, open the PR and enable auto-merge without waiting.
+- **Commit rules:** `type: summary` messages (`feat`, `fix`, `docs`, `chore`); stage specific files, never `git add -A`; no AI attribution trailers.
 
 `main` is production. Never commit or push directly to `main`. Never add a `Co-Authored-By: Claude` (or any AI attribution) trailer to commit messages — standing rule across the whole workspace.
 
