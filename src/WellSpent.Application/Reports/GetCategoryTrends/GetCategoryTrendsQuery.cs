@@ -64,7 +64,8 @@ public sealed class GetCategoryTrendsQueryHandler(
                     s.ByCategory.Where(c => c.Value != 0).OrderByDescending(c => c.Value)
                         .Select(c => new CategoryAmountDto(c.Key, Money.FromDecimal(c.Value), ReportRules.Percent(c.Value, s.PlannedIncome))).ToList(), s.Flows,
                     InProgress: p.EndDate >= today, LeftAfterBills: Money.FromDecimal(s.Left), LeftRunningTotal: Money.FromDecimal(running),
-                    CardsOwed: cardsByPeriod[i].Owed, Cards: cardsByPeriod[i].Cards);
+                    CardsOwed: cardsByPeriod[i].Owed, Cards: cardsByPeriod[i].Cards,
+                    PaidToEarlierDebt: cardsByPeriod[i].PaidOff, CashAfterCardPayments: cardsByPeriod[i].PaidOff is { } paidOff ? Money.FromDecimal(s.Left - paidOff.ToDecimal()) : null);
             })
             .Skip(shown)
             .ToList();
@@ -76,10 +77,10 @@ public sealed class GetCategoryTrendsQueryHandler(
     }
 
     /// <summary>Owed on each credit card in scope at the end of every period (see <see cref="CardBalances"/>); empty for a locked period.</summary>
-    private static List<(Money? Owed, List<CardOwedDto> Cards)> CardsAt(
+    private static List<(Money? Owed, Money? PaidOff, List<CardOwedDto> Cards)> CardsAt(
         List<BudgetPeriod> periods, List<List<Transaction>?> rows, ExpenseSummaryProfileInputs inputs, long? personId)
     {
-        var result = periods.Select(_ => (Owed: (Money?)null, Cards: new List<CardOwedDto>())).ToList();
+        var result = periods.Select(_ => (Owed: (Money?)null, PaidOff: (Money?)null, Cards: new List<CardOwedDto>())).ToList();
         var ends = periods.Select(p => p.EndDate).ToList();
         var allRows = rows.Where(r => r is not null).SelectMany(r => r!).ToList();
         var creditIds = CreditMethods(inputs, personId);
@@ -103,14 +104,16 @@ public sealed class GetCategoryTrendsQueryHandler(
             {
                 if (rows[i] is null && card.BalanceSource == "manual" && ends[i] >= from) blocked = true;
                 if (rows[i] is null || blocked || owed[i] is not { } figure) continue;
-                result[i].Cards.Add(new CardOwedDto(card.Id, Money.FromDecimal(figure), CardBalances.Ok));
+                var paidOff = CardBalances.PaidToEarlierDebt(rows[i]!, card.Id, figure, movements[i], from);
+                result[i].Cards.Add(new CardOwedDto(card.Id, Money.FromDecimal(figure), CardBalances.Ok, Money.FromDecimal(paidOff)));
             }
         }
 
         for (var i = 0; i < result.Count; i++)
         {
             var figures = result[i].Cards.Where(c => c.Owed is not null).Select(c => c.Owed!.Value.ToDecimal()).ToList();
-            result[i] = (figures.Count > 0 ? Money.FromDecimal(figures.Sum()) : null, result[i].Cards);
+            var paidOff = result[i].Cards.Where(c => c.PaidToEarlierDebt is not null).Sum(c => c.PaidToEarlierDebt!.Value.ToDecimal());
+            result[i] = (figures.Count > 0 ? Money.FromDecimal(figures.Sum()) : null, figures.Count > 0 ? Money.FromDecimal(paidOff) : null, result[i].Cards);
         }
         return result;
     }

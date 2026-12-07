@@ -274,6 +274,31 @@ public sealed class ReportQueryTests
         Assert.Equal(CardBalances.SetBalance, Assert.Single(report.Periods[^1].Cards!).Status);
     }
 
+    [Fact]
+    public async Task Trends_PaymentBeyondTheEarlierDebt_ShowsOnlyThatPartAsDebtPaid()
+    {
+        Cards(Credit(_myCard, Me, 0m, "plaid"));
+        Bills(Started(0), Spent(GroceriesId, 300m, _myCard), Payment(-428.081m, _myCard)); // owed 128.081 at the start, all of it paid off
+
+        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
+
+        var current = report.Periods[^1];
+        Assert.Equal(128.081m, current.PaidToEarlierDebt!.Value.ToDecimal());
+        Assert.Equal(128.081m, Assert.Single(current.Cards!).PaidToEarlierDebt!.Value.ToDecimal());
+        Assert.Equal(current.LeftAfterBills!.Value.ToDecimal() - 128.081m, current.CashAfterCardPayments!.Value.ToDecimal());
+    }
+
+    [Fact]
+    public async Task Trends_NoCardFigure_HasNoDebtPaidLines()
+    {
+        Cards(Credit(_myCard, Me, null, null));
+
+        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
+
+        Assert.Null(report.Periods[^1].PaidToEarlierDebt);
+        Assert.Null(report.Periods[^1].CashAfterCardPayments);
+    }
+
     private void Saved(BudgetPeriod period, int category, decimal amount, int? person = null) =>
         _savedPlans.Add(new BudgetPeriodPlan { BudgetPeriodId = period.Id, CategoryId = category, BudgetPersonId = person, PlannedAmount = amount });
 

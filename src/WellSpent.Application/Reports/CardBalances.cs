@@ -4,7 +4,7 @@ using WellSpent.Domain.Entities;
 
 namespace WellSpent.Application.Reports;
 
-public sealed record CardOwedDto(Guid PaymentMethodId, Money? Owed, string Status);
+public sealed record CardOwedDto(Guid PaymentMethodId, Money? Owed, string Status, Money? PaidToEarlierDebt = null);
 
 /// <summary>
 /// What is owed on each credit card at the end of each period. A bank-linked card walks backwards from the balance
@@ -27,6 +27,20 @@ public static class CardBalances
             if (TransactionFlow.CountsAsSpending(flow) || flow == TransactionFlow.Payment) net += tx.Amount;
         }
         return net;
+    }
+
+    /// <summary>What one card's payments in a period cleared of the debt owed when it started; payments go to the oldest debt first, so a payment beyond that debt settles the period's own charges.</summary>
+    public static decimal PaidToEarlierDebt(IEnumerable<Transaction> rows, Guid cardId, decimal owedAtEnd, decimal movement, DateOnly? from = null)
+    {
+        var paid = 0m;
+        foreach (var tx in rows)
+        {
+            if (tx.PaymentMethodId != cardId || tx.IsExcluded || SpendFilter.IsUnpaidFixed(tx)) continue;
+            if (from is { } start && tx.Date is { } d && d < start) continue;
+            if ((tx.Flow ?? TransactionFlow.BySign(tx.Amount)) == TransactionFlow.Payment) paid -= tx.Amount;
+        }
+        var owedAtStart = owedAtEnd - movement;
+        return Math.Max(0m, Math.Min(paid, owedAtStart));
     }
 
     /// <summary>True when the card has at least one payment row, so a manual card's figure is not just a total that only grows.</summary>

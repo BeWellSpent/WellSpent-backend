@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.45.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "Reports now show how much of your earlier card debt each period's payments cleared, and the cash left after those payments, so paying a card off is visible instead of vanishing from \"left after bills\".", "es": "Los reportes ahora muestran cuánto de tu deuda anterior en tarjetas saldaron los pagos de cada período, y el efectivo restante tras esos pagos, así que saldar una tarjeta se ve en lugar de desaparecer de \"disponible tras facturas\"." } }
+  ]
+}

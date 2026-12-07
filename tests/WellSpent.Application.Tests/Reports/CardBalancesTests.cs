@@ -53,6 +53,31 @@ public class CardBalancesTests
         Assert.Equal(10m, net);
     }
 
+    private static Transaction CardRow(Guid card, decimal amount, string flow) =>
+        new() { Id = Guid.NewGuid(), Amount = amount, Flow = flow, PaymentMethodId = card, TransactionTypeId = 2, Date = new DateOnly(2026, 11, 5) };
+
+    [Theory]
+    [InlineData(0, 4280.81, 1280.81)]   // owed 1280.81 at start, 3000 charged, all 4280.81 paid: 1280.81 was earlier debt
+    [InlineData(4200, 800, 800)]        // 2000 owed at start: a smaller payment all goes to the oldest debt
+    [InlineData(2500, 3000, 2500)]      // the part beyond the earlier debt settles this period's charges
+    public void PaidToEarlierDebt_OldestDebtFirst_NeverMoreThanWhatWasOwedAtStart(double endOwed, double paid, double expected)
+    {
+        var card = Guid.NewGuid();
+        var rows = new[] { CardRow(card, 3000m, TransactionFlow.Spend), CardRow(card, -(decimal)paid, TransactionFlow.Payment) };
+        var movement = CardBalances.Movement(rows, card);
+
+        Assert.Equal((decimal)expected, CardBalances.PaidToEarlierDebt(rows, card, (decimal)endOwed, movement));
+    }
+
+    [Fact]
+    public void PaidToEarlierDebt_NothingOwedAtStart_IsZero()
+    {
+        var card = Guid.NewGuid();
+        var rows = new[] { CardRow(card, 500m, TransactionFlow.Spend), CardRow(card, -500m, TransactionFlow.Payment) };
+
+        Assert.Equal(0m, CardBalances.PaidToEarlierDebt(rows, card, 0m, CardBalances.Movement(rows, card)));
+    }
+
     [Fact]
     public void Movement_FromADate_IgnoresEarlierRows()
     {
