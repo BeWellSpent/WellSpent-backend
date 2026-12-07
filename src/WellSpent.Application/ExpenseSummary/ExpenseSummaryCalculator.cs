@@ -442,18 +442,24 @@ public sealed class ExpenseSummaryCalculator
             var expenses = spent - saved;
             var unplanned = expenses - plannedSpent - overPlan;
             var fixedToPay = _fixedToPayByPerson.GetValueOrDefault(p.Id);
+            var actualIncome = _actualIncomeByPerson.GetValueOrDefault(p.Id);
+            // Planned income says nothing about a period that is over: what was received is what counts (#143).
+            var left = PeriodEnded ? actualIncome - spent : incomePlanned - spent - fixedToPay;
             return new PersonPeriodSummaryDto(
                 p.Id,
                 Money.FromDecimal(spent), Money.FromDecimal(planned),
                 Money.FromDecimal(saved), Money.FromDecimal(savedPlanned),
-                Money.FromDecimal(_actualIncomeByPerson.GetValueOrDefault(p.Id)), Money.FromDecimal(incomePlanned),
+                Money.FromDecimal(actualIncome), Money.FromDecimal(incomePlanned),
                 Money.FromDecimal(planned - savedPlanned), Money.FromDecimal(incomePlanned - planned), Money.FromDecimal(spent - saved),
                 Money.FromDecimal(plannedSpent), Money.FromDecimal(expenses - plannedSpent),
                 Money.FromDecimal(overPlan), Money.FromDecimal(unplanned), Money.FromDecimal(fixedToPay),
                 // Planned savings is optional, so it never makes a person short.
-                Money.FromDecimal(incomePlanned - spent - fixedToPay));
+                Money.FromDecimal(left));
         }).ToList();
     }
+
+    /// <summary>Over: its last day has passed and its end is confirmed. An open paydays period past its expected end is still in progress.</summary>
+    private bool PeriodEnded => _data.Period.EndConfirmed && _data.Period.EndDate < _data.Now;
 
     /// <summary>Per planned category: paid fixed counts first at its real amount, unpaid fixed reserves its plan, other spending fills the rest; the excess is over plan.</summary>
     private (decimal Used, decimal Over) PlanUsed(List<int> categoryIds, int personId)

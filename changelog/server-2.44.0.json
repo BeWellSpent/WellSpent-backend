@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.44.0",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "For a period that has ended, \"left after bills\" now counts the income you actually received instead of the planned income, so past months, the running total and what Home brings in from earlier no longer credit money that never arrived.", "es": "Para un período que ya terminó, \"disponible tras facturas\" ahora cuenta el ingreso que realmente recibiste en lugar del planificado, así que los meses pasados, el total acumulado y lo que Inicio trae de períodos anteriores ya no acreditan dinero que nunca llegó." } }
+  ]
+}

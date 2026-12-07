@@ -15,10 +15,12 @@ public sealed class ExpenseSummaryCalculatorTests
         List<SavingsSource>? savingsSources = null, List<FixedExpense>? activeFixedExpenses = null,
         List<IncomeSource>? incomeSources = null, List<IncomeEntry>? incomeEntries = null,
         List<PaymentMethod>? paymentMethods = null, List<Transaction>? transactions = null,
-        int? savingsCategoryId = null, List<Transaction>? incomeTransactions = null, List<Transaction>? allTransactions = null) =>
+        int? savingsCategoryId = null, List<Transaction>? incomeTransactions = null, List<Transaction>? allTransactions = null,
+        BudgetPeriod? period = null) =>
         new()
         {
-            Period = new BudgetPeriod { Id = PeriodId, BudgetProfileId = ProfileId },
+            // In progress by default, so existing cases keep their planned-income meaning; a test for an ended period overrides it.
+            Period = period ?? new BudgetPeriod { Id = PeriodId, BudgetProfileId = ProfileId, EndDate = Today.AddDays(10) },
             People = people ?? [],
             Allocations = allocations ?? [],
             SavingsSources = savingsSources ?? [],
@@ -467,6 +469,43 @@ public sealed class ExpenseSummaryCalculatorTests
 
         Assert.Equal(850m, mine.LeftAfterBills.ToDecimal()); // 1000 - 150 saved; the 350 still planned is not subtracted
     }
+
+    // ── left after bills over a period that has ended uses income actually received (#143) ──────────
+
+    /// <summary>One person who plans 1000 of income, spent 55, and received <paramref name="received"/>; the period is as given.</summary>
+    private static decimal Left(DateOnly end, bool endConfirmed, decimal received)
+    {
+        const int me = 1;
+        var card = Guid.NewGuid();
+        var data = Data(
+            people: [new BudgetPerson { BudgetProfileId = ProfileId, Id = me, Role = "admin" }],
+            paymentMethods: [new PaymentMethod { Id = card, Name = "Checking", BudgetPersonId = me }],
+            incomeSources: [new IncomeSource { BudgetProfileId = ProfileId, Name = "Salary", DefaultAmount = 1000m, BudgetPersonId = me }],
+            transactions: [Tx(5, 55m, paymentMethodId: card)],
+            incomeTransactions: received == 0m ? [] : [Tx(null, -received, paymentMethodId: card)],
+            period: new BudgetPeriod { Id = PeriodId, BudgetProfileId = ProfileId, EndDate = end, EndConfirmed = endConfirmed });
+        return Assert.Single(new ExpenseSummaryCalculator(data).Response().People).LeftAfterBills.ToDecimal();
+    }
+
+    [Fact]
+    public void EndedPeriod_LeftIsIncomeReceivedMinusSpent_NotPlannedIncome() =>
+        Assert.Equal(345m, Left(Today.AddDays(-1), true, received: 400m)); // 400 received - 55 spent, not 1000 planned
+
+    [Fact]
+    public void EndedPeriod_WithNoIncomeReceived_IsASpendingShortfall() =>
+        Assert.Equal(-55m, Left(Today.AddDays(-1), true, received: 0m));
+
+    [Fact]
+    public void PeriodInProgress_StillUsesPlannedIncome() =>
+        Assert.Equal(945m, Left(Today.AddDays(5), true, received: 0m)); // 1000 planned - 55 spent
+
+    [Fact]
+    public void ThePeriodsLastDay_IsStillInProgress() =>
+        Assert.Equal(945m, Left(Today, true, received: 0m));
+
+    [Fact]
+    public void AnUnconfirmedEnd_PastItsExpectedDate_StaysInProgress() =>
+        Assert.Equal(945m, Left(Today.AddDays(-3), false, received: 0m));
 
     [Fact]
     public void PlanCategory_ManualWinsPerOwner_CategorySumsOwners()
