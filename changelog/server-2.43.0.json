@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.43.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "Home can now show what each person brings in from earlier periods: the leftover, or the shortfall still carried from overspent months.", "es": "Inicio ahora puede mostrar lo que cada persona trae de períodos anteriores: el sobrante, o el faltante que sigue arrastrándose de meses con exceso de gasto." } }
+  ]
+}
