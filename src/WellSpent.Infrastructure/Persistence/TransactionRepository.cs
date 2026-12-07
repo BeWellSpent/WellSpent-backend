@@ -106,11 +106,12 @@ public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionR
         await db.Transactions.Where(t => t.PlaidTransactionId == plaidTransactionId).ExecuteDeleteAsync(ct);
 
     public async Task<Transaction> RepointTransactionPlaidIdAsync(
-        string oldPlaidTransactionId, string newPlaidTransactionId, string name, decimal amount, DateOnly date, CancellationToken ct)
+        string oldPlaidTransactionId, string newPlaidTransactionId, string name, decimal amount, DateOnly date, Guid? plaidItemId, CancellationToken ct)
     {
         var tx = await db.Transactions.FirstOrDefaultAsync(t => t.PlaidTransactionId == oldPlaidTransactionId, ct)
             ?? throw new NotFoundException("transaction", oldPlaidTransactionId);
         tx.PlaidTransactionId = newPlaidTransactionId;
+        tx.PlaidItemId = plaidItemId ?? tx.PlaidItemId; // a repoint without a known link keeps what the row had
         tx.Name = name;
         tx.Amount = amount;
         tx.Date = date;

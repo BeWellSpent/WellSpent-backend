@@ -60,7 +60,7 @@ public interface ITransactionRepository
     /// row, preserving its own id so FKs like transaction_review.transaction_id
     /// survive. Never delete+reinsert (issue #67).
     /// </summary>
-    Task<Transaction> RepointTransactionPlaidIdAsync(string oldPlaidTransactionId, string newPlaidTransactionId, string name, decimal amount, DateOnly date, CancellationToken ct);
+    Task<Transaction> RepointTransactionPlaidIdAsync(string oldPlaidTransactionId, string newPlaidTransactionId, string name, decimal amount, DateOnly date, Guid? plaidItemId, CancellationToken ct);
 
     Task<Transaction> MarkTransactionAsPaidAsync(Guid id, Guid budgetPeriodId, decimal amount, DateOnly paidDate, CancellationToken ct);
 

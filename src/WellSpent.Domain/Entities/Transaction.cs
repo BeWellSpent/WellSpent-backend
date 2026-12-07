@@ -26,6 +26,9 @@ public sealed class Transaction
     /// <summary>Backend-internal dedup key for a Plaid-imported row; never exposed on the wire — IsPlaidImported is derived from whether this is set.</summary>
     public string? PlaidTransactionId { get; set; }
 
+    /// <summary>The bank link that delivered this row; null when unknown (imported before the column existed). Never exposed on the wire.</summary>
+    public Guid? PlaidItemId { get; set; }
+
     public bool IsExcluded { get; set; }
 
     /// <summary>A <see cref="TransactionFlow"/> value. Null only before save: the DbContext derives it then unless set explicitly.</summary>

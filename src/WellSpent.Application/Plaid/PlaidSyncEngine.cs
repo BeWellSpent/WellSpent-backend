@@ -340,6 +340,7 @@ public sealed class PlaidSyncEngine(
                     TransactionFrequencyId = OneOffFrequencyId,
                     TransactionTypeId = VariableTypeId,
                     PlaidTransactionId = tx.PlaidId,
+                    PlaidItemId = item.Id,
                     Flow = flow, // null: spend or refund, by sign
                     // Plaid's own classification, kept so a later re-classification stays possible.
                     PlaidPfcPrimary = EmptyToNull(tx.PfcPrimary),
@@ -637,7 +638,7 @@ public sealed class PlaidSyncEngine(
         Transaction repointed;
         try
         {
-            repointed = await transactions.RepointTransactionPlaidIdAsync(tx.PendingTransactionId, tx.PlaidId, tx.Name, tx.Amount, tx.Date, ct);
+            repointed = await transactions.RepointTransactionPlaidIdAsync(tx.PendingTransactionId, tx.PlaidId, tx.Name, tx.Amount, tx.Date, itemId, ct);
         }
         catch (Exception ex)
         {

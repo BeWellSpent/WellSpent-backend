@@ -126,6 +126,40 @@ public sealed class PlaidSyncEngineTests
     }
 
     [Fact]
+    public async Task ImportedRow_RecordsTheLinkThatDeliveredIt()
+    {
+        var item = NewItem(Guid.NewGuid());
+        SetUpDefaults(item);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        _plaid.SyncTransactionsAsync("real-access-token", "", Arg.Any<CancellationToken>())
+            .Returns(new PlaidSyncResult([Tx("p1", "Coffee", 4m, today)], [], [], "new-cursor"));
+        _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(OpenPeriod(item.BudgetProfileId));
+
+        await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+
+        await _transactions.Received(1).CreateTransactionAsync(
+            Arg.Is<Transaction>(t => t.PlaidTransactionId == "p1" && t.PlaidItemId == item.Id), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SettledPendingRepoint_PassesTheDeliveringLink()
+    {
+        var item = NewItem(Guid.NewGuid());
+        SetUpDefaults(item);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        _plaid.SyncTransactionsAsync("real-access-token", "", Arg.Any<CancellationToken>())
+            .Returns(new PlaidSyncResult([Tx("settled", "Coffee", 4m, today, pendingId: "pending")], [], [], "new-cursor"));
+        _transactions.GetTransactionByPlaidIdAsync("pending", Arg.Any<CancellationToken>()).Returns(new Transaction { Id = Guid.NewGuid(), Amount = 4m });
+        _transactions.RepointTransactionPlaidIdAsync("pending", "settled", Arg.Any<string>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), item.Id, Arg.Any<CancellationToken>())
+            .Returns(new Transaction { Id = Guid.NewGuid(), Amount = 4m });
+
+        await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+
+        await _transactions.Received(1).RepointTransactionPlaidIdAsync(
+            "pending", "settled", Arg.Any<string>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), item.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task UpdateFailure_HoldsCursor()
     {
         var item = NewItem(Guid.NewGuid());
@@ -166,7 +200,7 @@ public sealed class PlaidSyncEngineTests
         _plaid.SyncTransactionsAsync("real-access-token", "", Arg.Any<CancellationToken>())
             .Returns(new PlaidSyncResult([Tx("settled", "Coffee", 4m, today, pendingId: "pending")], [], [], "new-cursor"));
         _transactions.GetTransactionByPlaidIdAsync("pending", Arg.Any<CancellationToken>()).Returns(new Transaction { Id = Guid.NewGuid() });
-        _transactions.RepointTransactionPlaidIdAsync("pending", "settled", Arg.Any<string>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+        _transactions.RepointTransactionPlaidIdAsync("pending", "settled", Arg.Any<string>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<Transaction>(new TimeoutException("connect timed out")));
 
         var result = await CreateEngine().SyncItemAsync(item, CancellationToken.None);
@@ -523,7 +557,7 @@ public sealed class PlaidSyncEngineTests
             .Returns(new Transaction { Id = existingTxId, Amount = 15.00m });
 
         bool repointCalled = false;
-        _transactions.RepointTransactionPlaidIdAsync(pendingPlaidId, settledPlaidId, Arg.Any<string>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+        _transactions.RepointTransactionPlaidIdAsync(pendingPlaidId, settledPlaidId, Arg.Any<string>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
                 repointCalled = true;
@@ -575,7 +609,7 @@ public sealed class PlaidSyncEngineTests
             .Returns(new BudgetPeriod { Id = periodId, BudgetProfileId = item.BudgetProfileId, StartDate = today.AddDays(-5), EndDate = today.AddDays(5) });
         _transactions.GetTransactionByPlaidIdAsync(pendingPlaidId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = existingTxId, Amount = 15.00m });
-        _transactions.RepointTransactionPlaidIdAsync(pendingPlaidId, settledPlaidId, Arg.Any<string>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+        _transactions.RepointTransactionPlaidIdAsync(pendingPlaidId, settledPlaidId, Arg.Any<string>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = existingTxId, Amount = 17.50m });
         _reviews.GetByTransactionIdAsync(existingTxId, Arg.Any<CancellationToken>()).Returns((TransactionReview?)null);
 

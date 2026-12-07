@@ -268,7 +268,7 @@ if (args.Contains("--audit-missing-imports"))
             var existing = new List<Transaction>();
             foreach (var pr in periods) existing.AddRange(await transactions.ListTransactionsAsync(pr.Id, null, null, null, CancellationToken.None) ?? []);
 
-            var candidates = new List<(WellSpent.Application.Abstractions.PlaidImportedTransaction Tx, string? Flow, PaymentMethod Method, BudgetPeriod Period)>();
+            var candidates = new List<(WellSpent.Application.Abstractions.PlaidImportedTransaction Tx, string? Flow, PaymentMethod Method, BudgetPeriod Period, Guid ItemId)>();
             int known = 0, pendingSkipped = 0, beforeFirst = 0, total = 0, noMethod = 0, noPeriod = 0;
             foreach (var item in items)
             {
@@ -286,13 +286,13 @@ if (args.Contains("--audit-missing-imports"))
                     if (method is null) { noMethod++; continue; }
                     var period = await profiles.GetPeriodByDateAsync(profileId, tx.Date, CancellationToken.None);
                     if (period is null) { noPeriod++; continue; }
-                    candidates.Add((tx, flow, method, period));
+                    candidates.Add((tx, flow, method, period, item.Id));
                 }
             }
 
             // A row whose account already holds the same amount within 5 days is probably already there under another Plaid id.
             var claimed = new HashSet<Guid>();
-            var toImport = new List<(WellSpent.Application.Abstractions.PlaidImportedTransaction Tx, string? Flow, PaymentMethod Method, BudgetPeriod Period)>();
+            var toImport = new List<(WellSpent.Application.Abstractions.PlaidImportedTransaction Tx, string? Flow, PaymentMethod Method, BudgetPeriod Period, Guid ItemId)>();
             var twins = 0;
             foreach (var c in candidates.OrderBy(c => c.Tx.Date))
             {
@@ -309,18 +309,18 @@ if (args.Contains("--audit-missing-imports"))
 
             var (countBefore, sumBefore) = (existing.Count, existing.Sum(t => t.Amount));
             await using var dbTx = await db.Database.BeginTransactionAsync();
-            foreach (var (tx, flow, method, period) in toImport)
+            foreach (var (tx, flow, method, period, itemId) in toImport)
             {
                 var (categoryKey, categoryId) = WellSpent.Application.Plaid.PlaidSyncCategoryResolution.ResolveId(tx.Name, tx.PfcPrimary, tx.PfcDetailed, categoryIds);
                 await transactions.CreateTransactionAsync(new Transaction
                 {
                     Name = tx.Name, Amount = tx.Amount, PlannedAmount = tx.Amount, Date = tx.Date, BudgetPeriodId = period.Id,
                     CategoryId = categoryId, PaymentMethodId = method.Id, TransactionFrequencyId = 1, TransactionTypeId = 2,
-                    PlaidTransactionId = tx.PlaidId, Flow = flow,
+                    PlaidTransactionId = tx.PlaidId, PlaidItemId = itemId, Flow = flow,
                     PlaidPfcPrimary = string.IsNullOrEmpty(tx.PfcPrimary) ? null : tx.PfcPrimary, PlaidPfcDetailed = string.IsNullOrEmpty(tx.PfcDetailed) ? null : tx.PfcDetailed,
                     PlaidReferenceNumber = string.IsNullOrEmpty(tx.ReferenceNumber) ? null : tx.ReferenceNumber, PlaidPpdId = string.IsNullOrEmpty(tx.PpdId) ? null : tx.PpdId,
                 }, CancellationToken.None);
-                logger.LogInformation("missing_import.created profile_id={ProfileId} plaid_id={PlaidId} date={Date} amount={Amount} flow={Flow} category={Category}", profileId, tx.PlaidId, tx.Date, tx.Amount, flow, categoryKey);
+                logger.LogInformation("missing_import.created profile_id={ProfileId} plaid_item_id={PlaidItemId} plaid_id={PlaidId} date={Date} amount={Amount} flow={Flow} category={Category}", profileId, itemId, tx.PlaidId, tx.Date, tx.Amount, flow, categoryKey);
             }
 
             var after = new List<Transaction>();
@@ -402,7 +402,7 @@ if (args.Contains("--audit-posted-dates"))
             await using var dbTx = await db.Database.BeginTransactionAsync();
             foreach (var c in candidates)
             {
-                await transactions.RepointTransactionPlaidIdAsync(c.Local.PlaidTransactionId ?? c.PlaidId, c.PlaidId, c.Local.Name ?? "", c.Local.Amount, c.NewDate, CancellationToken.None);
+                await transactions.RepointTransactionPlaidIdAsync(c.Local.PlaidTransactionId ?? c.PlaidId, c.PlaidId, c.Local.Name ?? "", c.Local.Amount, c.NewDate, null, CancellationToken.None);
                 if (c.Target is not null && c.Target.Id != c.Local.BudgetPeriodId && !c.Local.PeriodOverridden)
                     await transactions.ReassignPeriodAsync(c.Local.Id, c.Target.Id, CancellationToken.None);
             }

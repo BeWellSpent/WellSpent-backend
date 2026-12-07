@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.42.2",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Each imported bank transaction now remembers which bank connection delivered it, so a duplicate can be traced to its source.", "es": "Cada transacción bancaria importada ahora recuerda qué conexión bancaria la entregó, para poder rastrear un duplicado hasta su origen." } }
+  ]
+}
