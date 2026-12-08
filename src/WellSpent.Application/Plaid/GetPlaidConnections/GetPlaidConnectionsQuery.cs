@@ -38,7 +38,8 @@ public sealed class GetPlaidConnectionsQueryHandler(
         }
         else
         {
-            var itemList = await items.ListByUserIdAsync(request.UserId, ct);
+            // Disconnected links are history, kept for the transactions they imported, not connections (#139).
+            var itemList = (await items.ListByUserIdAsync(request.UserId, ct) ?? []).Where(i => i.Status != "disconnected").ToList();
             var caller = await users.GetByIdAsync(request.UserId, ct);
             var ownerName = UserDisplayRules.DisplayName(caller);
             connections = itemList
