@@ -3,12 +3,14 @@ using MediatR;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application.Common;
 using WellSpent.Application.ExpenseSummary;
+using WellSpent.Application.Reports;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 
 namespace WellSpent.Application.ExpenseSummary.GetExpenseSummary;
 
-public sealed record GetExpenseSummaryQuery(Guid UserId, Guid BudgetPeriodId, bool FocusedView, bool IncludeBroughtIn = false) : IRequest<GetExpenseSummaryDto>;
+/// <param name="IncludeCash">Adds each person's real cash figures and recomputes left after bills from them; only Home asks.</param>
+public sealed record GetExpenseSummaryQuery(Guid UserId, Guid BudgetPeriodId, bool FocusedView, bool IncludeCash = false) : IRequest<GetExpenseSummaryDto>;
 
 /// <summary>
 /// Mirrors Go's ExpenseSummaryService.GetSummary: resolve the period, check
@@ -34,44 +36,44 @@ public sealed class GetExpenseSummaryQueryHandler(
         if (request.FocusedView && myPersonId is { } mine) ApplyFocusedView(data, mine);
 
         var response = new ExpenseSummaryCalculator(data).Response();
-        return request.IncludeBroughtIn
-            ? await WithBroughtInAsync(response, period, loader, inputs, request.FocusedView ? myPersonId : null, ct)
-            : response;
+        return request.IncludeCash ? await WithCashAsync(response, data, inputs, ct) : response;
     }
 
-    /// <summary>Adds each person's broughtIn: their left after bills over every earlier period, from the first one they took part in.</summary>
-    private async Task<GetExpenseSummaryDto> WithBroughtInAsync(
-        GetExpenseSummaryDto response, BudgetPeriod period, ExpenseSummaryDataLoader loader, ExpenseSummaryProfileInputs inputs,
-        int? focusedPersonId, CancellationToken ct)
+    /// <summary>Each person's checking, savings and card debt from real balances, what their card payments cleared, and left after bills from that cash.</summary>
+    private async Task<GetExpenseSummaryDto> WithCashAsync(GetExpenseSummaryDto response, ExpenseSummaryData data, ExpenseSummaryProfileInputs inputs, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
-        var earlier = ((await profiles.ListPeriodsAsync(period.BudgetProfileId, ct)) ?? [])
-            .Where(p => p.StartDate < period.StartDate).OrderBy(p => p.StartDate).ToList();
-        var byPerson = response.People.ToDictionary(p => p.BudgetPersonId, _ => new List<EarlierPersonPeriod>());
+        var period = data.Period;
+        var allPeriods = ((await profiles.ListPeriodsAsync(period.BudgetProfileId, ct)) ?? []).OrderBy(p => p.StartDate).ToList();
+        var index = allPeriods.FindIndex(p => p.Id == period.Id);
+        var accounts = inputs.PaymentMethods.Where(AccountBalances.HasBalance).ToList();
+        if (index < 0 || accounts.Count == 0) return response;
 
-        foreach (var earlierPeriod in earlier)
+        var since = accounts.Select(a => DateOnly.FromDateTime(a.BalanceAsOf!.Value.UtcDateTime)).Append(allPeriods[0].StartDate).Min();
+        var rowsByAccount = ((await transactions.ListBalanceRowsAsync(accounts.Select(a => a.Id).ToList(), since, ct)) ?? [])
+            .GroupBy(r => r.PaymentMethodId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        var spans = allPeriods.Select(p => (p.StartDate, p.EndDate)).ToList();
+        var ended = period.EndConfirmed && period.EndDate < data.Now;
+
+        var people = response.People.Select(p =>
         {
-            var data = await loader.LoadPeriodAsync(earlierPeriod, inputs, ct);
-            if (focusedPersonId is { } mine) ApplyFocusedView(data, mine);
-            var lefts = new ExpenseSummaryCalculator(data).Response().People.ToDictionary(p => p.BudgetPersonId, p => p.LeftAfterBills.ToDecimal());
-            foreach (var person in data.People.Where(p => byPerson.ContainsKey(p.Id)))
+            var cash = AccountBalances.For(accounts.Where(a => a.BudgetPersonId == p.BudgetPersonId), rowsByAccount, spans, index, data.Now);
+            var left = AccountBalances.LeftAfterBills(cash, ended, p.IncomePlanned.ToDecimal() - p.IncomeActual.ToDecimal(), p.FixedToPay.ToDecimal());
+            return p with
             {
-                byPerson[person.Id].Add(new EarlierPersonPeriod(lefts.GetValueOrDefault(person.Id), BroughtInCalculator.TookPart(data, person)));
-            }
-        }
+                LeftAfterBills = left is { } l ? Money.FromDecimal(l) : p.LeftAfterBills,
+                CheckingBalance = M(cash.Checking), CheckingChange = M(cash.CheckingChange), SavingsBalance = M(cash.Savings),
+                CardsOwed = M(cash.CardsOwed), PaidToEarlierMonths = M(cash.PaidToEarlierMonths), PaidBeforeTracking = M(cash.PaidBeforeTracking),
+            };
+        }).ToList();
 
         logger.LogInformation(
-            "expense_summary.brought_in budget_id={BudgetId} period_id={PeriodId} earlier_periods={Earlier} people={People} elapsed_ms={Elapsed}",
-            period.BudgetProfileId, period.Id, earlier.Count, byPerson.Count, clock.ElapsedMilliseconds);
-
-        return response with
-        {
-            People = response.People.Select(p => p with
-            {
-                BroughtIn = BroughtInCalculator.Compute(byPerson[p.BudgetPersonId]) is { } value ? Money.FromDecimal(value) : null,
-            }).ToList(),
-        };
+            "expense_summary.cash budget_id={BudgetId} period_id={PeriodId} accounts={Accounts} rows={Rows} people={People} elapsed_ms={Elapsed}",
+            period.BudgetProfileId, period.Id, accounts.Count, rowsByAccount.Values.Sum(r => r.Count), people.Count, clock.ElapsedMilliseconds);
+        return response with { People = people };
     }
+
+    private static Money? M(decimal? value) => value is { } v ? Money.FromDecimal(v) : null;
 
     /// <summary>Restricts data in place to rows attributed to myPersonId plus unattributed ones, before the calculator ever sees it — every total downstream is scoped for free.</summary>
     internal static void ApplyFocusedView(ExpenseSummaryData data, int myPersonId)

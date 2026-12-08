@@ -1,3 +1,4 @@
+using WellSpent.Application.Reports;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application.Abstractions;
 using WellSpent.Domain.Abstractions;
@@ -84,15 +85,15 @@ public sealed class PlaidPaymentMethodSync(
     }
 
     /// <summary>
-    /// Stores the bank's reported balance on each linked credit card (balance.current = amount owed). Non-fatal
-    /// per account: a card without a figure keeps whatever it had.
+    /// Stores the bank's reported balance on each linked credit card (balance.current = amount owed), checking and
+    /// savings account (the money in it). Non-fatal per account: one without a figure keeps whatever it had.
     /// </summary>
     public async Task<int> ApplyBalancesAsync(PlaidItem item, List<PlaidLinkedAccount> accounts, CancellationToken ct)
     {
         var updated = 0;
         var asOf = DateTimeOffset.UtcNow;
         foreach (var account in accounts.Where(a => a.CurrentBalance is not null
-            && PlaidAccountMapping.PaymentTypeId(a.Type, a.Subtype) == CreditPaymentTypeId))
+            && AccountBalances.HoldsBalance(PlaidAccountMapping.PaymentTypeId(a.Type, a.Subtype))))
         {
             try
             {
@@ -107,9 +108,8 @@ public sealed class PlaidPaymentMethodSync(
             }
         }
 
-        logger.LogInformation("plaid.balances_updated plaid_item_id={PlaidItemId} cards={Cards}", item.Id, updated);
+        logger.LogInformation("plaid.balances_updated plaid_item_id={PlaidItemId} accounts={Accounts}", item.Id, updated);
         return updated;
     }
 
-    private const int CreditPaymentTypeId = 2;
 }

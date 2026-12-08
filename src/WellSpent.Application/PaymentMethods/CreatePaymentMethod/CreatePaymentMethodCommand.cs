@@ -37,7 +37,7 @@ public sealed class CreatePaymentMethodCommandHandler(ITransactionRepository tra
         }, ct);
 
         // Only a credit card has a balance; anything else ignores the field rather than failing the create.
-        if (request.OpeningBalance is { } opening && typeId == FlowTotals.CreditPaymentTypeId)
+        if (request.OpeningBalance is { } opening && AccountBalances.HoldsBalance(typeId))
         {
             await transactions.SetPaymentMethodBalanceAsync(method.Id, opening, OpeningBalances.AsOf(request.OpeningBalanceDate), "manual", ct);
             method = await transactions.GetPaymentMethodAsync(method.Id, ct);
