@@ -1,0 +1,8 @@
+{
+  "component": "server",
+  "version": "2.48.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "Bank links whose owner stops using WellSpent are disconnected after 60 days, with notices at 30, 45 and 55 days by email and push. Opening the app any time before then keeps the link. Budget admins are told when a member's link is disconnected.", "es": "Las conexiones bancarias cuyo titular deja de usar WellSpent se desconectan a los 60 días, con avisos a los 30, 45 y 55 días por correo y notificación. Abrir la app antes de eso mantiene la conexión. Los administradores del presupuesto reciben un aviso cuando se desconecta la de un miembro." } },
+    { "changeType": "changed", "summary": { "en": "Bank connections now show when one is paused because its owner hasn't used the app in 30 days, and when one was disconnected for inactivity.", "es": "Las conexiones bancarias ahora muestran cuándo una está en pausa porque su titular no usó la app en 30 días, y cuándo se desconectó por inactividad." } }
+  ]
+}

@@ -31,7 +31,7 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
 
         _users.GetByIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns(caller);
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = caller.Id, Name = "x", Cycle = "monthly" });
-        _items.ListActiveWithOwnerByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>()).Returns(
+        _items.ListActiveWithOwnerByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>(), Arg.Any<DateTimeOffset?>()).Returns(
         [
             new PlaidItemWithOwnerRow(new PlaidItem { Id = Guid.NewGuid(), UserId = caller.Id, Status = "active", AccessToken = "x", ItemId = "i1" }, "Ada Lovelace", "lifetime"),
             new PlaidItemWithOwnerRow(new PlaidItem { Id = Guid.NewGuid(), UserId = otherUserId, Status = "active", AccessToken = "x", ItemId = "i2" }, "Grace Hopper", "free"),
@@ -78,5 +78,30 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
 
         // An errored link still needs its owner's attention; a disconnected one is history, not a connection.
         Assert.Equal(["active", "error"], result.Connections.Select(c => c.Status).ToList());
+    }
+
+    [Fact]
+    public async Task ByBudget_ShowsAPausedLink_AndARecentInactivityDisconnect()
+    {
+        var caller = UsUser();
+        var profileId = Guid.NewGuid();
+        var away = DateTimeOffset.UtcNow.AddDays(-40);
+        _users.GetByIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns(caller);
+        _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = caller.Id, Name = "x", Cycle = "monthly" });
+        _items.ListActiveWithOwnerByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>(), Arg.Any<DateTimeOffset?>()).Returns(
+        [
+            new PlaidItemWithOwnerRow(new PlaidItem { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Status = "active", AccessToken = "x", ItemId = "i1" }, "Monica", "pro", away),
+            new PlaidItemWithOwnerRow(new PlaidItem { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Status = "disconnected", DisconnectReason = "inactivity",
+                DisconnectedAt = DateTimeOffset.UtcNow.AddDays(-2), AccessToken = "x", ItemId = "i2" }, "Sam", "pro", away),
+        ]);
+        _items.ListUnsyncableForUserAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await CreateHandler().Handle(new GetPlaidConnectionsQuery(caller.Id, profileId), CancellationToken.None);
+
+        Assert.True(result.Connections[0].PausedForInactivity);
+        Assert.Equal(away, result.Connections[0].InactiveSince);
+        Assert.False(result.Connections[1].PausedForInactivity);
+        Assert.Equal("inactivity", result.Connections[1].DisconnectReason);
+        await _items.Received(1).ListActiveWithOwnerByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>(), Arg.Is<DateTimeOffset?>(d => d < DateTimeOffset.UtcNow.AddDays(-29)));
     }
 }

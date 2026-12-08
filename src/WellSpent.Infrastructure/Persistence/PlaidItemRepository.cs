@@ -29,16 +29,37 @@ public sealed class PlaidItemRepository(WellSpentDbContext db) : IPlaidItemRepos
     public async Task<List<PlaidItem>> ListNonDisconnectedAsync(CancellationToken ct) =>
         await db.PlaidItems.Where(i => i.Status != "disconnected").ToListAsync(ct);
 
-    public async Task<List<PlaidItemWithOwnerRow>> ListActiveWithOwnerByBudgetProfileAsync(Guid profileId, CancellationToken ct) =>
+    public async Task<List<PlaidItemWithOwnerRow>> ListActiveWithOwnerByBudgetProfileAsync(Guid profileId, CancellationToken ct, DateTimeOffset? recentSince = null) =>
         await (
             from pi in db.PlaidItems
             join owner in db.Users on pi.UserId equals owner.Id
-            where pi.BudgetProfileId == profileId && pi.Status != "disconnected"
+            where pi.BudgetProfileId == profileId
+                  && (pi.Status != "disconnected"
+                      || (recentSince != null && pi.DisconnectReason == "inactivity" && pi.DisconnectedAt >= recentSince
+                          && !db.PlaidItems.Any(newer => newer.BudgetProfileId == pi.BudgetProfileId && newer.UserId == pi.UserId
+                              && newer.InstitutionId == pi.InstitutionId && newer.CreatedAt > pi.CreatedAt)))
             let ownerName = ((owner.FirstName ?? "") + " " + (owner.LastName ?? "")).Trim()
             let resolvedOwnerName = ownerName.Length > 0 ? ownerName : owner.Email
             orderby resolvedOwnerName, pi.CreatedAt descending
-            select new PlaidItemWithOwnerRow(pi, resolvedOwnerName, owner.Plan)
+            select new PlaidItemWithOwnerRow(pi, resolvedOwnerName, owner.Plan, owner.LastActiveAt)
         ).ToListAsync(ct);
+
+    public async Task<List<InactivityCandidateRow>> ListForInactivityCheckAsync(CancellationToken ct) =>
+        await (
+            from pi in db.PlaidItems
+            join owner in db.Users on pi.UserId equals owner.Id
+            where pi.Status != "disconnected"
+            select new InactivityCandidateRow(pi, owner)
+        ).ToListAsync(ct);
+
+    public async Task SetInactivityNoticeAsync(Guid id, int stage, DateTimeOffset? at, CancellationToken ct) =>
+        await db.PlaidItems.Where(i => i.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(i => i.InactivityNoticeStage, stage).SetProperty(i => i.InactivityNoticeAt, at), ct);
+
+    public async Task MarkDisconnectedAsync(Guid id, string reason, DateTimeOffset at, CancellationToken ct) =>
+        await db.PlaidItems.Where(i => i.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(i => i.Status, "disconnected")
+                .SetProperty(i => i.DisconnectReason, reason).SetProperty(i => i.DisconnectedAt, at), ct);
 
     public async Task<List<UnsyncableConnectionRow>> ListUnsyncableForUserAsync(Guid userId, CancellationToken ct) =>
         await (

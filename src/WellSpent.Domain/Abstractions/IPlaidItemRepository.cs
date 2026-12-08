@@ -3,7 +3,10 @@ using WellSpent.Domain.Entities;
 namespace WellSpent.Domain.Abstractions;
 
 /// <summary>Mirrors Go's ListActivePlaidItemsWithOwnerByBudgetProfileRow.</summary>
-public sealed record PlaidItemWithOwnerRow(PlaidItem Item, string OwnerName, string OwnerPlan);
+public sealed record PlaidItemWithOwnerRow(PlaidItem Item, string OwnerName, string OwnerPlan, DateTimeOffset? OwnerLastActiveAt = null);
+
+/// <summary>A live connection and its owner, for the daily inactivity check.</summary>
+public sealed record InactivityCandidateRow(PlaidItem Item, User Owner);
 
 /// <summary>Mirrors Go's ListUnsyncableConnectionsForUserRow.</summary>
 public sealed record UnsyncableConnectionRow(Guid BudgetProfileId, string BudgetName, Guid MemberUserId, string MemberName, int ConnectionCount);
@@ -22,8 +25,17 @@ public interface IPlaidItemRepository
     /// <summary>Every non-disconnected item regardless of owner/profile — used only by the one-off webhook backfill (WellSpent.Jobs.PlaidSync --backfill-webhooks).</summary>
     Task<List<PlaidItem>> ListNonDisconnectedAsync(CancellationToken ct);
 
-    /// <summary>Every live (non-disconnected) connection on a budget, each with its owner's display name and plan.</summary>
-    Task<List<PlaidItemWithOwnerRow>> ListActiveWithOwnerByBudgetProfileAsync(Guid profileId, CancellationToken ct);
+    /// <summary>Every live (non-disconnected) connection on a budget, plus ones disconnected for inactivity since <paramref name="recentSince"/> that no newer link to the same bank by the same owner replaced, each with its owner's display name, plan and last activity.</summary>
+    Task<List<PlaidItemWithOwnerRow>> ListActiveWithOwnerByBudgetProfileAsync(Guid profileId, CancellationToken ct, DateTimeOffset? recentSince = null);
+
+    /// <summary>Every live (non-disconnected) connection with its owner.</summary>
+    Task<List<InactivityCandidateRow>> ListForInactivityCheckAsync(CancellationToken ct);
+
+    /// <summary>Records how far the owner's inactivity notices have gone (0 clears them).</summary>
+    Task SetInactivityNoticeAsync(Guid id, int stage, DateTimeOffset? at, CancellationToken ct);
+
+    /// <summary>Marks a link disconnected with why and when. Final: nothing brings it back.</summary>
+    Task MarkDisconnectedAsync(Guid id, string reason, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>Budgets the caller owns or belongs to whose connections are being skipped by the sync job because their owner is on the free plan.</summary>
     Task<List<UnsyncableConnectionRow>> ListUnsyncableForUserAsync(Guid userId, CancellationToken ct);

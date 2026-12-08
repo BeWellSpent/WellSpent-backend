@@ -43,6 +43,22 @@ if (args.Contains("--backfill-webhooks"))
     return await BackfillWebhooksAsync(provider, config, logger);
 }
 
+// Daily (Cloud Scheduler, see ci-main.yml): inactivity notices and disconnects, gated by INACTIVITY_DISCONNECT_MODE (#141).
+if (args.Contains("--inactivity"))
+{
+    try
+    {
+        var mode = Environment.GetEnvironmentVariable("INACTIVITY_DISCONNECT_MODE");
+        var report = await provider.GetRequiredService<WellSpent.Application.Plaid.Inactivity.InactivityRun>().RunAsync(mode, DateTimeOffset.UtcNow, CancellationToken.None);
+        return report.DisconnectFailures > 0 ? 1 : 0;
+    }
+    catch (Exception ex)
+    {
+        logger.LogCritical(ex, "plaid-sync.inactivity_failed");
+        return 1;
+    }
+}
+
 var engine = provider.GetRequiredService<PlaidSyncEngine>();
 List<ProfileSyncResult> profiles;
 try

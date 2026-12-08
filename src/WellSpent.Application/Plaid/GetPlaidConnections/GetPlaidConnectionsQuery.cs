@@ -27,13 +27,14 @@ public sealed class GetPlaidConnectionsQueryHandler(
         if (request.BudgetProfileId is { } profileId)
         {
             await budgetAccess.EnsureMemberForbiddenAsync(profileId, request.UserId, ct);
-            var rows = await items.ListActiveWithOwnerByBudgetProfileAsync(profileId, ct);
+            // Inactivity disconnects stay listed for 30 days so members see why and the owner can reconnect (#141).
+            var rows = await items.ListActiveWithOwnerByBudgetProfileAsync(profileId, ct, DateTimeOffset.UtcNow.AddDays(-30)) ?? [];
             connections = rows.Select(row =>
             {
                 var isOwner = row.Item.UserId == request.UserId;
                 // Only the owner can act on a resync.
                 var resyncAvailableAt = isOwner ? PlaidConnectionRules.ResyncAvailableAt(row.Item, now) : null;
-                return PlaidConnectionMapping.ToDto(row.Item, row.OwnerName, isOwner, row.OwnerPlan != "free", resyncAvailableAt);
+                return PlaidConnectionMapping.ToDto(row.Item, row.OwnerName, isOwner, row.OwnerPlan != "free", resyncAvailableAt, row.OwnerLastActiveAt);
             }).ToList();
         }
         else
