@@ -338,6 +338,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
         var me = Assert.Single((await handler.GetExpenseSummary(userId, current, false, ct: CancellationToken.None)).People);
 
         Assert.Null(me.CheckingBalance);
+        Assert.Null(me.SpentWithCardDebt);
         await _transactions.DidNotReceive().ListBalanceRowsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
     }
 
@@ -353,6 +354,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
         Assert.Equal(500m, me.CardsOwed!.Value.ToDecimal());
         Assert.Equal(800m, me.PaidToEarlierMonths!.Value.ToDecimal()); // 800 owed at the start; the other 200 paid this period's charges
         Assert.Null(me.PaidBeforeTracking);
+        Assert.Equal(me.SpentActual.ToDecimal() + 800m, me.SpentWithCardDebt!.Value.ToDecimal()); // only the old debt is added; the other 200 is already in spent
         Assert.Equal(2000m - 500m, me.LeftAfterBills.ToDecimal());   // all income arrived, nothing still to pay
     }
 
@@ -378,6 +380,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
 
         Assert.Equal(300m, me.PaidBeforeTracking!.Value.ToDecimal());
         Assert.Equal(700m, me.PaidToEarlierMonths!.Value.ToDecimal());
+        Assert.Equal(me.SpentActual.ToDecimal() + 700m + 300m, me.SpentWithCardDebt!.Value.ToDecimal());
     }
 
     [Fact]
