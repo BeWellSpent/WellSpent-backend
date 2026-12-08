@@ -98,6 +98,7 @@ public sealed class AuthService(
 
             // Apple vouched for this address, so skip the email-verification
             // round trip — same reasoning as the Google path.
+            await ReclaimUnverifiedAccountAsync(user, AuthConstants.OauthProviderApple, ct);
             await users.MarkVerifiedAsync(user.Id, ct);
 
             var created = await users.CreateOAuthAccountAsync(new OAuthAccount
@@ -152,15 +153,31 @@ public sealed class AuthService(
         }
         catch (NotFoundException)
         {
-            User user;
+            // Linking or creating by email is only safe on an address Google confirmed.
+            if (!info.EmailVerified)
+            {
+                logger.LogWarning("auth.google.unverified_email_rejected google_sub={GoogleSub}", info.Sub);
+                throw new AppValidationException("Google did not confirm this email address");
+            }
+
+            User? user = null;
             try
             {
                 user = await users.GetByEmailAsync(info.Email, ct);
-                // Existing email/password user linking Google for the first
-                // time. Google proved ownership of this address — auto-verify.
-                await users.MarkVerifiedAsync(user.Id, ct);
             }
             catch (NotFoundException)
+            {
+                // expected for a first-time user — created below
+            }
+
+            if (user is not null)
+            {
+                // Existing email/password user linking Google for the first
+                // time. Google proved ownership of this address — auto-verify.
+                await ReclaimUnverifiedAccountAsync(user, AuthConstants.OauthProviderGoogle, ct);
+                await users.MarkVerifiedAsync(user.Id, ct);
+            }
+            else
             {
                 var lang = string.IsNullOrEmpty(language) ? "en" : language;
                 var currency = string.IsNullOrEmpty(rawCurrency) ? "USD" : rawCurrency;
@@ -443,6 +460,20 @@ public sealed class AuthService(
     }
 
     
+
+    // An unverified account's password belongs to whoever registered it, who may not own the address.
+    // A verified OAuth identity claiming that address takes the account over: drop their credentials first (#152).
+    private async Task ReclaimUnverifiedAccountAsync(User user, string provider, CancellationToken ct)
+    {
+        if (user.IsVerified || user.HashedPassword is null)
+        {
+            return;
+        }
+
+        await users.ClearPasswordAsync(user.Id, ct);
+        await refreshTokens.RevokeAllForUserAsync(user.Id, ct);
+        logger.LogWarning("auth.oauth.unverified_account_reclaimed user_id={UserId} provider={Provider}", user.Id, provider);
+    }
 
     // Exchanges the one-time authorization code for a refresh token and
     // persists it encrypted, so the account can be revoked with Apple on

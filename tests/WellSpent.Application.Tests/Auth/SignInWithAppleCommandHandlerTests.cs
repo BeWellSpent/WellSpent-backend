@@ -147,6 +147,43 @@ public sealed class SignInWithAppleCommandHandlerTests
 
         Assert.Equal("token", result.AccessToken);
     }
+
+    [Fact]
+    public async Task LinkingToUnverifiedPasswordAccount_DropsPasswordAndRevokesSessions()
+    {
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+            .Returns(new AppleIdentity("apple-sub", "victim@example.com", EmailVerified: true, false));
+        _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "apple:apple-sub")));
+        var squatter = new User { Id = Guid.NewGuid(), Email = "victim@example.com", HashedPassword = "attacker-hash", IsVerified = false, IsActive = true, Language = "en", Currency = "USD" };
+        _users.GetByEmailAsync("victim@example.com", Arg.Any<CancellationToken>()).Returns(squatter);
+        _users.CreateOAuthAccountAsync(Arg.Any<OAuthAccount>(), Arg.Any<CancellationToken>())
+            .Returns(new OAuthAccount { Id = Guid.NewGuid(), UserId = squatter.Id, OauthName = "apple", AccountId = "apple-sub", AccountEmail = "x@example.com" });
+        _jwt.GenerateToken(squatter.Id, AuthConstants.AccessTokenLifetime).Returns("token");
+
+        await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        await _users.Received(1).ClearPasswordAsync(squatter.Id, Arg.Any<CancellationToken>());
+        await _refreshTokens.Received(1).RevokeAllForUserAsync(squatter.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task LinkingToVerifiedPasswordAccount_KeepsPassword()
+    {
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+            .Returns(new AppleIdentity("apple-sub", "owner@example.com", EmailVerified: true, false));
+        _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "apple:apple-sub")));
+        var owner = new User { Id = Guid.NewGuid(), Email = "owner@example.com", HashedPassword = "hash", IsVerified = true, IsActive = true, Language = "en", Currency = "USD" };
+        _users.GetByEmailAsync("owner@example.com", Arg.Any<CancellationToken>()).Returns(owner);
+        _users.CreateOAuthAccountAsync(Arg.Any<OAuthAccount>(), Arg.Any<CancellationToken>())
+            .Returns(new OAuthAccount { Id = Guid.NewGuid(), UserId = owner.Id, OauthName = "apple", AccountId = "apple-sub", AccountEmail = "x@example.com" });
+        _jwt.GenerateToken(owner.Id, AuthConstants.AccessTokenLifetime).Returns("token");
+
+        await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        await _users.DidNotReceive().ClearPasswordAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
 }
 
 // Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.
