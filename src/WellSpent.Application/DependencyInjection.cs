@@ -1,5 +1,3 @@
-using System.Reflection;
-using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace WellSpent.Application;
@@ -8,10 +6,6 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
-        var thisAssembly = Assembly.GetExecutingAssembly();
-
-        services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(thisAssembly));
-
         services.AddScoped<Countries.CountryService>();
         services.AddScoped<AppAttest.AppAttestService>();
         services.AddScoped<Changelog.ChangelogService>();

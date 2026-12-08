@@ -100,17 +100,18 @@ Four layers, in dependency order for new features:
 2. **Domain + Infrastructure** — entity in `src/WellSpent.Domain/Entities/`, repository
    interface in `src/WellSpent.Domain/Abstractions/`, EF Core implementation + Fluent API
    mapping in `src/WellSpent.Infrastructure/Persistence/`
-3. **Application** — CQRS command/query + handler in `src/WellSpent.Application/<Domain>/`,
+3. **Application** — a method on the domain's service in `src/WellSpent.Application/<Domain>/`,
    business logic + unit tests (mock repo via NSubstitute, no DB)
-4. **Api** — minimal-API endpoint in `src/WellSpent.Api/Endpoints/`, wired to MediatR
+4. **Api** — minimal-API endpoint in `src/WellSpent.Api/Endpoints/`, calling the service directly
 
 Service wiring: `src/WellSpent.Infrastructure/DependencyInjection.cs` and
 `src/WellSpent.Application/DependencyInjection.cs` register everything; `Program.cs` calls both.
 
 ## Key patterns
 
-**CQRS/MediatR:** every write is a `Command`, every read a `Query`, each with its own
-`Handler` class in the same folder. No generic repository-of-everything — one repository
+**Services:** one service class per domain (`PaymentMethodService`, `IncomeService`, …) in
+`src/WellSpent.Application/<Domain>/`, one method per use case taking plain parameters, injected
+into endpoints and jobs; no mediator. No generic repository-of-everything — one repository
 interface per aggregate, in `WellSpent.Domain.Abstractions`.
 
 **Errors:** throw `NotFoundException`/`ForbiddenException`/`AlreadyExistsException`/
