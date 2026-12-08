@@ -1,20 +1,8 @@
-using MediatR;
 using WellSpent.Api.Auth;
 using WellSpent.Application.Common;
-using WellSpent.Application.FixedExpenses.CreateFixedExpenseFromTransaction;
-using WellSpent.Application.FixedExpenses.CreateInstallmentPlan;
-using WellSpent.Application.FixedExpenses.DeleteInstallmentPlan;
-using WellSpent.Application.Transactions.CreateTransaction;
-using WellSpent.Application.Transactions.DeleteTransaction;
-using WellSpent.Application.Transactions.ListTransactions;
-using WellSpent.Application.Transactions.MarkTransactionAsPaid;
-using WellSpent.Application.Transactions.SetTransactionExcluded;
-using WellSpent.Application.Transactions.SetTransactionPeriod;
-using WellSpent.Application.Transactions.UnmarkTransactionAsPaid;
-using WellSpent.Application.Transactions.UpdateTransaction;
-using WellSpent.Application.TransactionReviews.ConfirmTransactionReview;
-using WellSpent.Application.TransactionReviews.DismissTransactionReview;
-using WellSpent.Application.TransactionReviews.MarkTransactionForReview;
+using WellSpent.Application.FixedExpenses;
+using WellSpent.Application.Transactions;
+using WellSpent.Application.TransactionReviews;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -26,104 +14,92 @@ public static class TransactionEndpoints
 
         group.MapGet("", async (
             Guid budgetPeriodId, int? categoryId, string? transactionType, bool? focusedView,
-            HttpContext ctx, ISender sender, CancellationToken ct) =>
+            HttpContext ctx, TransactionService transactionService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new ListTransactionsQuery(
-                CurrentUser.GetId(ctx), budgetPeriodId, categoryId, transactionType, focusedView ?? false), ct);
+            var result = await transactionService.ListTransactions(CurrentUser.GetId(ctx), budgetPeriodId, categoryId, transactionType, focusedView ?? false, ct);
             return Results.Ok(new { transactions = result });
         });
 
-        group.MapPost("", async (CreateTransactionRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("", async (CreateTransactionRequestBody body, HttpContext ctx, TransactionService transactionService, CancellationToken ct) =>
         {
-            var transaction = await sender.Send(new CreateTransactionCommand(
-                CurrentUser.GetId(ctx), body.Name, body.Amount, body.PlannedAmount, body.Date, body.RenewalDate,
-                body.BudgetPeriodId, body.CategoryId, body.PaymentMethodId, body.TransactionFrequency, body.TransactionType, body.Flow), ct);
+            var transaction = await transactionService.CreateTransaction(CurrentUser.GetId(ctx), body.Name, body.Amount, body.PlannedAmount, body.Date, body.RenewalDate, body.BudgetPeriodId, body.CategoryId, body.PaymentMethodId, body.TransactionFrequency, body.TransactionType, body.Flow, ct);
             return Results.Ok(new { transaction });
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, UpdateTransactionRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, UpdateTransactionRequestBody body, HttpContext ctx, TransactionService transactionService, CancellationToken ct) =>
         {
-            var transaction = await sender.Send(new UpdateTransactionCommand(
-                CurrentUser.GetId(ctx), id, body.Name, body.Amount, body.PlannedAmount, body.Date,
-                body.CategoryId, body.PaymentMethodId, body.TransactionFrequency, body.TransactionType, body.Flow), ct);
+            var transaction = await transactionService.UpdateTransaction(CurrentUser.GetId(ctx), id, body.Name, body.Amount, body.PlannedAmount, body.Date, body.CategoryId, body.PaymentMethodId, body.TransactionFrequency, body.TransactionType, body.Flow, ct);
             return Results.Ok(new { transaction });
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, HttpContext ctx, TransactionService transactionService, CancellationToken ct) =>
         {
-            await sender.Send(new DeleteTransactionCommand(CurrentUser.GetId(ctx), id), ct);
+            await transactionService.DeleteTransaction(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok();
         });
 
-        group.MapPost("/{id:guid}/mark-paid", async (Guid id, MarkPaidRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/mark-paid", async (Guid id, MarkPaidRequestBody body, HttpContext ctx, TransactionService transactionService, CancellationToken ct) =>
         {
-            var transaction = await sender.Send(new MarkTransactionAsPaidCommand(
-                CurrentUser.GetId(ctx), id, body.BudgetPeriodId, body.PaidAmount, body.PaidDate), ct);
+            var transaction = await transactionService.MarkTransactionAsPaid(CurrentUser.GetId(ctx), id, body.BudgetPeriodId, body.PaidAmount, body.PaidDate, ct);
             return Results.Ok(new { transaction });
         });
 
-        group.MapPost("/{id:guid}/unmark-paid", async (Guid id, BudgetPeriodRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/unmark-paid", async (Guid id, BudgetPeriodRequestBody body, HttpContext ctx, TransactionService transactionService, CancellationToken ct) =>
         {
-            var transaction = await sender.Send(new UnmarkTransactionAsPaidCommand(CurrentUser.GetId(ctx), id, body.BudgetPeriodId), ct);
+            var transaction = await transactionService.UnmarkTransactionAsPaid(CurrentUser.GetId(ctx), id, body.BudgetPeriodId, ct);
             return Results.Ok(new { transaction });
         });
 
-        group.MapPut("/{id:guid}/excluded", async (Guid id, SetExcludedRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/excluded", async (Guid id, SetExcludedRequestBody body, HttpContext ctx, TransactionService transactionService, CancellationToken ct) =>
         {
-            var transaction = await sender.Send(new SetTransactionExcludedCommand(
-                CurrentUser.GetId(ctx), id, body.BudgetPeriodId, body.Excluded), ct);
+            var transaction = await transactionService.SetTransactionExcluded(CurrentUser.GetId(ctx), id, body.BudgetPeriodId, body.Excluded, ct);
             return Results.Ok(new { transaction });
         });
 
-        group.MapPut("/{id:guid}/period", async (Guid id, SetTransactionPeriodRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/period", async (Guid id, SetTransactionPeriodRequestBody body, HttpContext ctx, TransactionService transactionService, CancellationToken ct) =>
         {
-            var transaction = await sender.Send(new SetTransactionPeriodCommand(
-                CurrentUser.GetId(ctx), id, body.BudgetPeriodId, body.NewBudgetPeriodId), ct);
+            var transaction = await transactionService.SetTransactionPeriod(CurrentUser.GetId(ctx), id, body.BudgetPeriodId, body.NewBudgetPeriodId, ct);
             return Results.Ok(new { transaction });
         });
 
         group.MapPost("/{id:guid}/installment-plan", async (
-            Guid id, Guid budgetPeriodId, CreateInstallmentPlanRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+            Guid id, Guid budgetPeriodId, CreateInstallmentPlanRequestBody body, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new CreateInstallmentPlanCommand(
-                CurrentUser.GetId(ctx), id, budgetPeriodId, body.FirstPaymentDate, body.TotalPayments, body.EndDate), ct);
+            var result = await fixedExpenseService.CreateInstallmentPlan(CurrentUser.GetId(ctx), id, budgetPeriodId, body.FirstPaymentDate, body.TotalPayments, body.EndDate, ct);
             return Results.Ok(new { fixedExpense = result.Expense, transaction = result.Transaction });
         });
 
-        group.MapDelete("/{id:guid}/installment-plan", async (Guid id, Guid budgetPeriodId, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}/installment-plan", async (Guid id, Guid budgetPeriodId, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
         {
-            var transaction = await sender.Send(new DeleteInstallmentPlanCommand(CurrentUser.GetId(ctx), id, budgetPeriodId), ct);
+            var transaction = await fixedExpenseService.DeleteInstallmentPlan(CurrentUser.GetId(ctx), id, budgetPeriodId, ct);
             return Results.Ok(new { transaction });
         });
 
-        group.MapPost("/{id:guid}/flag-for-review", async (Guid id, FlagForReviewRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/flag-for-review", async (Guid id, FlagForReviewRequestBody body, HttpContext ctx, TransactionReviewService transactionReviewService, CancellationToken ct) =>
         {
-            var review = await sender.Send(new MarkTransactionForReviewCommand(
-                CurrentUser.GetId(ctx), id, body.MatchedTransactionId, body.BudgetProfileId), ct);
+            var review = await transactionReviewService.MarkTransactionForReview(CurrentUser.GetId(ctx), id, body.MatchedTransactionId, body.BudgetProfileId, ct);
             return Results.Ok(new { review });
         });
 
         group.MapPost("/{id:guid}/fixed-expense", async (
-            Guid id, Guid budgetPeriodId, CreateFixedExpenseFromTransactionRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+            Guid id, Guid budgetPeriodId, CreateFixedExpenseFromTransactionRequestBody body, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new CreateFixedExpenseFromTransactionCommand(
-                CurrentUser.GetId(ctx), id, budgetPeriodId, body.Name ?? "", body.AnchorDate, body.FrequencyUnit,
-                body.IntervalMonths, body.IntervalWeeks, body.DayOfWeek), ct);
+            var result = await fixedExpenseService.CreateFixedExpenseFromTransaction(CurrentUser.GetId(ctx), id, budgetPeriodId, body.Name ?? "", body.AnchorDate, body.FrequencyUnit, body.IntervalMonths, body.IntervalWeeks, body.DayOfWeek, ct);
             return Results.Ok(new { fixedExpense = result.Expense, transaction = result.Transaction });
         });
 
         // Separate namespace — reviews are addressed by their own id, not nested under a transaction.
         var reviewGroup = app.MapGroup("/rest/v1/transaction-reviews").WithTags("transactions").RequireAuthorization();
 
-        reviewGroup.MapPost("/{id:guid}/confirm", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        reviewGroup.MapPost("/{id:guid}/confirm", async (Guid id, HttpContext ctx, TransactionReviewService transactionReviewService, CancellationToken ct) =>
         {
-            await sender.Send(new ConfirmTransactionReviewCommand(CurrentUser.GetId(ctx), id), ct);
+            await transactionReviewService.ConfirmTransactionReview(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok();
         });
 
-        reviewGroup.MapPost("/{id:guid}/dismiss", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        reviewGroup.MapPost("/{id:guid}/dismiss", async (Guid id, HttpContext ctx, TransactionReviewService transactionReviewService, CancellationToken ct) =>
         {
-            await sender.Send(new DismissTransactionReviewCommand(CurrentUser.GetId(ctx), id), ct);
+            await transactionReviewService.DismissTransactionReview(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok();
         });
     }

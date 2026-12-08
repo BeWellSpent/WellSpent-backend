@@ -4,7 +4,6 @@ using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Plaid;
-using WellSpent.Application.Plaid.DisconnectPlaid;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -19,9 +18,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
     private readonly IPlaidClient _plaid = Substitute.For<IPlaidClient>();
     private readonly ICryptoService _crypto = Substitute.For<ICryptoService>();
 
-    private DisconnectPlaidCommandHandler CreateHandler() => new(
-        new PlaidAccessGuard(_users), _items,
-        new PlaidItemRemoval(_plaid, _crypto, Options.Create(new AuthOptions { EncryptionKey = "test-key" }), NullLogger<PlaidItemRemoval>.Instance));
+    private PlaidService CreateHandler() => new(new PlaidAccessGuard(_users), null!, _items, null!, null!, null!, null!, new PlaidItemRemoval(_plaid, _crypto, Options.Create(new AuthOptions { EncryptionKey = "test-key" }), NullLogger<PlaidItemRemoval>.Instance), null!, null!, null!, null!, null!);
 
     private static User UsUser(string plan = "lifetime") => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = plan };
 
@@ -35,7 +32,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
             .Returns(new PlaidItem { Id = connId, UserId = user.Id, AccessToken = "access-sandbox", ItemId = "item-1" });
         _crypto.Decrypt("access-sandbox", "test-key").Returns("decrypted");
 
-        await CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None);
+        await CreateHandler().DisconnectPlaid(user.Id, connId, CancellationToken.None);
 
         await _items.Received(1).MarkDisconnectedAsync(connId, "user", Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
@@ -51,7 +48,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
             .Returns(new PlaidItem { Id = connId, UserId = otherUserId, AccessToken = "x", ItemId = "item-1" });
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None));
+            CreateHandler().DisconnectPlaid(user.Id, connId, CancellationToken.None));
     }
 
     [Fact]
@@ -65,7 +62,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
             .Returns(new PlaidItem { Id = connId, UserId = user.Id, AccessToken = "access-sandbox", ItemId = "item-1" });
         _crypto.Decrypt("access-sandbox", "test-key").Returns("decrypted");
 
-        await CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None);
+        await CreateHandler().DisconnectPlaid(user.Id, connId, CancellationToken.None);
 
         await _items.Received(1).MarkDisconnectedAsync(connId, "user", Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
@@ -88,7 +85,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
         _plaid.RemoveItemAsync("decrypted", Arg.Any<CancellationToken>()).Returns<Task>(_ => throw new InvalidOperationException("plaid: item/remove: INTERNAL_SERVER_ERROR boom"));
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None));
+            CreateHandler().DisconnectPlaid(user.Id, connId, CancellationToken.None));
 
         await _items.DidNotReceive().MarkDisconnectedAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
@@ -101,7 +98,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
         var (user, connId) = Arrange();
         _plaid.RemoveItemAsync("decrypted", Arg.Any<CancellationToken>()).Returns<Task>(_ => throw new InvalidOperationException(message));
 
-        await CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None);
+        await CreateHandler().DisconnectPlaid(user.Id, connId, CancellationToken.None);
 
         await _items.Received(1).MarkDisconnectedAsync(connId, "user", Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }

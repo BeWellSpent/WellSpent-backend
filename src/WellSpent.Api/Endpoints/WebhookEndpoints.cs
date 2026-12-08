@@ -2,10 +2,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Going.Plaid;
 using Going.Plaid.Converters;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application.Abstractions;
-using WellSpent.Application.Plaid.HandlePlaidWebhook;
+using WellSpent.Application.Plaid;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Api.Endpoints;
@@ -25,7 +24,7 @@ public static class WebhookEndpoints
     }
 
     private static async Task<IResult> HandlePlaidWebhookAsync(
-        HttpContext ctx, IPlaidWebhookVerifier verifier, ISender sender, ILogger<WebhookLogCategory> logger, CancellationToken ct)
+        HttpContext ctx, IPlaidWebhookVerifier verifier, PlaidService plaidService, ILogger<WebhookLogCategory> logger, CancellationToken ct)
     {
         var rawBody = await ReadBodyCappedAsync(ctx.Request.Body, MaxBodyBytes, ct);
         if (rawBody is null)
@@ -53,7 +52,7 @@ public static class WebhookEndpoints
         }
 
         // Always 200 regardless of what the command did internally — only a transport-level failure (bad signature, above) should make Plaid retry.
-        await sender.Send(new HandlePlaidWebhookCommand(payload), ct);
+        await plaidService.HandlePlaidWebhook(payload, ct);
         return Results.Ok();
     }
 

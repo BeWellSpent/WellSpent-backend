@@ -2,7 +2,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.Notifications;
-using WellSpent.Application.Notifications.UpsertAlertSubscription;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -15,7 +14,7 @@ public sealed class UpsertAlertSubscriptionCommandHandlerTests
     private readonly INotificationRepository _notifications = Substitute.For<INotificationRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private UpsertAlertSubscriptionCommandHandler CreateHandler() =>
+    private NotificationService CreateHandler() =>
         new(_notifications, _users, new BudgetAccessGuard(_profiles));
 
     private (Guid UserId, Guid ProfileId) SetUpOwner(string plan)
@@ -116,4 +115,13 @@ public sealed class UpsertAlertSubscriptionCommandHandlerTests
         var nonThresholdResult = await CreateHandler().Handle(Command(userId, profileId), CancellationToken.None);
         Assert.Null(nonThresholdResult.ThresholdPct);
     }
+}
+
+// Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.
+internal sealed record UpsertAlertSubscriptionCommand(Guid UserId, Guid BudgetProfileId, string AlertType, string Channel, decimal ThresholdPct, string ThresholdScope, int? CategoryId, bool NotifyAllMembers);
+
+internal static class UpsertAlertSubscriptionCommandExtensions
+{
+    public static Task<AlertSubscriptionDto> Handle(this NotificationService service, UpsertAlertSubscriptionCommand c, CancellationToken ct) =>
+        service.UpsertAlertSubscription(c.UserId, c.BudgetProfileId, c.AlertType, c.Channel, c.ThresholdPct, c.ThresholdScope, c.CategoryId, c.NotifyAllMembers, ct);
 }

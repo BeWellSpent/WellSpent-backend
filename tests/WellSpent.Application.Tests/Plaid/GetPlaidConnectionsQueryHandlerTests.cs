@@ -2,7 +2,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.Plaid;
-using WellSpent.Application.Plaid.GetPlaidConnections;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -16,9 +15,7 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
     private readonly IPlaidItemRepository _items = Substitute.For<IPlaidItemRepository>();
 
-    private GetPlaidConnectionsQueryHandler CreateHandler() => new(
-        new PlaidAccessGuard(_users), new BudgetAccessGuard(_profiles), _items, _users,
-        NullLogger<GetPlaidConnectionsQueryHandler>.Instance);
+    private PlaidService CreateHandler() => new(new PlaidAccessGuard(_users), new BudgetAccessGuard(_profiles), _items, null!, null!, null!, null!, null!, null!, null!, NullLogger<PlaidService>.Instance, _users, null!);
 
     private static User UsUser() => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = "lifetime" };
 
@@ -38,7 +35,7 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
         ]);
         _items.ListUnsyncableForUserAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await CreateHandler().Handle(new GetPlaidConnectionsQuery(caller.Id, profileId), CancellationToken.None);
+        var result = await CreateHandler().GetPlaidConnections(caller.Id, profileId, CancellationToken.None);
 
         Assert.Equal(2, result.Connections.Count);
         Assert.True(result.Connections[0].IsOwner);
@@ -62,7 +59,7 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", caller.Id.ToString())));
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            CreateHandler().Handle(new GetPlaidConnectionsQuery(caller.Id, profileId), CancellationToken.None));
+            CreateHandler().GetPlaidConnections(caller.Id, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -74,7 +71,7 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
         _items.ListByUserIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([Item("active"), Item("disconnected"), Item("error"), Item("disconnected")]);
         _items.ListUnsyncableForUserAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await CreateHandler().Handle(new GetPlaidConnectionsQuery(caller.Id, null), CancellationToken.None);
+        var result = await CreateHandler().GetPlaidConnections(caller.Id, null, CancellationToken.None);
 
         // An errored link still needs its owner's attention; a disconnected one is history, not a connection.
         Assert.Equal(["active", "error"], result.Connections.Select(c => c.Status).ToList());
@@ -96,7 +93,7 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
         ]);
         _items.ListUnsyncableForUserAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await CreateHandler().Handle(new GetPlaidConnectionsQuery(caller.Id, profileId), CancellationToken.None);
+        var result = await CreateHandler().GetPlaidConnections(caller.Id, profileId, CancellationToken.None);
 
         Assert.True(result.Connections[0].PausedForInactivity);
         Assert.Equal(away, result.Connections[0].InactiveSince);
