@@ -3,8 +3,9 @@ name: CI — C# rewrite
 on:
   push:
     branches: [develop]
+  # main too: a Dependabot security PR targets main and needs the required check there.
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
 
 # Build + test only. This repo is now C#-only — the Go backend was fully
 # decommissioned and rewrite/csharp (its old dotnet/-nested layout) is dead;
