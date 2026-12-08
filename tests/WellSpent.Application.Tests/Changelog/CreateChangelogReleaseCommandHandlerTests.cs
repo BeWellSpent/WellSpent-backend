@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Changelog;
-using WellSpent.Application.Changelog.CreateChangelogRelease;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
@@ -14,7 +13,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
 {
     private readonly IChangelogRepository _changelog = Substitute.For<IChangelogRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
-    private CreateChangelogReleaseCommandHandler CreateHandler() => new(_changelog, new SuperuserGuard(_users));
+    private ChangelogService CreateHandler() => new(_changelog, new SuperuserGuard(_users));
 
     private Guid SetUpSuperuser()
     {
@@ -32,8 +31,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         var id = Guid.NewGuid();
         _users.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(new User { Id = id, Email = "x@example.com", IsSuperuser = false });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, OneValidItem()), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, OneValidItem(), CancellationToken.None));
     }
 
     [Fact]
@@ -41,8 +39,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
     {
         var id = SetUpSuperuser();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "android", "1.0.0", null, OneValidItem()), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateChangelogRelease(id, "android", "1.0.0", null, OneValidItem(), CancellationToken.None));
     }
 
     [Fact]
@@ -50,8 +47,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
     {
         var id = SetUpSuperuser();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "  ", null, OneValidItem()), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateChangelogRelease(id, "web", "  ", null, OneValidItem(), CancellationToken.None));
     }
 
     [Fact]
@@ -59,8 +55,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
     {
         var id = SetUpSuperuser();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, []), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, [], CancellationToken.None));
     }
 
     [Fact]
@@ -69,8 +64,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         var id = SetUpSuperuser();
         var items = new List<CreateChangelogItemInput> { new("removed", new() { ["en"] = "x" }) };
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, items), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, items, CancellationToken.None));
     }
 
     [Fact]
@@ -79,8 +73,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         var id = SetUpSuperuser();
         var items = new List<CreateChangelogItemInput> { new("added", new() { ["en"] = "  " }) };
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, items), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, items, CancellationToken.None));
     }
 
     [Fact]
@@ -89,8 +82,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         var id = SetUpSuperuser();
         var items = new List<CreateChangelogItemInput> { new("added", new() { ["es"] = "Agregado" }) };
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, items), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, items, CancellationToken.None));
     }
 
     [Fact]
@@ -99,8 +91,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         var id = SetUpSuperuser();
         var items = new List<CreateChangelogItemInput> { new("added", new() { ["en"] = new string('a', 301) }) };
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, items), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, items, CancellationToken.None));
     }
 
     [Fact]
@@ -109,8 +100,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         var id = SetUpSuperuser();
         var items = new List<CreateChangelogItemInput> { new("added", new() { ["en"] = "ok", ["es"] = new string('a', 301) }) };
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, items), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, items, CancellationToken.None));
     }
 
     [Fact]
@@ -124,7 +114,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         _changelog.CreateReleaseAsync(Arg.Any<ChangelogRelease>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<ChangelogRelease>());
 
-        var result = await CreateHandler().Handle(new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, items), CancellationToken.None);
+        var result = await CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, items, CancellationToken.None);
 
         Assert.Equal("Added", result.Items[0].Summary["en"]);
         Assert.Equal("Agregado", result.Items[0].Summary["es"]);
@@ -143,7 +133,7 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         _changelog.CreateReleaseAsync(Arg.Any<ChangelogRelease>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<ChangelogRelease>());
 
-        var result = await CreateHandler().Handle(new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, items), CancellationToken.None);
+        var result = await CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, items, CancellationToken.None);
 
         Assert.Equal("web", result.Component);
         Assert.Equal(2, result.Items.Count);
@@ -159,7 +149,6 @@ public sealed class CreateChangelogReleaseCommandHandlerTests
         _changelog.CreateReleaseAsync(Arg.Any<ChangelogRelease>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<ChangelogRelease>(new DuplicateException("changelog_release", "version", "web 1.0.0")));
 
-        await Assert.ThrowsAsync<DuplicateException>(() => CreateHandler().Handle(
-            new CreateChangelogReleaseCommand(id, "web", "1.0.0", null, OneValidItem()), CancellationToken.None));
+        await Assert.ThrowsAsync<DuplicateException>(() => CreateHandler().CreateChangelogRelease(id, "web", "1.0.0", null, OneValidItem(), CancellationToken.None));
     }
 }

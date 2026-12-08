@@ -2,7 +2,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using WellSpent.Application.AppAttest;
-using WellSpent.Application.AppAttest.RegisterKey;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -15,9 +14,7 @@ public sealed class RegisterAppAttestKeyCommandHandlerTests
     private readonly TestAppAttestDevice _device = new();
     private readonly IAppAttestRepository _repo = Substitute.For<IAppAttestRepository>();
 
-    private RegisterAppAttestKeyCommandHandler Handler(bool allowDevelopment = false) => new(_repo, new AppAttestVerifier(_device.Root),
-        Options.Create(new AppAttestOptions { AppId = TestAppAttestDevice.AppId, AllowDevelopment = allowDevelopment }),
-        NullLogger<RegisterAppAttestKeyCommandHandler>.Instance);
+    private AppAttestService Handler(bool allowDevelopment = false) => new(_repo, new AppAttestVerifier(_device.Root), Options.Create(new AppAttestOptions { AppId = TestAppAttestDevice.AppId, AllowDevelopment = allowDevelopment }), NullLogger<AppAttestService>.Instance);
 
     private RegisterAppAttestKeyCommand Command(string aaguid = "appattest") =>
         new(_device.KeyId, Convert.ToBase64String(_device.Attest("ch", aaguid: aaguid)), "ch");
@@ -58,4 +55,13 @@ public sealed class RegisterAppAttestKeyCommandHandlerTests
             () => Handler().Handle(Command() with { KeyId = other.KeyId }, CancellationToken.None));
         await _repo.DidNotReceive().SaveKeyAsync(Arg.Any<AppAttestKey>(), Arg.Any<CancellationToken>());
     }
+}
+
+// Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.
+internal sealed record RegisterAppAttestKeyCommand(string KeyId, string Attestation, string Challenge);
+
+internal static class RegisterAppAttestKeyCommandExtensions
+{
+    public static Task Handle(this AppAttestService service, RegisterAppAttestKeyCommand c, CancellationToken ct) =>
+        service.RegisterAppAttestKey(c.KeyId, c.Attestation, c.Challenge, ct);
 }

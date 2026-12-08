@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
-using WellSpent.Application.TransferSuggestions.ResolveTransferSuggestion;
+using WellSpent.Application.TransferSuggestions;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -20,8 +20,8 @@ public class ResolveTransferSuggestionTests
     public ResolveTransferSuggestionTests() =>
         _profiles.GetByIdAsync(_profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = _profileId, UserId = _owner, Name = "B", Cycle = "monthly" });
 
-    private ResolveTransferSuggestionCommandHandler Handler() =>
-        new(new BudgetAccessGuard(_profiles), _suggestions, _transactions, NullLogger<ResolveTransferSuggestionCommandHandler>.Instance);
+    private TransferSuggestionService Handler() =>
+        new(new BudgetAccessGuard(_profiles), _suggestions, _transactions, NullLogger<TransferSuggestionService>.Instance);
 
     private TransferSuggestion Suggestion(string kind, string? direction, params Guid[] rows)
     {
@@ -40,7 +40,7 @@ public class ResolveTransferSuggestionTests
         var a = Guid.NewGuid(); var b = Guid.NewGuid();
         var s = Suggestion(TransferSuggestion.Pair, null, a, b);
 
-        await Handler().Handle(new ResolveTransferSuggestionCommand(_owner, s.Id, TransferSuggestion.MyAccounts), CancellationToken.None);
+        await Handler().ResolveTransferSuggestion(_owner, s.Id, TransferSuggestion.MyAccounts, ct: CancellationToken.None);
 
         await _transactions.Received(1).SetFlowAsync(a, TransactionFlow.OwnTransfer, Arg.Any<CancellationToken>());
         await _transactions.Received(1).SetFlowAsync(b, TransactionFlow.OwnTransfer, Arg.Any<CancellationToken>());
@@ -53,7 +53,7 @@ public class ResolveTransferSuggestionTests
         var keep = Guid.NewGuid(); var skip = Guid.NewGuid();
         var s = Suggestion(TransferSuggestion.Group, "in", keep, skip);
 
-        await Handler().Handle(new ResolveTransferSuggestionCommand(_owner, s.Id, TransferSuggestion.MyAccounts, [skip]), CancellationToken.None);
+        await Handler().ResolveTransferSuggestion(_owner, s.Id, TransferSuggestion.MyAccounts, [skip], CancellationToken.None);
 
         await _transactions.Received(1).SetFlowAsync(keep, TransactionFlow.OwnTransfer, Arg.Any<CancellationToken>());
         await _transactions.DidNotReceive().SetFlowAsync(skip, Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -64,7 +64,7 @@ public class ResolveTransferSuggestionTests
     {
         var s = Suggestion(TransferSuggestion.Pair, null, Guid.NewGuid(), Guid.NewGuid());
 
-        await Handler().Handle(new ResolveTransferSuggestionCommand(_owner, s.Id, TransferSuggestion.Dismiss), CancellationToken.None);
+        await Handler().ResolveTransferSuggestion(_owner, s.Id, TransferSuggestion.Dismiss, ct: CancellationToken.None);
 
         await _transactions.DidNotReceive().SetFlowAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
         await _suggestions.Received(1).MarkResolvedAsync(s.Id, TransferSuggestion.Dismiss, _owner, Arg.Any<CancellationToken>());
@@ -78,7 +78,7 @@ public class ResolveTransferSuggestionTests
         var row = Guid.NewGuid();
         var s = Suggestion(TransferSuggestion.Group, "in", row);
 
-        await Handler().Handle(new ResolveTransferSuggestionCommand(_owner, s.Id, resolution), CancellationToken.None);
+        await Handler().ResolveTransferSuggestion(_owner, s.Id, resolution, ct: CancellationToken.None);
 
         await _transactions.Received(1).SetFlowAsync(row, flow, Arg.Any<CancellationToken>());
     }
@@ -91,7 +91,7 @@ public class ResolveTransferSuggestionTests
     {
         var s = Suggestion(kind, direction, Guid.NewGuid());
 
-        await Assert.ThrowsAsync<AppValidationException>(() => Handler().Handle(new ResolveTransferSuggestionCommand(_owner, s.Id, resolution), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => Handler().ResolveTransferSuggestion(_owner, s.Id, resolution, ct: CancellationToken.None));
         await _transactions.DidNotReceive().SetFlowAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
@@ -101,7 +101,7 @@ public class ResolveTransferSuggestionTests
         var s = Suggestion(TransferSuggestion.Pair, null, Guid.NewGuid(), Guid.NewGuid());
         s.Status = TransferSuggestion.Resolved;
 
-        await Assert.ThrowsAsync<AppValidationException>(() => Handler().Handle(new ResolveTransferSuggestionCommand(_owner, s.Id, TransferSuggestion.MyAccounts), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => Handler().ResolveTransferSuggestion(_owner, s.Id, TransferSuggestion.MyAccounts, ct: CancellationToken.None));
     }
 
     [Fact]
@@ -111,6 +111,6 @@ public class ResolveTransferSuggestionTests
         _profiles.GetPersonByUserIdAsync(_profileId, viewer, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 1, BudgetProfileId = _profileId, UserId = viewer, Role = "viewer" });
         var s = Suggestion(TransferSuggestion.Pair, null, Guid.NewGuid(), Guid.NewGuid());
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => Handler().Handle(new ResolveTransferSuggestionCommand(viewer, s.Id, TransferSuggestion.MyAccounts), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => Handler().ResolveTransferSuggestion(viewer, s.Id, TransferSuggestion.MyAccounts, ct: CancellationToken.None));
     }
 }

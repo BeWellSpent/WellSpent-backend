@@ -4,7 +4,7 @@ using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
-using WellSpent.Application.Invites.SendBudgetInvite;
+using WellSpent.Application.Invites;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -18,10 +18,7 @@ public sealed class SendBudgetInviteCommandHandlerTests
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
     private readonly IEmailSender _emailSender = Substitute.For<IEmailSender>();
 
-    private SendBudgetInviteCommandHandler CreateHandler() => new(
-        _invites, _profiles, new BudgetAccessGuard(_profiles), _emailSender,
-        Options.Create(new AuthOptions { FrontendUrl = "http://localhost:3000" }),
-        NullLogger<SendBudgetInviteCommandHandler>.Instance);
+    private InviteService CreateHandler() => new(_invites, _profiles, null!, NullLogger<InviteService>.Instance, new BudgetAccessGuard(_profiles), _emailSender, Options.Create(new AuthOptions { FrontendUrl = "http://localhost:3000" }));
 
     private (Guid AdminId, Guid ProfileId) SetUpAdminOwner()
     {
@@ -40,8 +37,7 @@ public sealed class SendBudgetInviteCommandHandlerTests
     {
         var (adminId, profileId) = SetUpAdminOwner();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new SendBudgetInviteCommand(adminId, profileId, "x@example.com", role, null), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().SendBudgetInvite(adminId, profileId, "x@example.com", role, null, CancellationToken.None));
     }
 
     [Fact]
@@ -54,8 +50,7 @@ public sealed class SendBudgetInviteCommandHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().Handle(
-            new SendBudgetInviteCommand(viewerId, profileId, "x@example.com", "collaborator", null), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().SendBudgetInvite(viewerId, profileId, "x@example.com", "collaborator", null, CancellationToken.None));
     }
 
     [Fact]
@@ -65,8 +60,7 @@ public sealed class SendBudgetInviteCommandHandlerTests
         _invites.CreateAsync(Arg.Any<BudgetInvite>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<BudgetInvite>());
 
-        var result = await CreateHandler().Handle(
-            new SendBudgetInviteCommand(adminId, profileId, "  New@Example.com  ", "viewer", null), CancellationToken.None);
+        var result = await CreateHandler().SendBudgetInvite(adminId, profileId, "  New@Example.com  ", "viewer", null, CancellationToken.None);
 
         Assert.Equal("new@example.com", result.Email);
         // Mirrors Go's toProtoInvite(inv, "", "") exactly for this RPC.
@@ -82,8 +76,7 @@ public sealed class SendBudgetInviteCommandHandlerTests
         _profiles.GetPersonAsync(42, profileId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", "42")));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => CreateHandler().Handle(
-            new SendBudgetInviteCommand(adminId, profileId, "x@example.com", "viewer", 42), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => CreateHandler().SendBudgetInvite(adminId, profileId, "x@example.com", "viewer", 42, CancellationToken.None));
     }
 
     [Fact]
@@ -95,8 +88,7 @@ public sealed class SendBudgetInviteCommandHandlerTests
         _emailSender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new InvalidOperationException("resend down")));
 
-        var result = await CreateHandler().Handle(
-            new SendBudgetInviteCommand(adminId, profileId, "x@example.com", "viewer", null), CancellationToken.None);
+        var result = await CreateHandler().SendBudgetInvite(adminId, profileId, "x@example.com", "viewer", null, CancellationToken.None);
 
         Assert.Equal("x@example.com", result.Email);
     }

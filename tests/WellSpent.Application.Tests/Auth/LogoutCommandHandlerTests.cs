@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using WellSpent.Application.Auth.Logout;
+using WellSpent.Application.Auth;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using Xunit;
@@ -11,7 +11,7 @@ public sealed class LogoutCommandHandlerTests
 {
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
-    private LogoutCommandHandler CreateHandler() => new(_refreshTokens, NullLogger<LogoutCommandHandler>.Instance);
+    private AuthService CreateHandler() => new(null!, null!, null!, null!, _refreshTokens, null!, NullLogger<AuthService>.Instance, null!, null!, null!, null!, null!, null!);
 
     [Fact]
     public async Task KnownToken_RevokesIt()
@@ -22,9 +22,8 @@ public sealed class LogoutCommandHandlerTests
         };
         _refreshTokens.GetByHashAsync(RefreshTokenGenerator.Hash("raw-token"), Arg.Any<CancellationToken>()).Returns(row);
 
-        var result = await CreateHandler().Handle(new LogoutCommand("raw-token"), CancellationToken.None);
+        await CreateHandler().Logout("raw-token", CancellationToken.None);
 
-        Assert.Equal(MediatR.Unit.Value, result);
         await _refreshTokens.Received(1).RevokeAsync(row.Id, Arg.Any<CancellationToken>());
     }
 
@@ -33,9 +32,8 @@ public sealed class LogoutCommandHandlerTests
     {
         _refreshTokens.GetByHashAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((WellSpent.Domain.Entities.RefreshToken?)null);
 
-        var result = await CreateHandler().Handle(new LogoutCommand("unknown-token"), CancellationToken.None);
+        await CreateHandler().Logout("unknown-token", CancellationToken.None);
 
-        Assert.Equal(MediatR.Unit.Value, result);
         await _refreshTokens.DidNotReceive().RevokeAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 }

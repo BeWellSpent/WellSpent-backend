@@ -1,5 +1,5 @@
 using NSubstitute;
-using WellSpent.Application.Countries.ListCountries;
+using WellSpent.Application.Countries;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using Xunit;
@@ -21,7 +21,7 @@ public sealed class ListCountriesQueryHandlerTests
             new CountryFeature { CountryCode = "US", FeatureName = "before_tax_income", IsEnabled = true },
         ]);
 
-        var result = await new ListCountriesQueryHandler(_countries).Handle(new ListCountriesQuery(), CancellationToken.None);
+        var result = await new CountryService(_countries).ListCountries(CancellationToken.None);
 
         var us = result.Single(c => c.Code == "US");
         Assert.Equal([new("before_tax_income", true)], us.Features);

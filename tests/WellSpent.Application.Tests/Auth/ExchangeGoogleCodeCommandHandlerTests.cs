@@ -2,7 +2,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Auth;
-using WellSpent.Application.Auth.GoogleExchange;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -17,8 +16,8 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     private readonly IJwtService _jwt = Substitute.For<IJwtService>();
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
-    private ExchangeGoogleCodeCommandHandler CreateHandler() =>
-        new(_users, _google, _jwt, _refreshTokens, NullLogger<ExchangeGoogleCodeCommandHandler>.Instance);
+    private AuthService CreateHandler() =>
+        new(_users, null!, null!, _jwt, _refreshTokens, null!, NullLogger<AuthService>.Instance, _google, null!, null!, null!, null!, null!);
 
     private static ExchangeGoogleCodeCommand Command() => new("code", "redirect", "en", "USD", "device-1");
 
@@ -86,4 +85,14 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
         Assert.False(result.IsNewUser);
         await _users.DidNotReceive().CreateOAuthAccountAsync(Arg.Any<OAuthAccount>(), Arg.Any<CancellationToken>());
     }
+}
+
+// Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.
+internal sealed record ExchangeGoogleCodeCommand(string Code, string RedirectUri, // unused — mirrors the Go service method exactly, which receives but never reads it (the redirect URI is fixed at GoogleOAuth construction, not per-call)
+    string Language, string Currency, string DeviceId);
+
+internal static class ExchangeGoogleCodeCommandExtensions
+{
+    public static Task<ExchangeGoogleCodeResult> Handle(this AuthService service, ExchangeGoogleCodeCommand c, CancellationToken ct) =>
+        service.ExchangeGoogleCode(c.Code, c.RedirectUri, c.Language, c.Currency, c.DeviceId, ct);
 }

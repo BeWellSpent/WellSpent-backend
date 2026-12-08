@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using WellSpent.Application.Invites.GetBudgetInvite;
+using WellSpent.Application.Invites;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -13,8 +13,8 @@ public sealed class GetBudgetInviteQueryHandlerTests
     private readonly IInviteRepository _invites = Substitute.For<IInviteRepository>();
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
-    private GetBudgetInviteQueryHandler CreateHandler() =>
-        new(_invites, _profiles, _users, NullLogger<GetBudgetInviteQueryHandler>.Instance);
+    private InviteService CreateHandler() =>
+        new(_invites, _profiles, _users, NullLogger<InviteService>.Instance, null!, null!, null!);
 
     private BudgetInvite PendingInvite(Guid token, Guid profileId, Guid inviterId, DateTime expiresAt) => new()
     {
@@ -31,7 +31,7 @@ public sealed class GetBudgetInviteQueryHandlerTests
         _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new GetBudgetInviteQuery(token), CancellationToken.None));
+            () => CreateHandler().GetBudgetInvite(token, CancellationToken.None));
     }
 
     [Fact]
@@ -43,7 +43,7 @@ public sealed class GetBudgetInviteQueryHandlerTests
         _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new GetBudgetInviteQuery(token), CancellationToken.None));
+            () => CreateHandler().GetBudgetInvite(token, CancellationToken.None));
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public sealed class GetBudgetInviteQueryHandlerTests
         _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new GetBudgetInviteQuery(token), CancellationToken.None));
+            () => CreateHandler().GetBudgetInvite(token, CancellationToken.None));
 
         await _invites.Received(1).UpdateStatusAsync(invite.Id, "expired", Arg.Any<CancellationToken>());
     }
@@ -72,7 +72,7 @@ public sealed class GetBudgetInviteQueryHandlerTests
         _users.GetByIdAsync(inviterId, Arg.Any<CancellationToken>())
             .Returns(new User { Id = inviterId, Email = "inviter@example.com", FirstName = "Ada", LastName = "Lovelace" });
 
-        var result = await CreateHandler().Handle(new GetBudgetInviteQuery(token), CancellationToken.None);
+        var result = await CreateHandler().GetBudgetInvite(token, CancellationToken.None);
 
         Assert.Equal("Family Budget", result.BudgetName);
         Assert.Equal("Ada Lovelace", result.InviterName);
@@ -91,7 +91,7 @@ public sealed class GetBudgetInviteQueryHandlerTests
         _users.GetByIdAsync(inviterId, Arg.Any<CancellationToken>())
             .Returns(new User { Id = inviterId, Email = "inviter@example.com", FirstName = "Ada", LastName = null });
 
-        var result = await CreateHandler().Handle(new GetBudgetInviteQuery(token), CancellationToken.None);
+        var result = await CreateHandler().GetBudgetInvite(token, CancellationToken.None);
 
         // Postgres NULL-propagation-through-concatenation semantics: a single
         // missing name part falls back to the email entirely here, unlike

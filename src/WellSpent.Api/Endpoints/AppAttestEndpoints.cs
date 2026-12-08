@@ -1,6 +1,4 @@
-using MediatR;
-using WellSpent.Application.AppAttest.CreateChallenge;
-using WellSpent.Application.AppAttest.RegisterKey;
+using WellSpent.Application.AppAttest;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -11,15 +9,15 @@ public static class AppAttestEndpoints
     {
         var group = app.MapGroup("/rest/v1/app-attest").WithTags("auth");
 
-        group.MapPost("/challenge", async (ISender sender, CancellationToken ct) =>
+        group.MapPost("/challenge", async (AppAttestService appAttestService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new CreateAppAttestChallengeCommand(), ct);
+            var result = await appAttestService.CreateAppAttestChallenge(ct);
             return Results.Ok(new { challenge = result.Challenge, expiresAt = result.ExpiresAt });
         });
 
-        group.MapPost("/keys", async (AppAttestKeyRequestBody body, ISender sender, CancellationToken ct) =>
+        group.MapPost("/keys", async (AppAttestKeyRequestBody body, AppAttestService appAttestService, CancellationToken ct) =>
         {
-            await sender.Send(new RegisterAppAttestKeyCommand(body.KeyId, body.Attestation, body.Challenge), ct);
+            await appAttestService.RegisterAppAttestKey(body.KeyId, body.Attestation, body.Challenge, ct);
             return Results.NoContent();
         });
     }

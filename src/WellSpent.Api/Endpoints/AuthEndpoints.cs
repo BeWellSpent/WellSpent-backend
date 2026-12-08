@@ -1,14 +1,5 @@
-using MediatR;
 using WellSpent.Application.AppAttest;
-using WellSpent.Application.Auth.AppleSignIn;
-using WellSpent.Application.Auth.GoogleAuthUrl;
-using WellSpent.Application.Auth.GoogleExchange;
-using WellSpent.Application.Auth.Login;
-using WellSpent.Application.Auth.Logout;
-using WellSpent.Application.Auth.RefreshToken;
-using WellSpent.Application.Auth.Register;
-using WellSpent.Application.Auth.ResendVerificationEmail;
-using WellSpent.Application.Auth.VerifyEmail;
+using WellSpent.Application.Auth;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -18,63 +9,58 @@ public static class AuthEndpoints
     {
         var group = app.MapGroup("/rest/v1/auth").WithTags("auth");
 
-        group.MapPost("/register", async (RegisterRequestBody body, HttpContext http, ISender sender, CancellationToken ct) =>
+        group.MapPost("/register", async (RegisterRequestBody body, HttpContext http, AuthService authService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new RegisterCommand(
-                body.Email, body.Password, body.FirstName, body.LastName,
-                body.CountryCode, body.StateCode, body.Language, body.Currency, body.CaptchaToken, body.DeviceId,
-                ClientIp(http), body.AppAttest, body.AppAttestUnavailable), ct);
+            var result = await authService.Register(body.Email, body.Password, body.FirstName, body.LastName, body.CountryCode, body.StateCode, body.Language, body.Currency, body.CaptchaToken, body.DeviceId, ClientIp(http), body.AppAttest, body.AppAttestUnavailable, ct);
             return Results.Ok(new TokenResponse(result.AccessToken, "bearer", result.ExpiresIn, result.RefreshToken));
         });
 
-        group.MapPost("/login", async (LoginRequestBody body, HttpContext http, ISender sender, CancellationToken ct) =>
+        group.MapPost("/login", async (LoginRequestBody body, HttpContext http, AuthService authService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new LoginCommand(
-                body.Email, body.Password, body.RememberMe, body.DeviceId, ClientIp(http), body.AppAttest, body.AppAttestUnavailable), ct);
+            var result = await authService.Login(body.Email, body.Password, body.RememberMe, body.DeviceId, ClientIp(http), body.AppAttest, body.AppAttestUnavailable, ct);
             return Results.Ok(new LoginResponse(result.AccessToken, "bearer", result.ExpiresIn, result.Language, result.Currency, result.RefreshToken));
         });
 
         // No bearer token required — the refresh token itself is proof of which session is being closed.
-        group.MapPost("/logout", async (LogoutRequestBody body, ISender sender, CancellationToken ct) =>
+        group.MapPost("/logout", async (LogoutRequestBody body, AuthService authService, CancellationToken ct) =>
         {
-            await sender.Send(new LogoutCommand(body.RefreshToken), ct);
+            await authService.Logout(body.RefreshToken, ct);
             return Results.Ok();
         });
 
-        group.MapPost("/refresh-token", async (RefreshTokenRequestBody body, ISender sender, CancellationToken ct) =>
+        group.MapPost("/refresh-token", async (RefreshTokenRequestBody body, AuthService authService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new RefreshTokenCommand(body.RefreshToken, body.DeviceId), ct);
+            var result = await authService.RefreshToken(body.RefreshToken, body.DeviceId, ct);
             return Results.Ok(result);
         });
 
-        group.MapGet("/google/url", async (string state, ISender sender, CancellationToken ct) =>
+        group.MapGet("/google/url", async (string state, AuthService authService, CancellationToken ct) =>
         {
-            var url = await sender.Send(new GetGoogleAuthUrlQuery(state), ct);
+            var url = await authService.GetGoogleAuthUrl(state, ct);
             return Results.Ok(new { url });
         });
 
-        group.MapPost("/google/exchange", async (GoogleExchangeRequestBody body, ISender sender, CancellationToken ct) =>
+        group.MapPost("/google/exchange", async (GoogleExchangeRequestBody body, AuthService authService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new ExchangeGoogleCodeCommand(body.Code, body.RedirectUri, body.Language, body.Currency, body.DeviceId), ct);
+            var result = await authService.ExchangeGoogleCode(body.Code, body.RedirectUri, body.Language, body.Currency, body.DeviceId, ct);
             return Results.Ok(new OAuthSignInResponse(result.AccessToken, result.ExpiresIn, result.IsNewUser, result.Language, result.Currency, result.RefreshToken));
         });
 
-        group.MapPost("/apple/sign-in", async (AppleSignInRequestBody body, ISender sender, CancellationToken ct) =>
+        group.MapPost("/apple/sign-in", async (AppleSignInRequestBody body, AuthService authService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new SignInWithAppleCommand(
-                body.IdentityToken, body.AuthorizationCode, body.FirstName, body.LastName, body.Language, body.Currency, body.DeviceId), ct);
+            var result = await authService.SignInWithApple(body.IdentityToken, body.AuthorizationCode, body.FirstName, body.LastName, body.Language, body.Currency, body.DeviceId, ct);
             return Results.Ok(new OAuthSignInResponse(result.AccessToken, result.ExpiresIn, result.IsNewUser, result.Language, result.Currency, result.SessionRefreshToken));
         });
 
-        group.MapPost("/verify-email", async (VerifyEmailRequestBody body, ISender sender, CancellationToken ct) =>
+        group.MapPost("/verify-email", async (VerifyEmailRequestBody body, AuthService authService, CancellationToken ct) =>
         {
-            await sender.Send(new VerifyEmailCommand(body.Token), ct);
+            await authService.VerifyEmail(body.Token, ct);
             return Results.Ok(new { success = true });
         });
 
-        group.MapPost("/resend-verification-email", async (ResendVerificationEmailRequestBody body, HttpContext http, ISender sender, CancellationToken ct) =>
+        group.MapPost("/resend-verification-email", async (ResendVerificationEmailRequestBody body, HttpContext http, AuthService authService, CancellationToken ct) =>
         {
-            await sender.Send(new ResendVerificationEmailCommand(body.Email, ClientIp(http)), ct);
+            await authService.ResendVerificationEmail(body.Email, ClientIp(http), ct);
             return Results.Ok();
         });
     }

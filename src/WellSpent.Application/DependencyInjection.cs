@@ -12,6 +12,18 @@ public static class DependencyInjection
 
         services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(thisAssembly));
 
+        services.AddScoped<Countries.CountryService>();
+        services.AddScoped<AppAttest.AppAttestService>();
+        services.AddScoped<Changelog.ChangelogService>();
+        services.AddScoped<Status.StatusBannerService>();
+        services.AddScoped<Categories.CategoryService>();
+        services.AddScoped<PaymentMethods.PaymentMethodService>();
+        services.AddScoped<ExpenseAllocations.ExpenseAllocationService>();
+        services.AddScoped<ExpenseSummary.ExpenseSummaryService>();
+        services.AddScoped<Reports.ReportService>();
+        services.AddScoped<Invites.InviteService>();
+        services.AddScoped<Users.UserService>();
+        services.AddScoped<Auth.AuthService>();
         services.AddScoped<Common.VerificationMailer>();
         services.AddSingleton(_ => new AppAttest.AppAttestVerifier(AppAttest.AppAttestVerifier.LoadAppleRoot()));
         services.AddScoped<AppAttest.AppAttestGate>();

@@ -1,5 +1,4 @@
-using MediatR;
-using WellSpent.Application.Countries.ListCountries;
+using WellSpent.Application.Countries;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -9,9 +8,9 @@ public static class CountryEndpoints
     {
         // Public, global, rarely-changing — three rows that change roughly
         // never. Same path/shape as the existing Go REST endpoint.
-        app.MapGet("/rest/v1/countries", async (ISender sender, CancellationToken ct) =>
+        app.MapGet("/rest/v1/countries", async (CountryService countryService, CancellationToken ct) =>
         {
-            var countries = await sender.Send(new ListCountriesQuery(), ct);
+            var countries = await countryService.ListCountries(ct);
             return Results.Ok(new { countries });
         }).WithTags("reference");
     }

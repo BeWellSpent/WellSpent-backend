@@ -1,8 +1,6 @@
 using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.Reports;
-using WellSpent.Application.Reports.GetCategoryTrends;
-using WellSpent.Application.Reports.GetPlanScorecard;
 using Microsoft.Extensions.Logging.Abstractions;
 using WellSpent.Application.FixedExpenses.GetFixedExpenseProjection;
 using WellSpent.Domain.Abstractions;
@@ -87,8 +85,8 @@ public sealed class ReportQueryTests
         new() { Id = Guid.NewGuid(), CategoryId = category, Amount = amount, PlannedAmount = amount, TransactionTypeId = 2, PaymentMethodId = card };
 
     private GetFixedExpenseProjectionQueryHandler Projection => new(new BudgetAccessGuard(_profiles), _fixedExpenses, _profiles, _users, NullLogger<GetFixedExpenseProjectionQueryHandler>.Instance);
-    private GetPlanScorecardQueryHandler Scorecard => new(new BudgetAccessGuard(_profiles), _profiles, _transactions, _allocations, _fixedExpenses, _users, _plans, NullLogger<GetPlanScorecardQueryHandler>.Instance);
-    private GetCategoryTrendsQueryHandler Trends => new(new BudgetAccessGuard(_profiles), _profiles, _transactions, _allocations, _fixedExpenses, _users);
+    private ReportService Scorecard => new(new BudgetAccessGuard(_profiles), _profiles, _transactions, _allocations, _fixedExpenses, _users, _plans, NullLogger<ReportService>.Instance);
+    private ReportService Trends => new(new BudgetAccessGuard(_profiles), _profiles, _transactions, _allocations, _fixedExpenses, _users, _plans, NullLogger<ReportService>.Instance);
 
     [Fact]
     public async Task Projection_Pro_GroupsEndingPlansByMonth_AndSkipsOpenEndedBills()
@@ -141,7 +139,7 @@ public sealed class ReportQueryTests
         Bills(Started(1), Spent(GroceriesId, 880m, _myCard), Spent(RentId, 5m, _samCard));
         Bills(Started(0), Spent(GroceriesId, 40m, _myCard)); // a period only just under way
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 5, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 5, null, CancellationToken.None);
 
         Assert.Equal(5, report.Periods.Count);
         Assert.True(report.Periods[^1].InProgress);
@@ -163,7 +161,7 @@ public sealed class ReportQueryTests
         Bills(Started(1), Spent(GroceriesId, 100m, _myCard));
         Bills(Started(0), Spent(GroceriesId, 300m, _myCard));
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 6, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 6, null, CancellationToken.None);
 
         Assert.Equal([true, true, false, false, false, false], report.Periods.Select(p => p.Locked));
         Assert.All(report.Periods.Where(p => p.Locked), p => Assert.Empty(p.Categories));
@@ -175,7 +173,7 @@ public sealed class ReportQueryTests
     {
         Bills(Started(0), Spent(GroceriesId, 50m, _myCard), Spent(GroceriesId, 70m, _samCard));
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, Sam), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 1, Sam, CancellationToken.None);
 
         var current = Assert.Single(report.Periods);
         Assert.Equal(70m, current.Total!.Value.ToDecimal());
@@ -191,7 +189,7 @@ public sealed class ReportQueryTests
         Bills(Started(1), Spent(GroceriesId, 1000m, _myCard), Received(3000m, _myCard), Received(1000m, _samCard)); // left 3000
         Bills(Started(0), Spent(GroceriesId, 500m, _myCard));  // in progress, planned income: left 3500
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 3, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 3, null, CancellationToken.None);
 
         Assert.Equal([-500m, 3000m, 3500m], report.Periods.Select(p => p.LeftAfterBills!.Value.ToDecimal()));
         Assert.All(report.Periods, p => Assert.Null(p.CheckingBalance));
@@ -203,7 +201,7 @@ public sealed class ReportQueryTests
         Bills(Started(1), Spent(GroceriesId, 55m, _samCard)); // ended: nothing was received, so Sam is 55 short, not 945 ahead
         Bills(Started(0), Spent(GroceriesId, 55m, _samCard)); // in progress: planned 1000 less 55
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 2, Sam), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 2, Sam, CancellationToken.None);
 
         Assert.Equal([-55m, 945m], report.Periods.Select(p => p.LeftAfterBills!.Value.ToDecimal()));
     }
@@ -214,7 +212,7 @@ public sealed class ReportQueryTests
         SetPlan("free");
         Bills(Started(0), Spent(GroceriesId, 70m, _myCard), Spent(GroceriesId, 70m, _samCard));
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 6, Sam), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 6, Sam, CancellationToken.None);
 
         Assert.All(report.Periods.Where(p => p.Locked), p => Assert.Null(p.LeftAfterBills));
         Assert.Equal(930m, report.Periods[^1].LeftAfterBills!.Value.ToDecimal()); // Sam's 1000 less 70
@@ -240,7 +238,7 @@ public sealed class ReportQueryTests
         Bills(Started(0), Spent(GroceriesId, 200m, _myCard));          // current period: +200
         Bills(Started(1), Payment(-600m, _myCard));                    // before it: -600
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 3, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 3, null, CancellationToken.None);
 
         var current = report.Periods[^1];
         Assert.Equal(1000m, current.CardsOwed!.Value.ToDecimal());
@@ -254,7 +252,7 @@ public sealed class ReportQueryTests
         Cards(Credit(_myCard, Me, 500m, "manual"));
         Bills(Started(0), Spent(GroceriesId, 200m, _myCard));
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 1, null, CancellationToken.None);
 
         var current = report.Periods[^1];
         Assert.Null(current.CardsOwed);
@@ -269,7 +267,7 @@ public sealed class ReportQueryTests
         Bills(Started(1), Spent(GroceriesId, 300m, _myCard), Payment(-100m, _myCard));
         Bills(Started(0), Spent(GroceriesId, 50m, _myCard));
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 2, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 2, null, CancellationToken.None);
 
         Assert.Equal([700m, 750m], report.Periods.Select(p => p.CardsOwed!.Value.ToDecimal()));
     }
@@ -279,7 +277,7 @@ public sealed class ReportQueryTests
     {
         Cards(Credit(_myCard, Me, null, null));
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 1, null, CancellationToken.None);
 
         Assert.Null(report.Periods[^1].CardsOwed);
         Assert.Equal(CardBalances.SetBalance, Assert.Single(report.Periods[^1].Cards!).Status);
@@ -291,7 +289,7 @@ public sealed class ReportQueryTests
         Cards(Credit(_myCard, Me, 0m, "plaid"));
         Bills(Started(0), Spent(GroceriesId, 300m, _myCard), Payment(-428.081m, _myCard)); // 128.081 was on the card before any period
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 1, null, CancellationToken.None);
 
         var current = report.Periods[^1];
         Assert.Equal(128.081m, current.PaidBeforeTracking!.Value.ToDecimal());
@@ -306,7 +304,7 @@ public sealed class ReportQueryTests
         Bills(Started(1), Spent(GroceriesId, 128.081m, _myCard));
         Bills(Started(0), Payment(-128.081m, _myCard));
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 2, Me), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 2, Me, CancellationToken.None);
 
         var ended = report.Periods[^2];
         Assert.Equal(1000m, ended.CheckingBalance!.Value.ToDecimal());
@@ -319,7 +317,7 @@ public sealed class ReportQueryTests
     {
         Cards(Credit(_myCard, Me, null, null));
 
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 1, null, CancellationToken.None);
 
         Assert.Null(report.Periods[^1].CheckingBalance);
         Assert.Null(report.Periods[^1].PaidToEarlierMonths);
@@ -341,7 +339,7 @@ public sealed class ReportQueryTests
         Saved(Started(1), GroceriesId, 900m); Bills(Started(1), Spent(GroceriesId, 450m, _myCard)); // within
         Bills(Started(0), Spent(GroceriesId, 100m, _myCard));
 
-        var report = await Scorecard.Handle(new GetPlanScorecardQuery(_userId, _profileId, 4, null), CancellationToken.None);
+        var report = await Scorecard.GetPlanScorecard(_userId, _profileId, 4, null, CancellationToken.None);
 
         var (noPlan, over, within, now) = (report.Periods[0], report.Periods[1], report.Periods[2], report.Periods[3]);
         Assert.False(noPlan.PlanRecorded);
@@ -365,7 +363,7 @@ public sealed class ReportQueryTests
         Saved(Started(1), GroceriesId, 600m); Saved(Started(1), GroceriesId, 100m, Sam);
         Bills(Started(1), Spent(GroceriesId, 150m, _samCard), Spent(GroceriesId, 50m, _myCard));
 
-        var report = await Scorecard.Handle(new GetPlanScorecardQuery(_userId, _profileId, 2, Sam), CancellationToken.None);
+        var report = await Scorecard.GetPlanScorecard(_userId, _profileId, 2, Sam, CancellationToken.None);
 
         var closed = report.Periods[0];
         Assert.Equal((100m, 150m), (closed.PlannedSpending!.Value.ToDecimal(), closed.ActualSpending!.Value.ToDecimal()));
@@ -378,7 +376,7 @@ public sealed class ReportQueryTests
         SetPlan("free");
         _plans.ListAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>()).Returns(_savedPlans);
 
-        var report = await Scorecard.Handle(new GetPlanScorecardQuery(_userId, _profileId, 6, null), CancellationToken.None);
+        var report = await Scorecard.GetPlanScorecard(_userId, _profileId, 6, null, CancellationToken.None);
 
         Assert.Equal([true, true, false, false, false, false], report.Periods.Select(p => p.Locked));
         Assert.All(report.Periods.Where(p => p.Locked), p => Assert.Null(p.ActualSpending));
@@ -392,8 +390,8 @@ public sealed class ReportQueryTests
             new Transaction { Id = Guid.NewGuid(), CategoryId = GroceriesId, Amount = -12m, TransactionTypeId = 2, PaymentMethodId = _myCard, Flow = TransactionFlow.Transfer },
             Spent(GroceriesId, 70m, _samCard));
 
-        var everyone = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
-        var sam = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, Sam), CancellationToken.None);
+        var everyone = await Trends.GetCategoryTrends(_userId, _profileId, 1, null, CancellationToken.None);
+        var sam = await Trends.GetCategoryTrends(_userId, _profileId, 1, Sam, CancellationToken.None);
 
         var flows = Assert.Single(everyone.Periods).Flows!;
         Assert.Equal(120m, flows.Spent.ToDecimal()); // Spent() rows carry no flow: unsaved, read as spend
@@ -405,7 +403,7 @@ public sealed class ReportQueryTests
     public async Task Trends_LockedPeriods_HaveNoFlowTotals()
     {
         SetPlan("free");
-        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 6, null), CancellationToken.None);
+        var report = await Trends.GetCategoryTrends(_userId, _profileId, 6, null, CancellationToken.None);
         Assert.All(report.Periods.Where(p => p.Locked), p => Assert.Null(p.Flows));
     }
 }

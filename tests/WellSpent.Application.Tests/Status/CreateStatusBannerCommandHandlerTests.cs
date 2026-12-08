@@ -2,7 +2,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.Status;
-using WellSpent.Application.Status.CreateStatusBanner;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -16,7 +15,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private static Dictionary<string, string> Msg(string en) => new() { ["en"] = en };
 
-    private CreateStatusBannerCommandHandler CreateHandler() => new(_banners, new SuperuserGuard(_users));
+    private StatusBannerService CreateHandler() => new(_banners, new SuperuserGuard(_users));
 
     private Guid SetUpSuperuser()
     {
@@ -34,8 +33,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
         var id = Guid.NewGuid();
         SetUpNonSuperuser(id);
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", Msg("Hello"), null, DateTime.UtcNow.AddHours(1)), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().CreateStatusBanner(id, "info", Msg("Hello"), null, DateTime.UtcNow.AddHours(1), CancellationToken.None));
     }
 
     [Fact]
@@ -46,8 +44,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
             .Returns(ci => ci.Arg<StatusBanner>());
 
         var before = DateTime.UtcNow;
-        var result = await CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "INFO", Msg("Hello"), null, DateTime.UtcNow.AddHours(1)), CancellationToken.None);
+        var result = await CreateHandler().CreateStatusBanner(id, "INFO", Msg("Hello"), null, DateTime.UtcNow.AddHours(1), CancellationToken.None);
 
         Assert.True(result.StartsAt >= before);
         Assert.Equal("info", result.Severity);
@@ -60,8 +57,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
     {
         var id = SetUpSuperuser();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, severity, Msg("Hello"), null, DateTime.UtcNow.AddHours(1)), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateStatusBanner(id, severity, Msg("Hello"), null, DateTime.UtcNow.AddHours(1), CancellationToken.None));
     }
 
     [Fact]
@@ -69,8 +65,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
     {
         var id = SetUpSuperuser();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", Msg("   "), null, DateTime.UtcNow.AddHours(1)), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateStatusBanner(id, "info", Msg("   "), null, DateTime.UtcNow.AddHours(1), CancellationToken.None));
     }
 
     [Fact]
@@ -79,8 +74,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
         var id = SetUpSuperuser();
         var message = new Dictionary<string, string> { ["es"] = "Hola" };
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", message, null, DateTime.UtcNow.AddHours(1)), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateStatusBanner(id, "info", message, null, DateTime.UtcNow.AddHours(1), CancellationToken.None));
     }
 
     [Fact]
@@ -89,8 +83,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
         var id = SetUpSuperuser();
         var tooLong = new string('a', 301);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", Msg(tooLong), null, DateTime.UtcNow.AddHours(1)), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateStatusBanner(id, "info", Msg(tooLong), null, DateTime.UtcNow.AddHours(1), CancellationToken.None));
     }
 
     [Fact]
@@ -100,8 +93,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
         var tooLong = new string('a', 301);
         var message = new Dictionary<string, string> { ["en"] = "Hello", ["es"] = tooLong };
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", message, null, DateTime.UtcNow.AddHours(1)), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateStatusBanner(id, "info", message, null, DateTime.UtcNow.AddHours(1), CancellationToken.None));
     }
 
     [Fact]
@@ -112,8 +104,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
         _banners.CreateAsync(Arg.Any<StatusBanner>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<StatusBanner>());
 
-        var result = await CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", message, null, DateTime.UtcNow.AddHours(1)), CancellationToken.None);
+        var result = await CreateHandler().CreateStatusBanner(id, "info", message, null, DateTime.UtcNow.AddHours(1), CancellationToken.None);
 
         Assert.Equal("Hello", result.Message["en"]);
         Assert.Equal("Hola", result.Message["es"]);
@@ -125,8 +116,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
     {
         var id = SetUpSuperuser();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", Msg("Hello"), null, default), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateStatusBanner(id, "info", Msg("Hello"), null, default, CancellationToken.None));
     }
 
     [Fact]
@@ -136,8 +126,7 @@ public sealed class CreateStatusBannerCommandHandlerTests
         var starts = DateTime.UtcNow.AddHours(2);
         var ends = DateTime.UtcNow.AddHours(1);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", Msg("Hello"), starts, ends), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateStatusBanner(id, "info", Msg("Hello"), starts, ends, CancellationToken.None));
     }
 
     [Fact]
@@ -145,7 +134,6 @@ public sealed class CreateStatusBannerCommandHandlerTests
     {
         var id = SetUpSuperuser();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateStatusBannerCommand(id, "info", Msg("Hello"), DateTime.UtcNow.AddDays(-2), DateTime.UtcNow.AddDays(-1)), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateStatusBanner(id, "info", Msg("Hello"), DateTime.UtcNow.AddDays(-2), DateTime.UtcNow.AddDays(-1), CancellationToken.None));
     }
 }

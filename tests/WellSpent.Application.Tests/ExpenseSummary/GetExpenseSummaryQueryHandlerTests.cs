@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
-using WellSpent.Application.ExpenseSummary.GetExpenseSummary;
+using WellSpent.Application.ExpenseSummary;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -30,8 +30,8 @@ public sealed class GetExpenseSummaryQueryHandlerTests
         _transactions.ListTransactionsAsync(Arg.Any<Guid>(), null, null, null, Arg.Any<CancellationToken>()).Returns([]);
     }
 
-    private GetExpenseSummaryQueryHandler CreateHandler() =>
-        new(Access, _profiles, _transactions, _allocations, _fixedExpenses, NullLogger<GetExpenseSummaryQueryHandler>.Instance);
+    private ExpenseSummaryService CreateHandler() =>
+        new(Access, _profiles, _transactions, _allocations, _fixedExpenses, NullLogger<ExpenseSummaryService>.Instance);
 
     [Fact]
     public async Task ForbiddenWhenNotMember()
@@ -48,7 +48,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", callerId.ToString())));
 
         await Assert.ThrowsAsync<NotFoundException>(() => CreateHandler()
-            .Handle(new GetExpenseSummaryQuery(callerId, periodId, false), CancellationToken.None));
+            .GetExpenseSummary(callerId, periodId, false, ct: CancellationToken.None));
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
             new Transaction { Id = Guid.NewGuid(), CategoryId = catId, Amount = 15.00m, PlannedAmount = 15.00m, TransactionTypeId = 2 },
         ]);
 
-        var resp = await CreateHandler().Handle(new GetExpenseSummaryQuery(userId, periodId, false), CancellationToken.None);
+        var resp = await CreateHandler().GetExpenseSummary(userId, periodId, false, ct: CancellationToken.None);
 
         var cat = Assert.Single(resp.OverviewCategories);
         Assert.Equal(catId, cat.CategoryId);
@@ -106,7 +106,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
             new Transaction { Id = Guid.NewGuid(), CategoryId = paymentCatId, PaymentMethodId = cardId, Amount = -518.52m, PlannedAmount = -518.52m, TransactionTypeId = 2, Flow = TransactionFlow.Payment },
         ]);
 
-        var resp = await CreateHandler().Handle(new GetExpenseSummaryQuery(userId, periodId, false), CancellationToken.None);
+        var resp = await CreateHandler().GetExpenseSummary(userId, periodId, false, ct: CancellationToken.None);
 
         Assert.Equal(1477.86m, resp.TotalActual.ToDecimal());
         Assert.Equal(1477.86m, resp.VariableActualTotal.ToDecimal());
@@ -154,7 +154,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
             new Transaction { Id = Guid.NewGuid(), CategoryId = catId, Amount = 10.00m, PlannedAmount = 10.00m, TransactionTypeId = 2 },
         ]);
 
-        var resp = await CreateHandler().Handle(new GetExpenseSummaryQuery(userId, periodId, true), CancellationToken.None);
+        var resp = await CreateHandler().GetExpenseSummary(userId, periodId, true, ct: CancellationToken.None);
 
         Assert.Equal(550.00m, resp.IncomeFromSources.ToDecimal());
         Assert.Equal(550.00m, resp.IncomeFromEntries.ToDecimal());
@@ -194,7 +194,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
             new Transaction { Id = Guid.NewGuid(), CategoryId = catId, PaymentMethodId = spousePmId, Amount = 40.00m, PlannedAmount = 40.00m, TransactionTypeId = 2 },
         ]);
 
-        var resp = await CreateHandler().Handle(new GetExpenseSummaryQuery(userId, periodId, false), CancellationToken.None);
+        var resp = await CreateHandler().GetExpenseSummary(userId, periodId, false, ct: CancellationToken.None);
 
         Assert.Equal(100.00m, resp.TotalActual.ToDecimal());
     }
@@ -218,7 +218,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
             new Transaction { Id = Guid.NewGuid(), CategoryId = incomeCatId, Amount = -300.00m, PlannedAmount = -300.00m, TransactionTypeId = 2, Flow = TransactionFlow.Income, IsExcluded = true },
         ]);
 
-        var resp = await CreateHandler().Handle(new GetExpenseSummaryQuery(userId, periodId, false), CancellationToken.None);
+        var resp = await CreateHandler().GetExpenseSummary(userId, periodId, false, ct: CancellationToken.None);
 
         Assert.Equal(2000.00m, resp.ActualIncomeTotal.ToDecimal());
     }
@@ -253,7 +253,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
             new Transaction { Id = Guid.NewGuid(), CategoryId = incomeCatId, Amount = -20.00m, PlannedAmount = -20.00m, TransactionTypeId = 2, Flow = TransactionFlow.Income },
         ]);
 
-        var resp = await CreateHandler().Handle(new GetExpenseSummaryQuery(userId, periodId, true), CancellationToken.None);
+        var resp = await CreateHandler().GetExpenseSummary(userId, periodId, true, ct: CancellationToken.None);
 
         // Spouse's income is scoped out; mine + unattributed remain.
         Assert.Equal(1020.00m, resp.ActualIncomeTotal.ToDecimal());
@@ -277,7 +277,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
             new IncomeSource { Id = 2, BudgetProfileId = profileId, Name = "Current schedule", DefaultAmount = 600.00m, EffectiveFrom = new DateOnly(2026, 2, 1) },
         ]);
 
-        var resp = await CreateHandler().Handle(new GetExpenseSummaryQuery(userId, periodId, false), CancellationToken.None);
+        var resp = await CreateHandler().GetExpenseSummary(userId, periodId, false, ct: CancellationToken.None);
 
         // Only the current (EffectiveTo == null) row counts — the superseded one must not double it up.
         Assert.Equal(600.00m, resp.IncomeFromSources.ToDecimal());
@@ -292,7 +292,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     /// paycheck landed, 1000 went from checking to the card and 700 more was charged. The bank now reports checking
     /// 2000 and the card <paramref name="cardOwedNow"/>.
     /// </summary>
-    private (GetExpenseSummaryQueryHandler Handler, Guid Last, Guid Current, Guid UserId) CashBudget(decimal cardOwedNow = 500m, bool withChecking = true)
+    private (ExpenseSummaryService Handler, Guid Last, Guid Current, Guid UserId) CashBudget(decimal cardOwedNow = 500m, bool withChecking = true)
     {
         var profileId = Guid.NewGuid();
         var userId = Guid.NewGuid();
@@ -335,7 +335,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     {
         var (handler, _, current, userId) = CashBudget();
 
-        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, current, false), CancellationToken.None)).People);
+        var me = Assert.Single((await handler.GetExpenseSummary(userId, current, false, ct: CancellationToken.None)).People);
 
         Assert.Null(me.CheckingBalance);
         await _transactions.DidNotReceive().ListBalanceRowsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
@@ -346,7 +346,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     {
         var (handler, _, current, userId) = CashBudget();
 
-        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, current, false, IncludeCash: true), CancellationToken.None)).People);
+        var me = Assert.Single((await handler.GetExpenseSummary(userId, current, false, includeCash: true, CancellationToken.None)).People);
 
         Assert.Equal(2000m, me.CheckingBalance!.Value.ToDecimal());
         Assert.Equal(2000m, me.CheckingChange!.Value.ToDecimal());   // 0 before payday: +3000 paid, -1000 to the card
@@ -361,7 +361,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     {
         var (handler, last, _, userId) = CashBudget();
 
-        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, last, false, IncludeCash: true), CancellationToken.None)).People);
+        var me = Assert.Single((await handler.GetExpenseSummary(userId, last, false, includeCash: true, CancellationToken.None)).People);
 
         Assert.Equal(0m, me.CheckingBalance!.Value.ToDecimal());
         Assert.Equal(800m, me.CardsOwed!.Value.ToDecimal());
@@ -374,7 +374,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
         // The card now owes 800, so 300 was already on it before the first period.
         var (handler, _, current, userId) = CashBudget(cardOwedNow: 800m);
 
-        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, current, false, IncludeCash: true), CancellationToken.None)).People);
+        var me = Assert.Single((await handler.GetExpenseSummary(userId, current, false, includeCash: true, CancellationToken.None)).People);
 
         Assert.Equal(300m, me.PaidBeforeTracking!.Value.ToDecimal());
         Assert.Equal(700m, me.PaidToEarlierMonths!.Value.ToDecimal());
@@ -385,7 +385,7 @@ public sealed class GetExpenseSummaryQueryHandlerTests
     {
         var (handler, _, current, userId) = CashBudget(withChecking: false);
 
-        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, current, false, IncludeCash: true), CancellationToken.None)).People);
+        var me = Assert.Single((await handler.GetExpenseSummary(userId, current, false, includeCash: true, CancellationToken.None)).People);
 
         Assert.Null(me.CheckingBalance);
         Assert.Equal(500m, me.CardsOwed!.Value.ToDecimal());

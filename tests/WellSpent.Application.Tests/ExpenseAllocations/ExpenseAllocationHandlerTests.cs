@@ -1,9 +1,6 @@
 using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.ExpenseAllocations;
-using WellSpent.Application.ExpenseAllocations.DeleteExpenseAllocation;
-using WellSpent.Application.ExpenseAllocations.ListExpenseAllocations;
-using WellSpent.Application.ExpenseAllocations.UpsertExpenseAllocation;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -51,8 +48,8 @@ public sealed class ExpenseAllocationHandlerTests
         _allocations.ListAsync(profileId, Arg.Any<CancellationToken>())
             .Returns([new ExpenseAllocation { Id = 1, BudgetProfileId = profileId, CategoryId = 5, PlannedAmount = 50m }]);
 
-        var result = await new ListExpenseAllocationsQueryHandler(Access, _allocations)
-            .Handle(new ListExpenseAllocationsQuery(adminId, profileId), CancellationToken.None);
+        var result = await new ExpenseAllocationService(Access, _allocations)
+            .ListExpenseAllocations(adminId, profileId, CancellationToken.None);
 
         Assert.Single(result);
         Assert.Equal(50m, result[0].PlannedAmount.ToDecimal());
@@ -64,8 +61,8 @@ public sealed class ExpenseAllocationHandlerTests
         var (viewerId, profileId) = SetUpViewer();
         _allocations.ListAsync(profileId, Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await new ListExpenseAllocationsQueryHandler(Access, _allocations)
-            .Handle(new ListExpenseAllocationsQuery(viewerId, profileId), CancellationToken.None);
+        var result = await new ExpenseAllocationService(Access, _allocations)
+            .ListExpenseAllocations(viewerId, profileId, CancellationToken.None);
 
         Assert.Empty(result);
     }
@@ -78,8 +75,8 @@ public sealed class ExpenseAllocationHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new ListExpenseAllocationsQueryHandler(Access, _allocations)
-            .Handle(new ListExpenseAllocationsQuery(strangerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new ExpenseAllocationService(Access, _allocations)
+            .ListExpenseAllocations(strangerId, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -89,8 +86,8 @@ public sealed class ExpenseAllocationHandlerTests
         _allocations.UpsertAsync(profileId, 5, null, 75m, Arg.Any<CancellationToken>())
             .Returns(new ExpenseAllocation { Id = 1, BudgetProfileId = profileId, CategoryId = 5, PlannedAmount = 75m });
 
-        var result = await new UpsertExpenseAllocationCommandHandler(Access, _allocations)
-            .Handle(new UpsertExpenseAllocationCommand(adminId, profileId, 5, null, new Money(75, 0)), CancellationToken.None);
+        var result = await new ExpenseAllocationService(Access, _allocations)
+            .UpsertExpenseAllocation(adminId, profileId, 5, null, new Money(75, 0), CancellationToken.None);
 
         Assert.Equal(75m, result.PlannedAmount.ToDecimal());
         Assert.Equal(0, result.BudgetPersonId);
@@ -103,8 +100,8 @@ public sealed class ExpenseAllocationHandlerTests
         _allocations.UpsertAsync(profileId, 5, 3, 20m, Arg.Any<CancellationToken>())
             .Returns(new ExpenseAllocation { Id = 2, BudgetProfileId = profileId, CategoryId = 5, BudgetPersonId = 3, PlannedAmount = 20m });
 
-        var result = await new UpsertExpenseAllocationCommandHandler(Access, _allocations)
-            .Handle(new UpsertExpenseAllocationCommand(collaboratorId, profileId, 5, 3, new Money(20, 0)), CancellationToken.None);
+        var result = await new ExpenseAllocationService(Access, _allocations)
+            .UpsertExpenseAllocation(collaboratorId, profileId, 5, 3, new Money(20, 0), CancellationToken.None);
 
         Assert.Equal(3, result.BudgetPersonId);
         await _allocations.Received(1).UpsertAsync(profileId, 5, 3, 20m, Arg.Any<CancellationToken>());
@@ -115,8 +112,8 @@ public sealed class ExpenseAllocationHandlerTests
     {
         var (viewerId, profileId) = SetUpViewer();
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new UpsertExpenseAllocationCommandHandler(Access, _allocations)
-            .Handle(new UpsertExpenseAllocationCommand(viewerId, profileId, 5, null, new Money(10, 0)), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new ExpenseAllocationService(Access, _allocations)
+            .UpsertExpenseAllocation(viewerId, profileId, 5, null, new Money(10, 0), CancellationToken.None));
     }
 
     [Fact]
@@ -124,8 +121,8 @@ public sealed class ExpenseAllocationHandlerTests
     {
         var (adminId, profileId) = SetUpProfile();
 
-        await new DeleteExpenseAllocationCommandHandler(Access, _allocations)
-            .Handle(new DeleteExpenseAllocationCommand(adminId, 1, profileId), CancellationToken.None);
+        await new ExpenseAllocationService(Access, _allocations)
+            .DeleteExpenseAllocation(adminId, 1, profileId, CancellationToken.None);
 
         await _allocations.Received(1).DeleteAsync(1, profileId, Arg.Any<CancellationToken>());
     }
@@ -135,8 +132,8 @@ public sealed class ExpenseAllocationHandlerTests
     {
         var (collaboratorId, profileId) = SetUpCollaborator();
 
-        await new DeleteExpenseAllocationCommandHandler(Access, _allocations)
-            .Handle(new DeleteExpenseAllocationCommand(collaboratorId, 1, profileId), CancellationToken.None);
+        await new ExpenseAllocationService(Access, _allocations)
+            .DeleteExpenseAllocation(collaboratorId, 1, profileId, CancellationToken.None);
 
         await _allocations.Received(1).DeleteAsync(1, profileId, Arg.Any<CancellationToken>());
     }
@@ -146,8 +143,8 @@ public sealed class ExpenseAllocationHandlerTests
     {
         var (viewerId, profileId) = SetUpViewer();
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new DeleteExpenseAllocationCommandHandler(Access, _allocations)
-            .Handle(new DeleteExpenseAllocationCommand(viewerId, 1, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new ExpenseAllocationService(Access, _allocations)
+            .DeleteExpenseAllocation(viewerId, 1, profileId, CancellationToken.None));
 
         await _allocations.DidNotReceive().DeleteAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }

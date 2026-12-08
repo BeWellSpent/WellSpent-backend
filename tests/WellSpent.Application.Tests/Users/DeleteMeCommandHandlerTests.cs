@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Configuration;
-using WellSpent.Application.Users.DeleteMe;
+using WellSpent.Application.Users;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using Xunit;
@@ -17,9 +17,8 @@ public sealed class DeleteMeCommandHandlerTests
     private readonly ICryptoService _crypto = Substitute.For<ICryptoService>();
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
-    private DeleteMeCommandHandler CreateHandler(string encryptionKey = "hex-key") =>
-        new(_users, _apple, _crypto, _refreshTokens, Options.Create(new AuthOptions { EncryptionKey = encryptionKey }),
-            NullLogger<DeleteMeCommandHandler>.Instance);
+    private UserService CreateHandler(string encryptionKey = "hex-key") =>
+        new(_users, null!, _refreshTokens, NullLogger<UserService>.Instance, null!, _apple, _crypto, Options.Create(new AuthOptions { EncryptionKey = encryptionKey }));
 
     [Fact]
     public async Task NoOAuthAccounts_StillSoftDeletes()
@@ -27,7 +26,7 @@ public sealed class DeleteMeCommandHandlerTests
         var userId = Guid.NewGuid();
         _users.ListOAuthAccountsByUserAsync(userId, Arg.Any<CancellationToken>()).Returns([]);
 
-        await CreateHandler().Handle(new DeleteMeCommand(userId), CancellationToken.None);
+        await CreateHandler().DeleteMe(userId, CancellationToken.None);
 
         await _users.Received(1).SoftDeleteAsync(userId, Arg.Any<CancellationToken>());
         await _apple.DidNotReceive().RevokeRefreshTokenAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -39,7 +38,7 @@ public sealed class DeleteMeCommandHandlerTests
         var userId = Guid.NewGuid();
         _users.ListOAuthAccountsByUserAsync(userId, Arg.Any<CancellationToken>()).Returns([]);
 
-        await CreateHandler().Handle(new DeleteMeCommand(userId), CancellationToken.None);
+        await CreateHandler().DeleteMe(userId, CancellationToken.None);
 
         await _refreshTokens.Received(1).RevokeAllForUserAsync(userId, Arg.Any<CancellationToken>());
     }
@@ -52,7 +51,7 @@ public sealed class DeleteMeCommandHandlerTests
             .Returns([new OAuthAccount { Id = Guid.NewGuid(), UserId = userId, OauthName = "apple", AccountId = "sub", AccountEmail = "a@example.com", RefreshToken = "encrypted" }]);
         _crypto.Decrypt("encrypted", "hex-key").Returns("plain-refresh-token");
 
-        await CreateHandler().Handle(new DeleteMeCommand(userId), CancellationToken.None);
+        await CreateHandler().DeleteMe(userId, CancellationToken.None);
 
         await _apple.Received(1).RevokeRefreshTokenAsync("plain-refresh-token", Arg.Any<CancellationToken>());
         await _users.Received(1).SoftDeleteAsync(userId, Arg.Any<CancellationToken>());
@@ -65,7 +64,7 @@ public sealed class DeleteMeCommandHandlerTests
         _users.ListOAuthAccountsByUserAsync(userId, Arg.Any<CancellationToken>())
             .Returns([new OAuthAccount { Id = Guid.NewGuid(), UserId = userId, OauthName = "google", AccountId = "sub", AccountEmail = "a@example.com", RefreshToken = null }]);
 
-        await CreateHandler().Handle(new DeleteMeCommand(userId), CancellationToken.None);
+        await CreateHandler().DeleteMe(userId, CancellationToken.None);
 
         await _apple.DidNotReceive().RevokeRefreshTokenAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         await _users.Received(1).SoftDeleteAsync(userId, Arg.Any<CancellationToken>());
@@ -81,7 +80,7 @@ public sealed class DeleteMeCommandHandlerTests
         _apple.RevokeRefreshTokenAsync("plain-refresh-token", Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new HttpRequestException("apple unreachable")));
 
-        await CreateHandler().Handle(new DeleteMeCommand(userId), CancellationToken.None);
+        await CreateHandler().DeleteMe(userId, CancellationToken.None);
 
         await _users.Received(1).SoftDeleteAsync(userId, Arg.Any<CancellationToken>());
     }
@@ -93,7 +92,7 @@ public sealed class DeleteMeCommandHandlerTests
         _users.ListOAuthAccountsByUserAsync(userId, Arg.Any<CancellationToken>())
             .Returns([new OAuthAccount { Id = Guid.NewGuid(), UserId = userId, OauthName = "apple", AccountId = "sub", AccountEmail = "a@example.com", RefreshToken = "encrypted" }]);
 
-        await CreateHandler(encryptionKey: "").Handle(new DeleteMeCommand(userId), CancellationToken.None);
+        await CreateHandler(encryptionKey: "").DeleteMe(userId, CancellationToken.None);
 
         await _apple.DidNotReceive().RevokeRefreshTokenAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         await _users.Received(1).SoftDeleteAsync(userId, Arg.Any<CancellationToken>());

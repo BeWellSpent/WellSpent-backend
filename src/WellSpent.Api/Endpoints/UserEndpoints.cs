@@ -1,11 +1,5 @@
-using MediatR;
 using WellSpent.Api.Auth;
 using WellSpent.Application.Users;
-using WellSpent.Application.Users.ChangeEmail;
-using WellSpent.Application.Users.ChangePassword;
-using WellSpent.Application.Users.DeleteMe;
-using WellSpent.Application.Users.GetMe;
-using WellSpent.Application.Users.UpdateMe;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -15,35 +9,33 @@ public static class UserEndpoints
     {
         var group = app.MapGroup("/rest/v1/users").WithTags("users").RequireAuthorization();
 
-        group.MapGet("/me", async (HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/me", async (HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            var user = await sender.Send(new GetMeQuery(CurrentUser.GetId(ctx)), ct);
+            var user = await userService.GetMe(CurrentUser.GetId(ctx), ct);
             return Results.Ok(new UserResponse(user));
         });
 
-        group.MapPut("/me", async (UpdateMeRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/me", async (UpdateMeRequestBody body, HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            var user = await sender.Send(new UpdateMeCommand(
-                CurrentUser.GetId(ctx), body.FirstName, body.LastName, body.CountryCode, body.StateCode,
-                body.FilingStatus, body.TaxPaymentFrequency, body.Language, body.Currency), ct);
+            var user = await userService.UpdateMe(CurrentUser.GetId(ctx), body.FirstName, body.LastName, body.CountryCode, body.StateCode, body.FilingStatus, body.TaxPaymentFrequency, body.Language, body.Currency, ct);
             return Results.Ok(new UserResponse(user));
         });
 
-        group.MapPost("/me/change-password", async (ChangePasswordRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/me/change-password", async (ChangePasswordRequestBody body, HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            await sender.Send(new ChangePasswordCommand(CurrentUser.GetId(ctx), body.CurrentPassword, body.NewPassword), ct);
+            await userService.ChangePassword(CurrentUser.GetId(ctx), body.CurrentPassword, body.NewPassword, ct);
             return Results.Ok();
         });
 
-        group.MapPost("/me/change-email", async (ChangeEmailRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/me/change-email", async (ChangeEmailRequestBody body, HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            var user = await sender.Send(new ChangeEmailCommand(CurrentUser.GetId(ctx), body.NewEmail), ct);
+            var user = await userService.ChangeEmail(CurrentUser.GetId(ctx), body.NewEmail, ct);
             return Results.Ok(new UserResponse(user));
         });
 
-        group.MapDelete("/me", async (HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapDelete("/me", async (HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            await sender.Send(new DeleteMeCommand(CurrentUser.GetId(ctx)), ct);
+            await userService.DeleteMe(CurrentUser.GetId(ctx), ct);
             return Results.Ok();
         });
     }

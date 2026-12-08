@@ -1,5 +1,4 @@
-using WellSpent.Application.Reports.GetCategoryTrends;
-using WellSpent.Application.Reports.GetPlanScorecard;
+using WellSpent.Application.Reports;
 using WellSpent.Application.FixedExpenses.GetFixedExpenseProjection;
 using MediatR;
 using WellSpent.Api.Auth;
@@ -33,17 +32,14 @@ using WellSpent.Application.Budgets.UpdateMyManualMatchReviewPreference;
 using WellSpent.Application.Budgets.UpdateSavingsSource;
 using WellSpent.Application.Common;
 using WellSpent.Application.ExpenseAllocations;
-using WellSpent.Application.ExpenseAllocations.DeleteExpenseAllocation;
-using WellSpent.Application.ExpenseAllocations.ListExpenseAllocations;
-using WellSpent.Application.ExpenseAllocations.UpsertExpenseAllocation;
-using WellSpent.Application.ExpenseSummary.GetExpenseSummary;
+using WellSpent.Application.ExpenseSummary;
 using WellSpent.Application.FixedExpenses;
 using WellSpent.Application.FixedExpenses.CreateFixedExpense;
 using WellSpent.Application.FixedExpenses.DeleteFixedExpense;
 using WellSpent.Application.FixedExpenses.ListFixedExpenses;
 using WellSpent.Application.FixedExpenses.PayFixedExpenseInFull;
 using WellSpent.Application.FixedExpenses.UpdateFixedExpense;
-using WellSpent.Application.PaymentMethods.ListPaymentMethods;
+using WellSpent.Application.PaymentMethods;
 using WellSpent.Application.TransactionReviews.ListTransactionReviews;
 
 namespace WellSpent.Api.Endpoints;
@@ -165,9 +161,9 @@ public static class BudgetEndpoints
         });
 
         // ── Payment methods (list only — create/update/delete are top-level, see PaymentMethodEndpoints) ──
-        group.MapGet("/{id:guid}/payment-methods", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/payment-methods", async (Guid id, HttpContext ctx, PaymentMethodService paymentMethodService, CancellationToken ct) =>
         {
-            var methods = await sender.Send(new ListPaymentMethodsQuery(CurrentUser.GetId(ctx), id), ct);
+            var methods = await paymentMethodService.ListPaymentMethods(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { methods });
         });
 
@@ -269,22 +265,21 @@ public static class BudgetEndpoints
         });
 
         // ── Expense allocations ──────────────────────────────────────────
-        group.MapGet("/{id:guid}/expense-allocations", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/expense-allocations", async (Guid id, HttpContext ctx, ExpenseAllocationService expenseAllocationService, CancellationToken ct) =>
         {
-            var allocations = await sender.Send(new ListExpenseAllocationsQuery(CurrentUser.GetId(ctx), id), ct);
+            var allocations = await expenseAllocationService.ListExpenseAllocations(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { allocations });
         });
 
-        group.MapPut("/{id:guid}/expense-allocations", async (Guid id, UpsertExpenseAllocationRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/expense-allocations", async (Guid id, UpsertExpenseAllocationRequestBody body, HttpContext ctx, ExpenseAllocationService expenseAllocationService, CancellationToken ct) =>
         {
-            var allocation = await sender.Send(new UpsertExpenseAllocationCommand(
-                CurrentUser.GetId(ctx), id, body.CategoryId, body.BudgetPersonId, body.PlannedAmount), ct);
+            var allocation = await expenseAllocationService.UpsertExpenseAllocation(CurrentUser.GetId(ctx), id, body.CategoryId, body.BudgetPersonId, body.PlannedAmount, ct);
             return Results.Ok(new { allocation });
         });
 
-        group.MapDelete("/{id:guid}/expense-allocations/{allocationId:int}", async (Guid id, int allocationId, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}/expense-allocations/{allocationId:int}", async (Guid id, int allocationId, HttpContext ctx, ExpenseAllocationService expenseAllocationService, CancellationToken ct) =>
         {
-            await sender.Send(new DeleteExpenseAllocationCommand(CurrentUser.GetId(ctx), allocationId, id), ct);
+            await expenseAllocationService.DeleteExpenseAllocation(CurrentUser.GetId(ctx), allocationId, id, ct);
             return Results.Ok();
         });
 
@@ -319,17 +314,17 @@ public static class BudgetEndpoints
         });
 
         // ── Reports ──────────────────────────────────────────────────────
-        group.MapGet("/{id:guid}/reports/plan-scorecard", async (Guid id, int? periods, long? budgetPersonId, HttpContext ctx, ISender sender, CancellationToken ct) =>
-            Results.Ok(await sender.Send(new GetPlanScorecardQuery(CurrentUser.GetId(ctx), id, periods ?? 6, budgetPersonId), ct)));
+        group.MapGet("/{id:guid}/reports/plan-scorecard", async (Guid id, int? periods, long? budgetPersonId, HttpContext ctx, ReportService reportService, CancellationToken ct) =>
+            Results.Ok(await reportService.GetPlanScorecard(CurrentUser.GetId(ctx), id, periods ?? 6, budgetPersonId, ct)));
 
-        group.MapGet("/{id:guid}/reports/category-trends", async (Guid id, int? periods, long? budgetPersonId, HttpContext ctx, ISender sender, CancellationToken ct) =>
-            Results.Ok(await sender.Send(new GetCategoryTrendsQuery(CurrentUser.GetId(ctx), id, periods ?? 6, budgetPersonId), ct)));
+        group.MapGet("/{id:guid}/reports/category-trends", async (Guid id, int? periods, long? budgetPersonId, HttpContext ctx, ReportService reportService, CancellationToken ct) =>
+            Results.Ok(await reportService.GetCategoryTrends(CurrentUser.GetId(ctx), id, periods ?? 6, budgetPersonId, ct)));
 
         // ── Expense summary ──────────────────────────────────────────────
-        periodGroup.MapGet("/{id:guid}/expense-summary", async (Guid id, bool? focusedView, bool? includeBroughtIn, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        periodGroup.MapGet("/{id:guid}/expense-summary", async (Guid id, bool? focusedView, bool? includeBroughtIn, HttpContext ctx, ExpenseSummaryService expenseSummaryService, CancellationToken ct) =>
         {
             // includeBroughtIn is what Home has always sent; it now asks for the real cash figures.
-            var summary = await sender.Send(new GetExpenseSummaryQuery(CurrentUser.GetId(ctx), id, focusedView ?? false, includeBroughtIn ?? false), ct);
+            var summary = await expenseSummaryService.GetExpenseSummary(CurrentUser.GetId(ctx), id, focusedView ?? false, includeBroughtIn ?? false, ct);
             return Results.Ok(summary);
         });
     }

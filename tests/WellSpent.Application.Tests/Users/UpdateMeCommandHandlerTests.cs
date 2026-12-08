@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Users;
-using WellSpent.Application.Users.UpdateMe;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using Xunit;
@@ -19,8 +18,7 @@ public sealed class UpdateMeCommandHandlerTests
         _users.UpdateAsync(userId, null, null, null, null, "0", 0, "en", "USD", Arg.Any<CancellationToken>())
             .Returns(updated);
 
-        var command = new UpdateMeCommand(userId, "", "", "", "", 0, 0, "en", "USD");
-        await new UpdateMeCommandHandler(_users).Handle(command, CancellationToken.None);
+        await new UserService(_users, null!, null!, null!, null!, null!, null!, null!).UpdateMe(userId, "", "", "", "", 0, 0, "en", "USD", CancellationToken.None);
 
         await _users.Received(1).UpdateAsync(userId, null, null, null, null, "0", 0, "en", "USD", Arg.Any<CancellationToken>());
     }
@@ -33,8 +31,7 @@ public sealed class UpdateMeCommandHandlerTests
         _users.UpdateAsync(userId, "First", "Last", "US", "CA", "1", 3, "es", "ARS", Arg.Any<CancellationToken>())
             .Returns(updated);
 
-        var command = new UpdateMeCommand(userId, "First", "Last", "US", "CA", 1, 3, "es", "ARS");
-        var dto = await new UpdateMeCommandHandler(_users).Handle(command, CancellationToken.None);
+        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!).UpdateMe(userId, "First", "Last", "US", "CA", 1, 3, "es", "ARS", CancellationToken.None);
 
         Assert.Equal("es", dto.Language);
         await _users.Received(1).UpdateAsync(userId, "First", "Last", "US", "CA", "1", 3, "es", "ARS", Arg.Any<CancellationToken>());

@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Changelog;
-using WellSpent.Application.Changelog.ListChangelog;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -12,13 +11,13 @@ namespace WellSpent.Application.Tests.Changelog;
 public sealed class ListChangelogQueryHandlerTests
 {
     private readonly IChangelogRepository _changelog = Substitute.For<IChangelogRepository>();
-    private ListChangelogQueryHandler CreateHandler() => new(_changelog);
+    private ChangelogService CreateHandler() => new(_changelog, null!);
 
     [Fact]
     public async Task UnknownComponent_Throws()
     {
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new ListChangelogQuery(["android"], 0), CancellationToken.None));
+            () => CreateHandler().ListChangelog(["android"], 0, CancellationToken.None));
     }
 
     [Fact]
@@ -26,7 +25,7 @@ public sealed class ListChangelogQueryHandlerTests
     {
         _changelog.ListReleasesWithItemsAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await CreateHandler().Handle(new ListChangelogQuery([], 0), CancellationToken.None);
+        var result = await CreateHandler().ListChangelog([], 0, CancellationToken.None);
 
         Assert.Equal(ChangelogConstants.ServerVersion, result.CurrentServerVersion);
     }
@@ -44,7 +43,7 @@ public sealed class ListChangelogQueryHandlerTests
         };
         _changelog.ListReleasesWithItemsAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(releases);
 
-        var result = await CreateHandler().Handle(new ListChangelogQuery([], 2), CancellationToken.None);
+        var result = await CreateHandler().ListChangelog([], 2, CancellationToken.None);
 
         Assert.Equal(3, result.Releases.Count); // 2 web + 1 server, not 2 total
         Assert.Equal(2, result.Releases.Count(r => r.Component == "web"));
@@ -56,7 +55,7 @@ public sealed class ListChangelogQueryHandlerTests
     {
         _changelog.ListReleasesWithItemsAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns([]);
 
-        await CreateHandler().Handle(new ListChangelogQuery(["web"], 0), CancellationToken.None);
+        await CreateHandler().ListChangelog(["web"], 0, CancellationToken.None);
 
         await _changelog.Received(1).ListReleasesWithItemsAsync(
             Arg.Is<IReadOnlyList<string>>(c => c.Count == 1 && c[0] == "web"), Arg.Any<CancellationToken>());

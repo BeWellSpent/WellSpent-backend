@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using WellSpent.Application.Invites.AcceptBudgetInvite;
+using WellSpent.Application.Invites;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -13,8 +13,8 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
     private readonly IInviteRepository _invites = Substitute.For<IInviteRepository>();
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
-    private AcceptBudgetInviteCommandHandler CreateHandler() =>
-        new(_invites, _profiles, _users, NullLogger<AcceptBudgetInviteCommandHandler>.Instance);
+    private InviteService CreateHandler() =>
+        new(_invites, _profiles, _users, NullLogger<InviteService>.Instance, null!, null!, null!);
 
     private BudgetInvite PendingInvite(Guid token, Guid profileId, long? budgetPersonId = null) => new()
     {
@@ -32,7 +32,7 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new AcceptBudgetInviteCommand(Guid.NewGuid(), token), CancellationToken.None));
+            () => CreateHandler().AcceptBudgetInvite(Guid.NewGuid(), token, CancellationToken.None));
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>()).Returns(new User { Id = callerId, Email = "x@example.com" });
         _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(true);
 
-        var result = await CreateHandler().Handle(new AcceptBudgetInviteCommand(callerId, token), CancellationToken.None);
+        var result = await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
 
         Assert.Equal(profileId, result);
         await _profiles.DidNotReceive().AddPersonAsync(Arg.Any<BudgetPerson>(), Arg.Any<CancellationToken>());
@@ -65,7 +65,7 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>()).Returns(new User { Id = callerId, Email = "x@example.com" });
         _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(false);
 
-        var result = await CreateHandler().Handle(new AcceptBudgetInviteCommand(callerId, token), CancellationToken.None);
+        var result = await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
 
         Assert.Equal(profileId, result);
         await _profiles.Received(1).LinkPersonToUserAsync(7, callerId, "collaborator", Arg.Any<CancellationToken>());
@@ -84,7 +84,7 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
             .Returns(new User { Id = callerId, Email = "x@example.com", FirstName = "Ada", LastName = "Lovelace" });
         _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(false);
 
-        await CreateHandler().Handle(new AcceptBudgetInviteCommand(callerId, token), CancellationToken.None);
+        await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
 
         await _profiles.Received(1).AddPersonAsync(
             Arg.Is<BudgetPerson>(p => p.BudgetProfileId == profileId && p.UserId == callerId && p.UserName == "Ada Lovelace" && p.Role == "collaborator"),
@@ -105,7 +105,7 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         _invites.UpdateStatusAsync(invite.Id, "accepted", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetInvite>(new InvalidOperationException("db hiccup")));
 
-        var result = await CreateHandler().Handle(new AcceptBudgetInviteCommand(callerId, token), CancellationToken.None);
+        var result = await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
 
         Assert.Equal(profileId, result);
     }

@@ -5,7 +5,6 @@ using WellSpent.Application.Abstractions;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Users;
-using WellSpent.Application.Users.ChangeEmail;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -18,11 +17,11 @@ public sealed class ChangeEmailCommandHandlerTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private readonly IEmailSender _emailSender = Substitute.For<IEmailSender>();
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
-    private ChangeEmailCommandHandler CreateHandler()
+    private UserService CreateHandler()
     {
         var options = Options.Create(new AuthOptions { FrontendUrl = "http://localhost:3000" });
         var mailer = new VerificationMailer(_users, _emailSender, options, NullLogger<VerificationMailer>.Instance);
-        return new ChangeEmailCommandHandler(_users, mailer, _refreshTokens, NullLogger<ChangeEmailCommandHandler>.Instance);
+        return new UserService(_users, mailer, _refreshTokens, NullLogger<UserService>.Instance, null!, null!, null!, null!);
     }
 
     [Fact]
@@ -36,7 +35,7 @@ public sealed class ChangeEmailCommandHandlerTests
         var updated = new User { Id = userId, Email = "new@example.com", IsVerified = false };
         _users.UpdateEmailAsync(userId, "new@example.com", Arg.Any<CancellationToken>()).Returns(updated);
 
-        var dto = await CreateHandler().Handle(new ChangeEmailCommand(userId, "New@Example.com"), CancellationToken.None);
+        var dto = await CreateHandler().ChangeEmail(userId, "New@Example.com", CancellationToken.None);
 
         Assert.Equal("new@example.com", dto.Email);
         await _emailSender.Received(1).SendAsync("new@example.com", Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -51,7 +50,7 @@ public sealed class ChangeEmailCommandHandlerTests
         _users.GetByIdAsync(userId, Arg.Any<CancellationToken>()).Returns(current);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new ChangeEmailCommand(userId, "same@example.com"), CancellationToken.None));
+            () => CreateHandler().ChangeEmail(userId, "same@example.com", CancellationToken.None));
     }
 
     [Fact]
@@ -64,7 +63,7 @@ public sealed class ChangeEmailCommandHandlerTests
             .Returns(new User { Id = Guid.NewGuid(), Email = "taken@example.com" });
 
         await Assert.ThrowsAsync<DuplicateException>(
-            () => CreateHandler().Handle(new ChangeEmailCommand(userId, "taken@example.com"), CancellationToken.None));
+            () => CreateHandler().ChangeEmail(userId, "taken@example.com", CancellationToken.None));
     }
 
     [Fact]
@@ -80,7 +79,7 @@ public sealed class ChangeEmailCommandHandlerTests
         _emailSender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new InvalidOperationException("resend down")));
 
-        var dto = await CreateHandler().Handle(new ChangeEmailCommand(userId, "new@example.com"), CancellationToken.None);
+        var dto = await CreateHandler().ChangeEmail(userId, "new@example.com", CancellationToken.None);
 
         Assert.Equal("new@example.com", dto.Email);
     }

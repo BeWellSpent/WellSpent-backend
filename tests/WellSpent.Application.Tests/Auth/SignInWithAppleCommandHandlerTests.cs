@@ -3,7 +3,6 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Auth;
-using WellSpent.Application.Auth.AppleSignIn;
 using WellSpent.Application.Configuration;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
@@ -20,9 +19,8 @@ public sealed class SignInWithAppleCommandHandlerTests
     private readonly IJwtService _jwt = Substitute.For<IJwtService>();
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
-    private SignInWithAppleCommandHandler CreateHandler(string encryptionKey = "") =>
-        new(_users, _apple, _crypto, _jwt, _refreshTokens, Options.Create(new AuthOptions { EncryptionKey = encryptionKey }),
-            NullLogger<SignInWithAppleCommandHandler>.Instance);
+    private AuthService CreateHandler(string encryptionKey = "") =>
+        new(_users, _apple, _crypto, _jwt, _refreshTokens, Options.Create(new AuthOptions { EncryptionKey = encryptionKey }), NullLogger<AuthService>.Instance, null!, null!, null!, null!, null!, null!);
 
     private static SignInWithAppleCommand Command(string authCode = "") =>
         new("identity-token", authCode, "First", "Last", "en", "USD", "device-1");
@@ -149,4 +147,14 @@ public sealed class SignInWithAppleCommandHandlerTests
 
         Assert.Equal("token", result.AccessToken);
     }
+}
+
+// Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.
+internal sealed record SignInWithAppleCommand(string IdentityToken, string AuthorizationCode, string FirstName, // Apple supplies the name ONLY on the very first authorization, never again — written at creation time and never overwritten
+    string LastName, string Language, string Currency, string DeviceId);
+
+internal static class SignInWithAppleCommandExtensions
+{
+    public static Task<SignInWithAppleResult> Handle(this AuthService service, SignInWithAppleCommand c, CancellationToken ct) =>
+        service.SignInWithApple(c.IdentityToken, c.AuthorizationCode, c.FirstName, c.LastName, c.Language, c.Currency, c.DeviceId, ct);
 }

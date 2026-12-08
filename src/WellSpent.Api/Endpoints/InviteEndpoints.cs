@@ -1,10 +1,5 @@
-using MediatR;
 using WellSpent.Api.Auth;
-using WellSpent.Application.Invites.AcceptBudgetInvite;
-using WellSpent.Application.Invites.CancelBudgetInvite;
-using WellSpent.Application.Invites.GetBudgetInvite;
-using WellSpent.Application.Invites.ListBudgetInvites;
-using WellSpent.Application.Invites.SendBudgetInvite;
+using WellSpent.Application.Invites;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -14,22 +9,21 @@ public static class InviteEndpoints
     {
         var group = app.MapGroup("/rest/v1/invites").WithTags("invites");
 
-        group.MapPost("", async (SendInviteRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("", async (SendInviteRequestBody body, HttpContext ctx, InviteService inviteService, CancellationToken ct) =>
         {
-            var invite = await sender.Send(new SendBudgetInviteCommand(
-                CurrentUser.GetId(ctx), body.BudgetProfileId, body.Email, body.Role, body.BudgetPersonId), ct);
+            var invite = await inviteService.SendBudgetInvite(CurrentUser.GetId(ctx), body.BudgetProfileId, body.Email, body.Role, body.BudgetPersonId, ct);
             return Results.Ok(new { invite });
         }).RequireAuthorization();
 
-        group.MapGet("", async (Guid budgetProfileId, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("", async (Guid budgetProfileId, HttpContext ctx, InviteService inviteService, CancellationToken ct) =>
         {
-            var invites = await sender.Send(new ListBudgetInvitesQuery(CurrentUser.GetId(ctx), budgetProfileId), ct);
+            var invites = await inviteService.ListBudgetInvites(CurrentUser.GetId(ctx), budgetProfileId, ct);
             return Results.Ok(new { invites });
         }).RequireAuthorization();
 
-        group.MapPost("/{id:guid}/cancel", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/cancel", async (Guid id, HttpContext ctx, InviteService inviteService, CancellationToken ct) =>
         {
-            await sender.Send(new CancelBudgetInviteCommand(CurrentUser.GetId(ctx), id), ct);
+            await inviteService.CancelBudgetInvite(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok();
         }).RequireAuthorization();
 
@@ -41,15 +35,15 @@ public static class InviteEndpoints
 
         // Public — no auth required. Drives the invite preview page shown
         // before the user authenticates.
-        tokenGroup.MapGet("/{token:guid}", async (Guid token, ISender sender, CancellationToken ct) =>
+        tokenGroup.MapGet("/{token:guid}", async (Guid token, InviteService inviteService, CancellationToken ct) =>
         {
-            var invite = await sender.Send(new GetBudgetInviteQuery(token), ct);
+            var invite = await inviteService.GetBudgetInvite(token, ct);
             return Results.Ok(new { invite });
         });
 
-        tokenGroup.MapPost("/{token:guid}/accept", async (Guid token, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        tokenGroup.MapPost("/{token:guid}/accept", async (Guid token, HttpContext ctx, InviteService inviteService, CancellationToken ct) =>
         {
-            var budgetProfileId = await sender.Send(new AcceptBudgetInviteCommand(CurrentUser.GetId(ctx), token), ct);
+            var budgetProfileId = await inviteService.AcceptBudgetInvite(CurrentUser.GetId(ctx), token, ct);
             return Results.Ok(new { budgetProfileId });
         }).RequireAuthorization();
     }
