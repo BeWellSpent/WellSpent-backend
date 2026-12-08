@@ -1,11 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
-using WellSpent.Application.Budgets.DeleteBudgetProfile;
-using WellSpent.Application.Budgets.GetBudgetProfile;
-using WellSpent.Application.Budgets.ListBudgetProfiles;
-using WellSpent.Application.Budgets.SetBudgetAutoUpdatePlannedAmount;
-using WellSpent.Application.Budgets.UpdateBudgetProfile;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
@@ -34,7 +29,7 @@ public sealed class BudgetProfileCrudTests
         var userId = Guid.NewGuid();
         _profiles.ListByUserOrMemberAsync(userId, Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await new ListBudgetProfilesQueryHandler(_profiles).Handle(new ListBudgetProfilesQuery(userId), CancellationToken.None);
+        var result = await new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, null!).ListBudgetProfiles(userId, CancellationToken.None);
 
         Assert.Empty(result);
     }
@@ -47,8 +42,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new GetBudgetProfileQueryHandler(Access).Handle(
-            new GetBudgetProfileQuery(strangerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new BudgetProfileService(null!, null!, null!, null!, null!, null!, null!, Access).GetBudgetProfile(strangerId, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -59,8 +53,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new UpdateBudgetProfileCommandHandler(Access, _profiles).Handle(
-            new UpdateBudgetProfileCommand(viewerId, profileId, "New Name", "weekly"), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access).UpdateBudgetProfile(viewerId, profileId, "New Name", "weekly", CancellationToken.None));
     }
 
     [Fact]
@@ -70,8 +63,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.UpdateAsync(profileId, "New Name", "weekly", Arg.Any<CancellationToken>())
             .Returns(new BudgetProfile { Id = profileId, UserId = adminId, Name = "New Name", Cycle = "weekly" });
 
-        var result = await new UpdateBudgetProfileCommandHandler(Access, _profiles).Handle(
-            new UpdateBudgetProfileCommand(adminId, profileId, "New Name", "weekly"), CancellationToken.None);
+        var result = await new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access).UpdateBudgetProfile(adminId, profileId, "New Name", "weekly", CancellationToken.None);
 
         Assert.Equal("New Name", result.Name);
     }
@@ -83,8 +75,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.SetAutoUpdatePlannedAmountAsync(profileId, false, Arg.Any<CancellationToken>())
             .Returns(new BudgetProfile { Id = profileId, UserId = adminId, Name = "x", AutoUpdatePlannedAmount = false });
 
-        var result = await new SetBudgetAutoUpdatePlannedAmountCommandHandler(Access, _profiles).Handle(
-            new SetBudgetAutoUpdatePlannedAmountCommand(adminId, profileId, false), CancellationToken.None);
+        var result = await new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access).SetBudgetAutoUpdatePlannedAmount(adminId, profileId, false, CancellationToken.None);
 
         Assert.False(result.AutoUpdatePlannedAmount);
     }
@@ -97,8 +88,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new DeleteBudgetProfileCommandHandler(Access, _profiles).Handle(
-            new DeleteBudgetProfileCommand(viewerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access).DeleteBudgetProfile(viewerId, profileId, CancellationToken.None));
 
         await _profiles.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -114,8 +104,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.When(p => p.DeleteAsync(profileId, Arg.Any<CancellationToken>())).Do(_ => order.Add("delete_profile"));
         _profiles.When(p => p.DeletePaymentMethodsByIdsAsync(pmIds, Arg.Any<CancellationToken>())).Do(_ => order.Add("delete_pms"));
 
-        await new DeleteBudgetProfileCommandHandler(Access, _profiles).Handle(
-            new DeleteBudgetProfileCommand(adminId, profileId), CancellationToken.None);
+        await new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access).DeleteBudgetProfile(adminId, profileId, CancellationToken.None);
 
         Assert.Equal(["delete_profile", "delete_pms"], order);
     }
@@ -127,8 +116,7 @@ public sealed class BudgetProfileCrudTests
         _profiles.ListPaymentMethodIdsByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<List<Guid>>(new InvalidOperationException("db down")));
 
-        await new DeleteBudgetProfileCommandHandler(Access, _profiles).Handle(
-            new DeleteBudgetProfileCommand(adminId, profileId), CancellationToken.None);
+        await new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access).DeleteBudgetProfile(adminId, profileId, CancellationToken.None);
 
         await _profiles.Received(1).DeleteAsync(profileId, Arg.Any<CancellationToken>());
         await _profiles.DidNotReceive().DeletePaymentMethodsByIdsAsync(Arg.Any<List<Guid>>(), Arg.Any<CancellationToken>());

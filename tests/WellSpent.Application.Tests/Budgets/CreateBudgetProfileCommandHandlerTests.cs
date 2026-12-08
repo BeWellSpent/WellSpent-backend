@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
-using WellSpent.Application.Budgets.CreateBudgetProfile;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -24,10 +23,8 @@ public sealed class CreateBudgetProfileCommandHandlerTests
         _profiles.ListSavingsSourcesAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns([]);
     }
 
-    private CreateBudgetProfileCommandHandler CreateHandler() =>
-        new(_profiles, _users, _transactions, _fixedExpenses, TaxReserve,
-            new PeriodPlanSnapshotter(_profiles, _transactions, Substitute.For<IExpenseAllocationRepository>(), _fixedExpenses, Substitute.For<IBudgetPeriodPlanRepository>(), NullLogger<PeriodPlanSnapshotter>.Instance),
-            NullLogger<CreateBudgetProfileCommandHandler>.Instance);
+    private BudgetProfileService CreateHandler() =>
+        new(_profiles, _users, _transactions, _fixedExpenses, TaxReserve, new PeriodPlanSnapshotter(_profiles, _transactions, Substitute.For<IExpenseAllocationRepository>(), _fixedExpenses, Substitute.For<IBudgetPeriodPlanRepository>(), NullLogger<PeriodPlanSnapshotter>.Instance), NullLogger<BudgetProfileService>.Instance, null!);
 
     private User SetUpOwner(Guid userId, string? countryCode = "US")
     {
@@ -43,8 +40,7 @@ public sealed class CreateBudgetProfileCommandHandlerTests
         _profiles.ListByUserIdAsync(userId, Arg.Any<CancellationToken>())
             .Returns([new BudgetProfile { Id = Guid.NewGuid(), UserId = userId, Name = "Existing" }]);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new CreateBudgetProfileCommand(userId, "New Budget", "monthly"), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().CreateBudgetProfile(userId, "New Budget", "monthly", CancellationToken.None));
     }
 
     [Fact]
@@ -54,8 +50,7 @@ public sealed class CreateBudgetProfileCommandHandlerTests
         _profiles.ListByUserIdAsync(userId, Arg.Any<CancellationToken>()).Returns([]);
         _profiles.ExistsByNameAndUserAsync("My Budget", userId, Arg.Any<CancellationToken>()).Returns(true);
 
-        await Assert.ThrowsAsync<DuplicateException>(() => CreateHandler().Handle(
-            new CreateBudgetProfileCommand(userId, "My Budget", "monthly"), CancellationToken.None));
+        await Assert.ThrowsAsync<DuplicateException>(() => CreateHandler().CreateBudgetProfile(userId, "My Budget", "monthly", CancellationToken.None));
     }
 
     [Fact]
@@ -75,7 +70,7 @@ public sealed class CreateBudgetProfileCommandHandlerTests
             .Returns(ci => ci.Arg<BudgetPeriod>());
         _profiles.ListIncomeSourcesAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await CreateHandler().Handle(new CreateBudgetProfileCommand(userId, "My Budget", "monthly"), CancellationToken.None);
+        var result = await CreateHandler().CreateBudgetProfile(userId, "My Budget", "monthly", CancellationToken.None);
 
         Assert.Equal("AR", result.Profile.CountryCode);
         Assert.NotNull(result.Period);
@@ -99,7 +94,7 @@ public sealed class CreateBudgetProfileCommandHandlerTests
         _profiles.CreatePeriodAsync(Arg.Any<BudgetPeriod>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<BudgetPeriod>());
 
-        var result = await CreateHandler().Handle(new CreateBudgetProfileCommand(userId, "My Budget", "monthly"), CancellationToken.None);
+        var result = await CreateHandler().CreateBudgetProfile(userId, "My Budget", "monthly", CancellationToken.None);
 
         Assert.Equal("My Budget", result.Profile.Name);
     }
@@ -118,7 +113,7 @@ public sealed class CreateBudgetProfileCommandHandlerTests
         _profiles.GetLatestPeriodAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPeriod>(new InvalidOperationException("db down")));
 
-        var result = await CreateHandler().Handle(new CreateBudgetProfileCommand(userId, "My Budget", "monthly"), CancellationToken.None);
+        var result = await CreateHandler().CreateBudgetProfile(userId, "My Budget", "monthly", CancellationToken.None);
 
         Assert.Null(result.Period);
     }

@@ -1,9 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using WellSpent.Application.Budgets.AddSavingsSource;
-using WellSpent.Application.Budgets.DeleteSavingsSource;
-using WellSpent.Application.Budgets.ListSavingsSources;
-using WellSpent.Application.Budgets.UpdateSavingsSource;
+using WellSpent.Application.Budgets;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
@@ -18,9 +15,9 @@ public sealed class SavingsSourceTests
     private readonly ITransactionRepository _transactions = Substitute.For<ITransactionRepository>();
     private BudgetAccessGuard Access => new(_profiles);
 
-    private AddSavingsSourceCommandHandler AddHandler => new(Access, _profiles, _transactions, NullLogger<AddSavingsSourceCommandHandler>.Instance);
-    private UpdateSavingsSourceCommandHandler UpdateHandler => new(Access, _profiles, _transactions, NullLogger<UpdateSavingsSourceCommandHandler>.Instance);
-    private DeleteSavingsSourceCommandHandler DeleteHandler => new(Access, _profiles, _transactions, NullLogger<DeleteSavingsSourceCommandHandler>.Instance);
+    private SavingsService AddHandler => new(Access, _profiles, _transactions, NullLogger<SavingsService>.Instance);
+    private SavingsService UpdateHandler => new(Access, _profiles, _transactions, NullLogger<SavingsService>.Instance);
+    private SavingsService DeleteHandler => new(Access, _profiles, _transactions, NullLogger<SavingsService>.Instance);
 
     private (Guid AdminId, Guid ProfileId) SetUpOwner()
     {
@@ -44,7 +41,7 @@ public sealed class SavingsSourceTests
         var days = Enumerable.Range(1, count).ToArray();
 
         await Assert.ThrowsAsync<AppValidationException>(() => AddHandler
-            .Handle(new AddSavingsSourceCommand(adminId, profileId, "Emergency fund", new Money(200, 0), null, days), CancellationToken.None));
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, days, CancellationToken.None));
     }
 
     [Theory]
@@ -58,7 +55,7 @@ public sealed class SavingsSourceTests
         _profiles.AddSavingsSourceAsync(Arg.Any<SavingsSource>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<SavingsSource>());
 
         var result = await AddHandler
-            .Handle(new AddSavingsSourceCommand(adminId, profileId, "Emergency fund", new Money(200, 0), null, days), CancellationToken.None);
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, days, CancellationToken.None);
 
         Assert.Equal(expectedFrequency, result.Frequency);
     }
@@ -74,7 +71,7 @@ public sealed class SavingsSourceTests
             .Returns(ci => { captured = ci.Arg<SavingsSource>(); return captured; });
 
         await AddHandler
-            .Handle(new AddSavingsSourceCommand(adminId, profileId, "Emergency fund", new Money(200, 0), pmId, [1]), CancellationToken.None);
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), pmId, [1], CancellationToken.None);
 
         Assert.Equal(42, captured!.BudgetPersonId);
     }
@@ -88,7 +85,7 @@ public sealed class SavingsSourceTests
             .Returns(Task.FromException<int?>(new NotFoundException("payment_method", pmId.ToString())));
 
         await Assert.ThrowsAsync<NotFoundException>(() => AddHandler
-            .Handle(new AddSavingsSourceCommand(adminId, profileId, "Emergency fund", new Money(200, 0), pmId, [1]), CancellationToken.None));
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), pmId, [1], CancellationToken.None));
     }
 
     [Fact]
@@ -105,7 +102,7 @@ public sealed class SavingsSourceTests
             .Returns(ci => { captured = ci.Arg<SavingsSource>(); return captured; });
 
         await UpdateHandler
-            .Handle(new UpdateSavingsSourceCommand(adminId, 1, profileId, "x", new Money(200, 0), null, []), CancellationToken.None);
+            .UpdateSavingsSource(adminId, 1, profileId, "x", new Money(200, 0), null, [], CancellationToken.None);
 
         Assert.Equal("", captured!.Frequency);
     }
@@ -118,7 +115,7 @@ public sealed class SavingsSourceTests
             .Returns(Task.FromException<SavingsSource>(new NotFoundException("savings_source", "99")));
 
         await Assert.ThrowsAsync<NotFoundException>(() => UpdateHandler
-            .Handle(new UpdateSavingsSourceCommand(adminId, 99, profileId, "x", new Money(200, 0), null, [1]), CancellationToken.None));
+            .UpdateSavingsSource(adminId, 99, profileId, "x", new Money(200, 0), null, [1], CancellationToken.None));
     }
 
     [Fact]
@@ -129,8 +126,8 @@ public sealed class SavingsSourceTests
             new SavingsSource { Id = 1, BudgetProfileId = profileId, Name = "Fund", Amount = 100m, Frequency = "monthly", PaymentDays = [1] },
         ]);
 
-        var result = await new ListSavingsSourcesQueryHandler(Access, _profiles)
-            .Handle(new ListSavingsSourcesQuery(adminId, profileId), CancellationToken.None);
+        var result = await new SavingsService(Access, _profiles, null!, null!)
+            .ListSavingsSources(adminId, profileId, CancellationToken.None);
 
         Assert.Single(result);
         Assert.Equal("Fund", result[0].Name);
@@ -145,7 +142,7 @@ public sealed class SavingsSourceTests
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
         await Assert.ThrowsAsync<ForbiddenException>(() => DeleteHandler
-            .Handle(new DeleteSavingsSourceCommand(viewerId, 1, profileId), CancellationToken.None));
+            .DeleteSavingsSource(viewerId, 1, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -156,7 +153,7 @@ public sealed class SavingsSourceTests
             .Returns(new SavingsSource { Id = 1, BudgetProfileId = profileId, Name = "x" });
 
         await DeleteHandler
-            .Handle(new DeleteSavingsSourceCommand(adminId, 1, profileId), CancellationToken.None);
+            .DeleteSavingsSource(adminId, 1, profileId, CancellationToken.None);
 
         await _profiles.Received(1).DeleteSavingsSourceAsync(1, profileId, Arg.Any<CancellationToken>());
     }

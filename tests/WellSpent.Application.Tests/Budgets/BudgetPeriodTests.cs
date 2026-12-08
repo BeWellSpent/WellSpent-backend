@@ -3,9 +3,6 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Budgets;
-using WellSpent.Application.Budgets.CreateBudgetPeriod;
-using WellSpent.Application.Budgets.GetBudgetPeriod;
-using WellSpent.Application.Budgets.ListBudgetPeriods;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Notifications;
@@ -394,11 +391,8 @@ public sealed class CreateBudgetPeriodCommandHandlerTests
             Substitute.For<IExpenseAllocationRepository>(), Substitute.For<IEmailSender>(),
             Options.Create(new AuthOptions()), NullLogger<NotificationDispatcher>.Instance);
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new CreateBudgetPeriodCommandHandler(
-            new BudgetAccessGuard(profiles), profiles, transactions, fixedExpenses, taxReserve,
-            new PeriodPlanSnapshotter(profiles, transactions, Substitute.For<IExpenseAllocationRepository>(), fixedExpenses, Substitute.For<IBudgetPeriodPlanRepository>(), NullLogger<PeriodPlanSnapshotter>.Instance),
-            notifications, NullLogger<CreateBudgetPeriodCommandHandler>.Instance)
-            .Handle(new CreateBudgetPeriodCommand(viewerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new BudgetPeriodService(new BudgetAccessGuard(profiles), profiles, transactions, fixedExpenses, taxReserve, new PeriodPlanSnapshotter(profiles, transactions, Substitute.For<IExpenseAllocationRepository>(), fixedExpenses, Substitute.For<IBudgetPeriodPlanRepository>(), NullLogger<PeriodPlanSnapshotter>.Instance), notifications, NullLogger<BudgetPeriodService>.Instance)
+            .CreateBudgetPeriod(viewerId, profileId, CancellationToken.None));
     }
 }
 
@@ -415,8 +409,8 @@ public sealed class ListAndGetBudgetPeriodTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new ListBudgetPeriodsQueryHandler(new BudgetAccessGuard(_profiles), _profiles)
-            .Handle(new ListBudgetPeriodsQuery(strangerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new BudgetPeriodService(new BudgetAccessGuard(_profiles), _profiles, null!, null!, null!, null!, null!, null!)
+            .ListBudgetPeriods(strangerId, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -430,8 +424,8 @@ public sealed class ListAndGetBudgetPeriodTests
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>())
             .Returns(new BudgetProfile { Id = profileId, UserId = ownerId, Name = "x" });
 
-        var result = await new GetBudgetPeriodQueryHandler(new BudgetAccessGuard(_profiles), _profiles)
-            .Handle(new GetBudgetPeriodQuery(ownerId, periodId), CancellationToken.None);
+        var result = await new BudgetPeriodService(new BudgetAccessGuard(_profiles), _profiles, null!, null!, null!, null!, null!, null!)
+            .GetBudgetPeriod(ownerId, periodId, CancellationToken.None);
 
         Assert.Equal(periodId, result.Id);
     }

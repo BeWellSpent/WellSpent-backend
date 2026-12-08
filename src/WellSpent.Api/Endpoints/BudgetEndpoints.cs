@@ -1,35 +1,7 @@
 using WellSpent.Application.Reports;
 using WellSpent.Application.FixedExpenses;
-using MediatR;
 using WellSpent.Api.Auth;
-using WellSpent.Application.Budgets.AddBudgetPeople;
-using WellSpent.Application.Budgets.AddIncomeSource;
-using WellSpent.Application.Budgets.AddSavingsSource;
-using WellSpent.Application.Budgets.CreateBudgetPeriod;
-using WellSpent.Application.Budgets.CreateBudgetProfile;
-using WellSpent.Application.Budgets.DeleteBudgetProfile;
-using WellSpent.Application.Budgets.DeleteIncomeSource;
-using WellSpent.Application.Budgets.DeleteSavingsSource;
-using WellSpent.Application.Budgets.GetBudgetPeriod;
-using WellSpent.Application.Budgets.GetBudgetProfile;
-using WellSpent.Application.Budgets.ListBudgetPeople;
-using WellSpent.Application.Budgets.ListBudgetPeriods;
-using WellSpent.Application.Budgets.ListBudgetProfiles;
-using WellSpent.Application.Budgets.ListIncomeEntries;
-using WellSpent.Application.Budgets.ListIncomeSources;
-using WellSpent.Application.Budgets.ListSavingsSources;
-using WellSpent.Application.Budgets.RemoveBudgetPerson;
-using WellSpent.Application.Budgets.SetBudgetAutoUpdatePlannedAmount;
-using WellSpent.Application.Budgets.SetBudgetPeriodSettings;
-using WellSpent.Application.Budgets.UpdateBudgetPerson;
-using WellSpent.Application.Budgets.UpdateBudgetPersonRole;
-using WellSpent.Application.Budgets.UpdateBudgetProfile;
-using WellSpent.Application.Budgets.UpdateIncomeEntry;
-using WellSpent.Application.Budgets.UpdateIncomeSource;
-using WellSpent.Application.Budgets.UpdateMyBudgetPreferences;
-using WellSpent.Application.Budgets.UpdateMyFocusedViewPreference;
-using WellSpent.Application.Budgets.UpdateMyManualMatchReviewPreference;
-using WellSpent.Application.Budgets.UpdateSavingsSource;
+using WellSpent.Application.Budgets;
 using WellSpent.Application.Common;
 using WellSpent.Application.ExpenseAllocations;
 using WellSpent.Application.ExpenseSummary;
@@ -45,112 +17,110 @@ public static class BudgetEndpoints
         var group = app.MapGroup("/rest/v1/budgets").WithTags("budgets").RequireAuthorization();
 
         // ── Profile CRUD ─────────────────────────────────────────────────
-        group.MapPost("", async (CreateBudgetProfileRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("", async (CreateBudgetProfileRequestBody body, HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new CreateBudgetProfileCommand(CurrentUser.GetId(ctx), body.Name, body.Cycle), ct);
+            var result = await budgetProfileService.CreateBudgetProfile(CurrentUser.GetId(ctx), body.Name, body.Cycle, ct);
             return Results.Ok(new { profile = result.Profile, period = result.Period });
         });
 
-        group.MapGet("", async (HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("", async (HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            var profiles = await sender.Send(new ListBudgetProfilesQuery(CurrentUser.GetId(ctx)), ct);
+            var profiles = await budgetProfileService.ListBudgetProfiles(CurrentUser.GetId(ctx), ct);
             return Results.Ok(new { profiles });
         });
 
-        group.MapGet("/{id:guid}", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}", async (Guid id, HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            var profile = await sender.Send(new GetBudgetProfileQuery(CurrentUser.GetId(ctx), id), ct);
+            var profile = await budgetProfileService.GetBudgetProfile(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { profile });
         });
 
-        group.MapPut("/{id:guid}", async (Guid id, UpdateBudgetProfileRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, UpdateBudgetProfileRequestBody body, HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            var profile = await sender.Send(new UpdateBudgetProfileCommand(CurrentUser.GetId(ctx), id, body.Name, body.Cycle), ct);
+            var profile = await budgetProfileService.UpdateBudgetProfile(CurrentUser.GetId(ctx), id, body.Name, body.Cycle, ct);
             return Results.Ok(new { profile });
         });
 
-        group.MapPut("/{id:guid}/auto-update-planned-amount", async (Guid id, EnabledRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/auto-update-planned-amount", async (Guid id, EnabledRequestBody body, HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            var profile = await sender.Send(new SetBudgetAutoUpdatePlannedAmountCommand(CurrentUser.GetId(ctx), id, body.Enabled), ct);
+            var profile = await budgetProfileService.SetBudgetAutoUpdatePlannedAmount(CurrentUser.GetId(ctx), id, body.Enabled, ct);
             return Results.Ok(new { profile });
         });
 
-        group.MapPut("/{id:guid}/period-settings", async (Guid id, PeriodSettingsRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/period-settings", async (Guid id, PeriodSettingsRequestBody body, HttpContext ctx, BudgetPeriodService budgetPeriodService, CancellationToken ct) =>
         {
-            var profile = await sender.Send(new SetBudgetPeriodSettingsCommand(CurrentUser.GetId(ctx), id, body.PeriodMode, body.PeriodCloseDay), ct);
+            var profile = await budgetPeriodService.SetBudgetPeriodSettings(CurrentUser.GetId(ctx), id, body.PeriodMode, body.PeriodCloseDay, ct);
             return Results.Ok(new { profile });
         });
 
-        group.MapDelete("/{id:guid}", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            await sender.Send(new DeleteBudgetProfileCommand(CurrentUser.GetId(ctx), id), ct);
+            await budgetProfileService.DeleteBudgetProfile(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok();
         });
 
         // ── Period ───────────────────────────────────────────────────────
-        group.MapPost("/{id:guid}/periods", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/periods", async (Guid id, HttpContext ctx, BudgetPeriodService budgetPeriodService, CancellationToken ct) =>
         {
-            var period = await sender.Send(new CreateBudgetPeriodCommand(CurrentUser.GetId(ctx), id), ct);
+            var period = await budgetPeriodService.CreateBudgetPeriod(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { period });
         });
 
-        group.MapGet("/{id:guid}/periods", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/periods", async (Guid id, HttpContext ctx, BudgetPeriodService budgetPeriodService, CancellationToken ct) =>
         {
-            var periods = await sender.Send(new ListBudgetPeriodsQuery(CurrentUser.GetId(ctx), id), ct);
+            var periods = await budgetPeriodService.ListBudgetPeriods(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { periods });
         });
 
         // ── People ───────────────────────────────────────────────────────
-        group.MapPost("/{id:guid}/people", async (Guid id, AddBudgetPeopleRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/people", async (Guid id, AddBudgetPeopleRequestBody body, HttpContext ctx, BudgetPeopleService budgetPeopleService, CancellationToken ct) =>
         {
             var people = body.People.Select(p => new NewBudgetPersonInput(p.UserName, p.UserId, p.Color ?? "")).ToList();
-            var result = await sender.Send(new AddBudgetPeopleCommand(CurrentUser.GetId(ctx), id, people), ct);
+            var result = await budgetPeopleService.AddBudgetPeople(CurrentUser.GetId(ctx), id, people, ct);
             return Results.Ok(new { people = result });
         });
 
-        group.MapGet("/{id:guid}/people", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/people", async (Guid id, HttpContext ctx, BudgetPeopleService budgetPeopleService, CancellationToken ct) =>
         {
-            var people = await sender.Send(new ListBudgetPeopleQuery(CurrentUser.GetId(ctx), id), ct);
+            var people = await budgetPeopleService.ListBudgetPeople(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { people });
         });
 
-        group.MapPut("/{id:guid}/people/{personId:int}", async (Guid id, int personId, UpdatePersonRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/people/{personId:int}", async (Guid id, int personId, UpdatePersonRequestBody body, HttpContext ctx, BudgetPeopleService budgetPeopleService, CancellationToken ct) =>
         {
-            var person = await sender.Send(new UpdateBudgetPersonCommand(CurrentUser.GetId(ctx), id, personId, body.Color), ct);
+            var person = await budgetPeopleService.UpdateBudgetPerson(CurrentUser.GetId(ctx), id, personId, body.Color, ct);
             return Results.Ok(new { person });
         });
 
-        group.MapPut("/{id:guid}/people/{personId:int}/role", async (Guid id, int personId, UpdateRoleRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/people/{personId:int}/role", async (Guid id, int personId, UpdateRoleRequestBody body, HttpContext ctx, BudgetPeopleService budgetPeopleService, CancellationToken ct) =>
         {
-            var person = await sender.Send(new UpdateBudgetPersonRoleCommand(CurrentUser.GetId(ctx), id, personId, body.Role), ct);
+            var person = await budgetPeopleService.UpdateBudgetPersonRole(CurrentUser.GetId(ctx), id, personId, body.Role, ct);
             return Results.Ok(new { person });
         });
 
         group.MapDelete("/{id:guid}/people/{personId:int}", async (
             Guid id, int personId, int? replacementPersonId, Guid? replacementPaymentMethodId,
-            HttpContext ctx, ISender sender, CancellationToken ct) =>
+            HttpContext ctx, BudgetPeopleService budgetPeopleService, CancellationToken ct) =>
         {
-            await sender.Send(new RemoveBudgetPersonCommand(
-                CurrentUser.GetId(ctx), id, personId, replacementPersonId ?? 0, replacementPaymentMethodId), ct);
+            await budgetPeopleService.RemoveBudgetPerson(CurrentUser.GetId(ctx), id, personId, replacementPersonId ?? 0, replacementPaymentMethodId, ct);
             return Results.Ok();
         });
 
-        group.MapPut("/{id:guid}/my-preferences", async (Guid id, MyPreferencesRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/my-preferences", async (Guid id, MyPreferencesRequestBody body, HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            var person = await sender.Send(new UpdateMyBudgetPreferencesCommand(
-                CurrentUser.GetId(ctx), id, body.PlanChartType, body.OverviewChartType), ct);
+            var person = await budgetProfileService.UpdateMyBudgetPreferences(CurrentUser.GetId(ctx), id, body.PlanChartType, body.OverviewChartType, ct);
             return Results.Ok(new { person });
         });
 
-        group.MapPut("/{id:guid}/my-manual-match-review-preference", async (Guid id, EnabledRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/my-manual-match-review-preference", async (Guid id, EnabledRequestBody body, HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            var person = await sender.Send(new UpdateMyManualMatchReviewPreferenceCommand(CurrentUser.GetId(ctx), id, body.Enabled), ct);
+            var person = await budgetProfileService.UpdateMyManualMatchReviewPreference(CurrentUser.GetId(ctx), id, body.Enabled, ct);
             return Results.Ok(new { person });
         });
 
-        group.MapPut("/{id:guid}/my-focused-view-preference", async (Guid id, EnabledRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/my-focused-view-preference", async (Guid id, EnabledRequestBody body, HttpContext ctx, BudgetProfileService budgetProfileService, CancellationToken ct) =>
         {
-            var person = await sender.Send(new UpdateMyFocusedViewPreferenceCommand(CurrentUser.GetId(ctx), id, body.Enabled), ct);
+            var person = await budgetProfileService.UpdateMyFocusedViewPreference(CurrentUser.GetId(ctx), id, body.Enabled, ct);
             return Results.Ok(new { person });
         });
 
@@ -162,62 +132,54 @@ public static class BudgetEndpoints
         });
 
         // ── Income sources ───────────────────────────────────────────────
-        group.MapPost("/{id:guid}/income-sources", async (Guid id, IncomeSourceRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/income-sources", async (Guid id, IncomeSourceRequestBody body, HttpContext ctx, IncomeService incomeService, CancellationToken ct) =>
         {
-            var source = await sender.Send(new AddIncomeSourceCommand(
-                CurrentUser.GetId(ctx), id, body.Name, body.IncomeType, body.DefaultAmount,
-                body.Recurring, body.BudgetPersonId, body.PaymentFrequency, body.BeforeTax,
-                body.AnchorDate, body.EarlyArrivalToleranceDays, body.AdjustForWeekends, body.StartsPeriod), ct);
+            var source = await incomeService.AddIncomeSource(CurrentUser.GetId(ctx), id, body.Name, body.IncomeType, body.DefaultAmount, body.Recurring, body.BudgetPersonId, body.PaymentFrequency, body.BeforeTax, body.AnchorDate, body.EarlyArrivalToleranceDays, body.AdjustForWeekends, body.StartsPeriod, ct);
             return Results.Ok(new { source });
         });
 
-        group.MapGet("/{id:guid}/income-sources", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/income-sources", async (Guid id, HttpContext ctx, IncomeService incomeService, CancellationToken ct) =>
         {
-            var sources = await sender.Send(new ListIncomeSourcesQuery(CurrentUser.GetId(ctx), id), ct);
+            var sources = await incomeService.ListIncomeSources(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { sources });
         });
 
         group.MapPut("/{id:guid}/income-sources/{sourceId:int}", async (
-            Guid id, int sourceId, IncomeSourceRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+            Guid id, int sourceId, IncomeSourceRequestBody body, HttpContext ctx, IncomeService incomeService, CancellationToken ct) =>
         {
-            var source = await sender.Send(new UpdateIncomeSourceCommand(
-                CurrentUser.GetId(ctx), sourceId, id, body.Name, body.IncomeType, body.DefaultAmount,
-                body.Recurring, body.BudgetPersonId, body.PaymentFrequency, body.BeforeTax,
-                body.AnchorDate, body.EarlyArrivalToleranceDays, body.AdjustForWeekends, body.StartsPeriod), ct);
+            var source = await incomeService.UpdateIncomeSource(CurrentUser.GetId(ctx), sourceId, id, body.Name, body.IncomeType, body.DefaultAmount, body.Recurring, body.BudgetPersonId, body.PaymentFrequency, body.BeforeTax, body.AnchorDate, body.EarlyArrivalToleranceDays, body.AdjustForWeekends, body.StartsPeriod, ct);
             return Results.Ok(new { source });
         });
 
-        group.MapDelete("/{id:guid}/income-sources/{sourceId:int}", async (Guid id, int sourceId, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}/income-sources/{sourceId:int}", async (Guid id, int sourceId, HttpContext ctx, IncomeService incomeService, CancellationToken ct) =>
         {
-            await sender.Send(new DeleteIncomeSourceCommand(CurrentUser.GetId(ctx), sourceId, id), ct);
+            await incomeService.DeleteIncomeSource(CurrentUser.GetId(ctx), sourceId, id, ct);
             return Results.Ok();
         });
 
         // ── Savings sources ──────────────────────────────────────────────
-        group.MapPost("/{id:guid}/savings-sources", async (Guid id, SavingsSourceRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/savings-sources", async (Guid id, SavingsSourceRequestBody body, HttpContext ctx, SavingsService savingsService, CancellationToken ct) =>
         {
-            var source = await sender.Send(new AddSavingsSourceCommand(
-                CurrentUser.GetId(ctx), id, body.Name, body.Amount, body.PaymentMethodId, body.PaymentDays ?? []), ct);
+            var source = await savingsService.AddSavingsSource(CurrentUser.GetId(ctx), id, body.Name, body.Amount, body.PaymentMethodId, body.PaymentDays ?? [], ct);
             return Results.Ok(new { source });
         });
 
-        group.MapGet("/{id:guid}/savings-sources", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/savings-sources", async (Guid id, HttpContext ctx, SavingsService savingsService, CancellationToken ct) =>
         {
-            var sources = await sender.Send(new ListSavingsSourcesQuery(CurrentUser.GetId(ctx), id), ct);
+            var sources = await savingsService.ListSavingsSources(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { sources });
         });
 
         group.MapPut("/{id:guid}/savings-sources/{sourceId:int}", async (
-            Guid id, int sourceId, SavingsSourceRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+            Guid id, int sourceId, SavingsSourceRequestBody body, HttpContext ctx, SavingsService savingsService, CancellationToken ct) =>
         {
-            var source = await sender.Send(new UpdateSavingsSourceCommand(
-                CurrentUser.GetId(ctx), sourceId, id, body.Name, body.Amount, body.PaymentMethodId, body.PaymentDays ?? []), ct);
+            var source = await savingsService.UpdateSavingsSource(CurrentUser.GetId(ctx), sourceId, id, body.Name, body.Amount, body.PaymentMethodId, body.PaymentDays ?? [], ct);
             return Results.Ok(new { source });
         });
 
-        group.MapDelete("/{id:guid}/savings-sources/{sourceId:int}", async (Guid id, int sourceId, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}/savings-sources/{sourceId:int}", async (Guid id, int sourceId, HttpContext ctx, SavingsService savingsService, CancellationToken ct) =>
         {
-            await sender.Send(new DeleteSavingsSourceCommand(CurrentUser.GetId(ctx), sourceId, id), ct);
+            await savingsService.DeleteSavingsSource(CurrentUser.GetId(ctx), sourceId, id, ct);
             return Results.Ok();
         });
 
@@ -286,23 +248,23 @@ public static class BudgetEndpoints
         // Separate namespace — GET /rest/v1/budgets/{id}/periods is the
         // profile-scoped list; a single period is looked up by its own id.
         var periodGroup = app.MapGroup("/rest/v1/budget-periods").WithTags("budgets").RequireAuthorization();
-        periodGroup.MapGet("/{id:guid}", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        periodGroup.MapGet("/{id:guid}", async (Guid id, HttpContext ctx, BudgetPeriodService budgetPeriodService, CancellationToken ct) =>
         {
-            var period = await sender.Send(new GetBudgetPeriodQuery(CurrentUser.GetId(ctx), id), ct);
+            var period = await budgetPeriodService.GetBudgetPeriod(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { period });
         });
 
         // ── Income entries ───────────────────────────────────────────────
-        periodGroup.MapGet("/{id:guid}/income-entries", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        periodGroup.MapGet("/{id:guid}/income-entries", async (Guid id, HttpContext ctx, IncomeService incomeService, CancellationToken ct) =>
         {
-            var entries = await sender.Send(new ListIncomeEntriesQuery(CurrentUser.GetId(ctx), id), ct);
+            var entries = await incomeService.ListIncomeEntries(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { entries });
         });
 
         periodGroup.MapPut("/{id:guid}/income-entries/{entryId:int}", async (
-            Guid id, int entryId, UpdateIncomeEntryRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+            Guid id, int entryId, UpdateIncomeEntryRequestBody body, HttpContext ctx, IncomeService incomeService, CancellationToken ct) =>
         {
-            var entry = await sender.Send(new UpdateIncomeEntryCommand(CurrentUser.GetId(ctx), entryId, id, body.Amount), ct);
+            var entry = await incomeService.UpdateIncomeEntry(CurrentUser.GetId(ctx), entryId, id, body.Amount, ct);
             return Results.Ok(new { entry });
         });
 

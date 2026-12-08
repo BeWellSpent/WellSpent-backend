@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
-using WellSpent.Application.Budgets.SetBudgetPeriodSettings;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
@@ -106,7 +105,7 @@ public sealed class PeriodModeTests
 
     // ── Settings command ────────────────────────────────────────────────────
 
-    private static (SetBudgetPeriodSettingsCommandHandler Handler, IBudgetProfileRepository Profiles, BudgetProfile Profile, Guid AdminId) Settings(string cycle = "monthly")
+    private static (BudgetPeriodService Handler, IBudgetProfileRepository Profiles, BudgetProfile Profile, Guid AdminId) Settings(string cycle = "monthly")
     {
         var profiles = Substitute.For<IBudgetProfileRepository>();
         var adminId = Guid.NewGuid();
@@ -116,7 +115,7 @@ public sealed class PeriodModeTests
         profiles.GetLatestPeriodAsync(profile.Id, Arg.Any<CancellationToken>())
             .Returns(new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profile.Id, StartDate = new DateOnly(2026, 11, 26), EndDate = new DateOnly(2026, 12, 31) });
         profiles.SetPeriodSettingsAsync(profile.Id, Arg.Any<string>(), Arg.Any<int?>(), Arg.Any<CancellationToken>()).Returns(ci => profile);
-        return (new SetBudgetPeriodSettingsCommandHandler(new BudgetAccessGuard(profiles), profiles, NullLogger<SetBudgetPeriodSettingsCommandHandler>.Instance), profiles, profile, adminId);
+        return (new BudgetPeriodService(new BudgetAccessGuard(profiles), profiles, null!, null!, null!, null!, null!, NullLogger<BudgetPeriodService>.Instance), profiles, profile, adminId);
     }
 
     [Fact]
@@ -124,7 +123,7 @@ public sealed class PeriodModeTests
     {
         var (handler, profiles, profile, adminId) = Settings();
 
-        await handler.Handle(new SetBudgetPeriodSettingsCommand(adminId, profile.Id, "paydays", null), CancellationToken.None);
+        await handler.SetBudgetPeriodSettings(adminId, profile.Id, "paydays", null, CancellationToken.None);
 
         await profiles.Received().SetPeriodSettingsAsync(profile.Id, "paydays", 1, Arg.Any<CancellationToken>()); // payday 31 wraps to the 1st
         await profiles.Received().UpdatePeriodDatesAsync(Arg.Any<Guid>(), new DateOnly(2026, 11, 26), new DateOnly(2026, 12, 31), false, Arg.Any<CancellationToken>());
@@ -135,7 +134,7 @@ public sealed class PeriodModeTests
     {
         var (handler, profiles, profile, adminId) = Settings();
 
-        await handler.Handle(new SetBudgetPeriodSettingsCommand(adminId, profile.Id, "calendar", null), CancellationToken.None);
+        await handler.SetBudgetPeriodSettings(adminId, profile.Id, "calendar", null, CancellationToken.None);
 
         await profiles.Received().SetPeriodSettingsAsync(profile.Id, "calendar", null, Arg.Any<CancellationToken>());
         await profiles.Received().UpdatePeriodDatesAsync(Arg.Any<Guid>(), Arg.Any<DateOnly>(), Arg.Any<DateOnly>(), true, Arg.Any<CancellationToken>());
@@ -152,7 +151,7 @@ public sealed class PeriodModeTests
         var (handler, _, profile, adminId) = Settings(cycle);
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            handler.Handle(new SetBudgetPeriodSettingsCommand(adminId, profile.Id, mode, closeDay), CancellationToken.None));
+            handler.SetBudgetPeriodSettings(adminId, profile.Id, mode, closeDay, CancellationToken.None));
     }
 
     [Fact]
@@ -164,6 +163,6 @@ public sealed class PeriodModeTests
             .Returns(new BudgetPerson { Id = 9, BudgetProfileId = profile.Id, UserId = stranger, Role = "collaborator" });
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            handler.Handle(new SetBudgetPeriodSettingsCommand(stranger, profile.Id, "paydays", null), CancellationToken.None));
+            handler.SetBudgetPeriodSettings(stranger, profile.Id, "paydays", null, CancellationToken.None));
     }
 }
