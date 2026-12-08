@@ -63,7 +63,10 @@ public sealed class OpeningBalanceTests
         var created = new PaymentMethod { Id = Guid.NewGuid(), Name = "Card" };
         _transactions.CreatePaymentMethodAsync(Arg.Any<PaymentMethod>(), Arg.Any<CancellationToken>()).Returns(created);
         _transactions.GetPaymentMethodAsync(created.Id, Arg.Any<CancellationToken>()).Returns(created);
-        var handler = new PaymentMethodService(_transactions, null!, null!, null!);
+        var profileId = Guid.NewGuid();
+        _profiles.GetPersonByIdAsync(1, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, Role = "admin" });
+        _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = _userId, Name = "x" });
+        var handler = Handler();
 
         await handler.CreatePaymentMethod(_userId, "Card", "credit", 1, "#fff", 300m, new DateOnly(2026, 11, 1), CancellationToken.None);
         await handler.CreatePaymentMethod(_userId, "Checking", "debit", 1, "#fff", 300m, null, CancellationToken.None);

@@ -375,7 +375,11 @@ public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionR
             WHERE payment_method_id = {id} AND budget_profile_id = {budgetProfileId}
             """, ct);
         await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE payment_methods SET is_active = FALSE WHERE id = {id}", ct);
+            $"""
+            UPDATE payment_methods SET is_active = FALSE
+            WHERE id = {id}
+              AND budget_person_id IN (SELECT m.id FROM budget_to_profile_mapping m WHERE m.budget_profile_id = {budgetProfileId})
+            """, ct);
         await tx.CommitAsync(ct);
     }
 
