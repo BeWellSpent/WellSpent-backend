@@ -2,13 +2,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.FixedExpenses;
-using WellSpent.Application.FixedExpenses.CreateFixedExpense;
-using WellSpent.Application.FixedExpenses.CreateFixedExpenseFromTransaction;
-using WellSpent.Application.FixedExpenses.CreateInstallmentPlan;
-using WellSpent.Application.FixedExpenses.DeleteFixedExpense;
-using WellSpent.Application.FixedExpenses.DeleteInstallmentPlan;
-using WellSpent.Application.FixedExpenses.ListFixedExpenses;
-using WellSpent.Application.FixedExpenses.UpdateFixedExpense;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -24,8 +17,7 @@ public sealed class FixedExpenseHandlerTests
     private readonly ITransactionReviewRepository _reviews = Substitute.For<ITransactionReviewRepository>();
     private BudgetAccessGuard Access => new(_profiles);
 
-    private UpdateFixedExpenseCommandHandler CreateUpdateFixedExpenseHandler() => new(
-        Access, _fixedExpenses, _profiles, _transactions, _reviews, NullLogger<UpdateFixedExpenseCommandHandler>.Instance);
+    private FixedExpenseService CreateUpdateFixedExpenseHandler() => new(Access, _fixedExpenses, _profiles, _transactions, _reviews, NullLogger<FixedExpenseService>.Instance, null!);
 
     private (Guid AdminId, Guid ProfileId) SetUpProfile()
     {
@@ -51,8 +43,8 @@ public sealed class FixedExpenseHandlerTests
 
         // EnsureMemberAsync (unlike EnsureAdmin/EnsureCollaboratorOrAbove) does not
         // collapse a non-member's lookup failure into Forbidden — it propagates as-is.
-        await Assert.ThrowsAsync<NotFoundException>(() => new ListFixedExpensesQueryHandler(Access, _fixedExpenses, _profiles)
-            .Handle(new ListFixedExpensesQuery(strangerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, null!, null!, null!, null!)
+            .ListFixedExpenses(strangerId, profileId, ct: CancellationToken.None));
     }
 
     [Fact]
@@ -63,8 +55,8 @@ public sealed class FixedExpenseHandlerTests
             new FixedExpense { Id = Guid.NewGuid(), BudgetProfileId = profileId, Name = "Rent", PlannedAmount = 60m, DayOfMonth = 15, CreatedAt = new DateTime(2026, 1, 15), IntervalMonths = 1, TotalPayments = 12 },
         ]);
 
-        var result = await new ListFixedExpensesQueryHandler(Access, _fixedExpenses, _profiles)
-            .Handle(new ListFixedExpensesQuery(adminId, profileId), CancellationToken.None);
+        var result = await new FixedExpenseService(Access, _fixedExpenses, _profiles, null!, null!, null!, null!)
+            .ListFixedExpenses(adminId, profileId, ct: CancellationToken.None);
 
         Assert.Single(result);
         Assert.Equal("Rent", result[0].Name);
@@ -78,8 +70,8 @@ public sealed class FixedExpenseHandlerTests
             .Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, UserId = adminId, Role = "admin" });
         _fixedExpenses.ListAsync(profileId, Arg.Any<CancellationToken>(), 5).Returns([]);
 
-        await new ListFixedExpensesQueryHandler(Access, _fixedExpenses, _profiles)
-            .Handle(new ListFixedExpensesQuery(adminId, profileId, FocusedView: true), CancellationToken.None);
+        await new FixedExpenseService(Access, _fixedExpenses, _profiles, null!, null!, null!, null!)
+            .ListFixedExpenses(adminId, profileId, focusedView: true, CancellationToken.None);
 
         await _fixedExpenses.Received(1).ListAsync(profileId, Arg.Any<CancellationToken>(), 5);
     }
@@ -90,8 +82,8 @@ public sealed class FixedExpenseHandlerTests
         var (adminId, profileId) = SetUpProfile();
         _fixedExpenses.ListAsync(profileId, Arg.Any<CancellationToken>()).Returns([]);
 
-        await new ListFixedExpensesQueryHandler(Access, _fixedExpenses, _profiles)
-            .Handle(new ListFixedExpensesQuery(adminId, profileId, FocusedView: false), CancellationToken.None);
+        await new FixedExpenseService(Access, _fixedExpenses, _profiles, null!, null!, null!, null!)
+            .ListFixedExpenses(adminId, profileId, focusedView: false, CancellationToken.None);
 
         await _fixedExpenses.Received(1).ListAsync(profileId, Arg.Any<CancellationToken>(), null);
         await _profiles.DidNotReceive().GetPersonByUserIdAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
@@ -107,8 +99,8 @@ public sealed class FixedExpenseHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new CreateFixedExpenseCommandHandler(Access, _fixedExpenses, _profiles, _transactions)
-            .Handle(new CreateFixedExpenseCommand(viewerId, profileId, Fields()), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateFixedExpense(viewerId, profileId, Fields(), CancellationToken.None));
     }
 
     [Fact]
@@ -124,8 +116,8 @@ public sealed class FixedExpenseHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<Transaction>());
 
-        var result = await new CreateFixedExpenseCommandHandler(Access, _fixedExpenses, _profiles, _transactions)
-            .Handle(new CreateFixedExpenseCommand(adminId, profileId, Fields(dayOfMonth: today.Day)), CancellationToken.None);
+        var result = await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateFixedExpense(adminId, profileId, Fields(dayOfMonth: today.Day), CancellationToken.None);
 
         Assert.NotNull(result.Transaction);
         await _transactions.Received(1).CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
@@ -142,8 +134,8 @@ public sealed class FixedExpenseHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<Transaction>());
 
-        var result = await new CreateFixedExpenseCommandHandler(Access, _fixedExpenses, _profiles, _transactions)
-            .Handle(new CreateFixedExpenseCommand(adminId, profileId, Fields(anchorDate: new DateOnly(2026, 11, 19))), CancellationToken.None);
+        var result = await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateFixedExpense(adminId, profileId, Fields(anchorDate: new DateOnly(2026, 11, 19)), CancellationToken.None);
 
         await _transactions.Received(1).CreateTransactionAsync(
             Arg.Is<Transaction>(t => t.Date == new DateOnly(2026, 11, 19)), Arg.Any<CancellationToken>());
@@ -162,8 +154,8 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.CreateAsync(Arg.Any<FixedExpense>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var fe = ci.Arg<FixedExpense>(); fe.Id = Guid.NewGuid(); return fe; });
 
-        var result = await new CreateFixedExpenseCommandHandler(Access, _fixedExpenses, _profiles, _transactions)
-            .Handle(new CreateFixedExpenseCommand(adminId, profileId, Fields(anchorDate: futureAnchor)), CancellationToken.None);
+        var result = await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateFixedExpense(adminId, profileId, Fields(anchorDate: futureAnchor), CancellationToken.None);
 
         Assert.Null(result.Transaction);
         await _transactions.DidNotReceive().CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
@@ -178,8 +170,8 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.CreateAsync(Arg.Any<FixedExpense>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var fe = ci.Arg<FixedExpense>(); fe.Id = Guid.NewGuid(); return fe; });
 
-        var result = await new CreateFixedExpenseCommandHandler(Access, _fixedExpenses, _profiles, _transactions)
-            .Handle(new CreateFixedExpenseCommand(adminId, profileId, Fields()), CancellationToken.None);
+        var result = await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateFixedExpense(adminId, profileId, Fields(), CancellationToken.None);
 
         Assert.Null(result.Transaction);
     }
@@ -198,8 +190,8 @@ public sealed class FixedExpenseHandlerTests
             .Returns(ci => { var fe = ci.Arg<FixedExpense>(); fe.Id = Guid.NewGuid(); return fe; });
         _fixedExpenses.HasTransactionOnDateAsync(Arg.Any<Guid>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(false);
 
-        await new CreateFixedExpenseCommandHandler(Access, _fixedExpenses, _profiles, _transactions)
-            .Handle(new CreateFixedExpenseCommand(adminId, profileId, Fields(dayOfMonth: 0, anchorDate: anchor, frequencyUnit: "week")), CancellationToken.None);
+        await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateFixedExpense(adminId, profileId, Fields(dayOfMonth: 0, anchorDate: anchor, frequencyUnit: "week"), CancellationToken.None);
 
         // Feb 2026: Mondays-due weeks starting 2/2 and 2/9 and 2/16 and 2/23 fall inside [2/1, 2/28].
         await _transactions.Received(4).CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
@@ -220,7 +212,7 @@ public sealed class FixedExpenseHandlerTests
             .Returns(ci => ci.Arg<FixedExpense>());
 
         await CreateUpdateFixedExpenseHandler()
-            .Handle(new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(anchorDate: farFutureAnchor)), CancellationToken.None);
+            .UpdateFixedExpense(adminId, feId, profileId, Fields(anchorDate: farFutureAnchor), CancellationToken.None);
 
         await _fixedExpenses.Received(1).DeleteUnpaidTransactionsAsync(feId, profileId, Arg.Any<CancellationToken>());
     }
@@ -237,7 +229,7 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.ListUnpaidTransactionIdsAsync(feId, profileId, Arg.Any<CancellationToken>()).Returns(unpaid);
 
         await CreateUpdateFixedExpenseHandler()
-            .Handle(new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(anchorDate: new DateOnly(2030, 1, 1))), CancellationToken.None);
+            .UpdateFixedExpense(adminId, feId, profileId, Fields(anchorDate: new DateOnly(2030, 1, 1)), CancellationToken.None);
 
         Received.InOrder(() =>
         {
@@ -260,7 +252,7 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.GetTransactionAsync(feId, profileId, Arg.Any<CancellationToken>()).Returns((Transaction?)null);
 
         await CreateUpdateFixedExpenseHandler()
-            .Handle(new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(dayOfMonth: 15)), CancellationToken.None);
+            .UpdateFixedExpense(adminId, feId, profileId, Fields(dayOfMonth: 15), CancellationToken.None);
 
         await _transactions.Received(1).CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
     }
@@ -279,7 +271,7 @@ public sealed class FixedExpenseHandlerTests
             .Returns(new Transaction { Id = Guid.NewGuid(), IsPaid = true });
 
         await CreateUpdateFixedExpenseHandler()
-            .Handle(new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(dayOfMonth: 15)), CancellationToken.None);
+            .UpdateFixedExpense(adminId, feId, profileId, Fields(dayOfMonth: 15), CancellationToken.None);
 
         await _fixedExpenses.Received(1).UpdatePaidTransactionFromFixedExpenseAsync(
             feId, profileId, Arg.Any<string>(), Arg.Any<int?>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>());
@@ -300,7 +292,7 @@ public sealed class FixedExpenseHandlerTests
             .Returns(new Transaction { Id = Guid.NewGuid(), IsPaid = false });
 
         await CreateUpdateFixedExpenseHandler()
-            .Handle(new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(amount: 70m, dayOfMonth: 15)), CancellationToken.None);
+            .UpdateFixedExpense(adminId, feId, profileId, Fields(amount: 70m, dayOfMonth: 15), CancellationToken.None);
 
         await _fixedExpenses.Received(1).UpdateTransactionFromFixedExpenseAsync(
             feId, profileId, Arg.Any<string>(), 70m, Arg.Any<int?>(), Arg.Any<Guid?>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
@@ -315,7 +307,7 @@ public sealed class FixedExpenseHandlerTests
             .Returns(ci => ci.Arg<FixedExpense>());
 
         await CreateUpdateFixedExpenseHandler()
-            .Handle(new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(dayOfMonth: 0, frequencyUnit: "week")), CancellationToken.None);
+            .UpdateFixedExpense(adminId, feId, profileId, Fields(dayOfMonth: 0, frequencyUnit: "week"), CancellationToken.None);
 
         await _profiles.DidNotReceive().GetLatestPeriodAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await _transactions.DidNotReceive().CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
@@ -331,8 +323,8 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>())
             .Returns(new FixedExpense { Id = feId, BudgetProfileId = Guid.NewGuid(), Name = "Other" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses, _transactions, NullLogger<DeleteFixedExpenseCommandHandler>.Instance)
-            .Handle(new DeleteFixedExpenseCommand(adminId, feId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new FixedExpenseService(Access, _fixedExpenses, null!, _transactions, null!, NullLogger<FixedExpenseService>.Instance, null!)
+            .DeleteFixedExpense(adminId, feId, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -343,8 +335,8 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>())
             .Returns(new FixedExpense { Id = feId, BudgetProfileId = profileId, Name = "Rent" });
 
-        await new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses, _transactions, NullLogger<DeleteFixedExpenseCommandHandler>.Instance)
-            .Handle(new DeleteFixedExpenseCommand(adminId, feId, profileId), CancellationToken.None);
+        await new FixedExpenseService(Access, _fixedExpenses, null!, _transactions, null!, NullLogger<FixedExpenseService>.Instance, null!)
+            .DeleteFixedExpense(adminId, feId, profileId, CancellationToken.None);
 
         await _fixedExpenses.Received(1).DeleteUnpaidTransactionsAsync(feId, profileId, Arg.Any<CancellationToken>());
         await _fixedExpenses.Received(1).DeactivateAsync(feId, profileId, Arg.Any<CancellationToken>());
@@ -360,8 +352,8 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.ListUnpaidTransactionIdsAsync(feId, profileId, Arg.Any<CancellationToken>()).Returns(unpaid);
         _transactions.RestoreExcludedImportsMatchedToAsync(unpaid, Arg.Any<CancellationToken>()).Returns(1);
 
-        await new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses, _transactions, NullLogger<DeleteFixedExpenseCommandHandler>.Instance)
-            .Handle(new DeleteFixedExpenseCommand(adminId, feId, profileId), CancellationToken.None);
+        await new FixedExpenseService(Access, _fixedExpenses, null!, _transactions, null!, NullLogger<FixedExpenseService>.Instance, null!)
+            .DeleteFixedExpense(adminId, feId, profileId, CancellationToken.None);
 
         Received.InOrder(() =>
         {
@@ -379,8 +371,8 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>()).Returns(new FixedExpense { Id = feId, BudgetProfileId = profileId, Name = "Mazda" });
         _fixedExpenses.ListUnpaidTransactionIdsAsync(feId, profileId, Arg.Any<CancellationToken>()).Returns<List<Guid>>(_ => throw new InvalidOperationException("db down"));
 
-        await new DeleteFixedExpenseCommandHandler(Access, _fixedExpenses, _transactions, NullLogger<DeleteFixedExpenseCommandHandler>.Instance)
-            .Handle(new DeleteFixedExpenseCommand(adminId, feId, profileId), CancellationToken.None);
+        await new FixedExpenseService(Access, _fixedExpenses, null!, _transactions, null!, NullLogger<FixedExpenseService>.Instance, null!)
+            .DeleteFixedExpense(adminId, feId, profileId, CancellationToken.None);
 
         await _fixedExpenses.Received(1).DeactivateAsync(feId, profileId, Arg.Any<CancellationToken>());
     }
@@ -409,8 +401,8 @@ public sealed class FixedExpenseHandlerTests
     {
         var (adminId, _, periodId, tx) = SetUpInstallmentFixture();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 1, null), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 1, null, CancellationToken.None));
     }
 
     [Fact]
@@ -424,8 +416,8 @@ public sealed class FixedExpenseHandlerTests
         _transactions.GetTransactionAsync(txId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, BudgetPeriodId = periodId, InstallmentFixedExpenseId = Guid.NewGuid(), Amount = 100m });
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, txId, periodId, new DateOnly(2026, 3, 1), 3, null), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, txId, periodId, new DateOnly(2026, 3, 1), 3, null, CancellationToken.None));
     }
 
     [Fact]
@@ -433,8 +425,8 @@ public sealed class FixedExpenseHandlerTests
     {
         var (adminId, _, periodId, tx) = SetUpInstallmentFixture(transactionTypeId: 1);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, null), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, null, CancellationToken.None));
     }
 
     [Fact]
@@ -442,8 +434,8 @@ public sealed class FixedExpenseHandlerTests
     {
         var (adminId, _, periodId, tx) = SetUpInstallmentFixture(amount: -50m);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, null), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, null, CancellationToken.None));
     }
 
     [Fact]
@@ -458,8 +450,8 @@ public sealed class FixedExpenseHandlerTests
         _transactions.GetTransactionAsync(txId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, BudgetPeriodId = otherPeriodId, Amount = 100m, TransactionTypeId = 2 });
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, txId, periodId, new DateOnly(2026, 3, 1), 3, null), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, txId, periodId, new DateOnly(2026, 3, 1), 3, null, CancellationToken.None));
     }
 
     [Fact]
@@ -467,8 +459,8 @@ public sealed class FixedExpenseHandlerTests
     {
         var (adminId, _, periodId, tx) = SetUpInstallmentFixture(archived: true);
 
-        var result = await new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, null), CancellationToken.None);
+        var result = await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, null, CancellationToken.None);
 
         Assert.True(result.Transaction.IsExcluded);
     }
@@ -478,8 +470,8 @@ public sealed class FixedExpenseHandlerTests
     {
         var (adminId, _, periodId, tx) = SetUpInstallmentFixture(amount: 300m);
 
-        var result = await new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, null), CancellationToken.None);
+        var result = await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, null, CancellationToken.None);
 
         Assert.Equal(100m, result.Expense.PlannedAmount.ToDecimal());
         Assert.True(result.Expense.IsInstallmentPlan);
@@ -495,8 +487,8 @@ public sealed class FixedExpenseHandlerTests
             .Returns(ci => { created = ci.Arg<FixedExpense>(); created.Id = Guid.NewGuid(); return created; });
         var explicitEnd = new DateOnly(2026, 12, 1);
 
-        await new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, explicitEnd), CancellationToken.None);
+        await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, explicitEnd, CancellationToken.None);
 
         Assert.Equal(explicitEnd, created!.EndDate);
     }
@@ -506,8 +498,8 @@ public sealed class FixedExpenseHandlerTests
     {
         var (adminId, _, periodId, tx) = SetUpInstallmentFixture();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new CreateInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new CreateInstallmentPlanCommand(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, new DateOnly(2026, 1, 1)), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateInstallmentPlan(adminId, tx.Id, periodId, new DateOnly(2026, 3, 1), 3, new DateOnly(2026, 1, 1), CancellationToken.None));
     }
 
     // ── DeleteInstallmentPlan ─────────────────────────────────────────────
@@ -523,8 +515,8 @@ public sealed class FixedExpenseHandlerTests
         _transactions.GetTransactionAsync(txId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, InstallmentFixedExpenseId = null });
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new DeleteInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new DeleteInstallmentPlanCommand(adminId, txId, periodId), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .DeleteInstallmentPlan(adminId, txId, periodId, CancellationToken.None));
     }
 
     [Fact]
@@ -541,8 +533,8 @@ public sealed class FixedExpenseHandlerTests
         _transactions.ListByFixedExpenseAsync(feId, Arg.Any<CancellationToken>())
             .Returns([new Transaction { Id = Guid.NewGuid(), IsPaid = true }]);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new DeleteInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new DeleteInstallmentPlanCommand(adminId, txId, periodId), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .DeleteInstallmentPlan(adminId, txId, periodId, CancellationToken.None));
 
         await _transactions.DidNotReceive().ClearInstallmentPlanAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -562,8 +554,8 @@ public sealed class FixedExpenseHandlerTests
         _transactions.ClearInstallmentPlanAsync(txId, periodId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, IsExcluded = false, InstallmentFixedExpenseId = null });
 
-        var result = await new DeleteInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new DeleteInstallmentPlanCommand(adminId, txId, periodId), CancellationToken.None);
+        var result = await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .DeleteInstallmentPlan(adminId, txId, periodId, CancellationToken.None);
 
         Assert.False(result.IsExcluded);
         await _transactions.Received(1).ClearInstallmentPlanAsync(txId, periodId, Arg.Any<CancellationToken>());
@@ -586,8 +578,8 @@ public sealed class FixedExpenseHandlerTests
         _transactions.ClearInstallmentPlanAsync(txId, periodId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId });
 
-        await new DeleteInstallmentPlanCommandHandler(Access, _profiles, _transactions, _fixedExpenses)
-            .Handle(new DeleteInstallmentPlanCommand(adminId, txId, periodId), CancellationToken.None);
+        await new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .DeleteInstallmentPlan(adminId, txId, periodId, CancellationToken.None);
 
         await _fixedExpenses.Received(1).DeactivateAsync(feId, profileId, Arg.Any<CancellationToken>());
     }
@@ -632,16 +624,14 @@ public sealed class FixedExpenseHandlerTests
         return (userId, profileId, periodId, txId, feId, spawnedId);
     }
 
-    private CreateFixedExpenseFromTransactionCommandHandler CreateFixedFromTxHandler() => new(
-        Access, _profiles, _transactions, _fixedExpenses, _reviews, NullLogger<CreateFixedExpenseFromTransactionCommandHandler>.Instance);
+    private FixedExpenseService CreateFixedFromTxHandler() => new(Access, _fixedExpenses, _profiles, _transactions, _reviews, NullLogger<FixedExpenseService>.Instance, null!);
 
     [Fact]
     public async Task CreateFromTransaction_CreatesAndAutoConfirmsMatch()
     {
         var (userId, _, periodId, txId, feId, spawnedId) = SetUpFixedFromTxFixture();
 
-        var result = await CreateFixedFromTxHandler().Handle(
-            new CreateFixedExpenseFromTransactionCommand(userId, txId, periodId, "", null, "month", 1, 1, 1), CancellationToken.None);
+        var result = await CreateFixedFromTxHandler().CreateFixedExpenseFromTransaction(userId, txId, periodId, "", null, "month", 1, 1, 1, CancellationToken.None);
 
         Assert.Equal(feId, result.Expense.Id);
         Assert.True(result.Transaction.IsExcluded);
@@ -659,8 +649,7 @@ public sealed class FixedExpenseHandlerTests
         _fixedExpenses.CreateAsync(Arg.Any<FixedExpense>(), Arg.Any<CancellationToken>())
             .Returns(ci => { created = ci.Arg<FixedExpense>(); created.Id = Guid.NewGuid(); return created; });
 
-        await CreateFixedFromTxHandler().Handle(
-            new CreateFixedExpenseFromTransactionCommand(userId, txId, periodId, "Streaming", null, "month", 1, 1, 1), CancellationToken.None);
+        await CreateFixedFromTxHandler().CreateFixedExpenseFromTransaction(userId, txId, periodId, "Streaming", null, "month", 1, 1, 1, CancellationToken.None);
 
         Assert.Equal("Streaming", created!.Name);
     }
@@ -670,8 +659,7 @@ public sealed class FixedExpenseHandlerTests
     {
         var (userId, _, periodId, txId, _, _) = SetUpFixedFromTxFixture(transactionTypeId: 1);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateFixedFromTxHandler().Handle(
-            new CreateFixedExpenseFromTransactionCommand(userId, txId, periodId, "", null, "month", 1, 1, 1), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateFixedFromTxHandler().CreateFixedExpenseFromTransaction(userId, txId, periodId, "", null, "month", 1, 1, 1, CancellationToken.None));
 
         await _fixedExpenses.DidNotReceive().CreateAsync(Arg.Any<FixedExpense>(), Arg.Any<CancellationToken>());
     }
@@ -681,8 +669,7 @@ public sealed class FixedExpenseHandlerTests
     {
         var (userId, _, periodId, txId, _, _) = SetUpFixedFromTxFixture(amount: -15.00m);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateFixedFromTxHandler().Handle(
-            new CreateFixedExpenseFromTransactionCommand(userId, txId, periodId, "", null, "month", 1, 1, 1), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateFixedFromTxHandler().CreateFixedExpenseFromTransaction(userId, txId, periodId, "", null, "month", 1, 1, 1, CancellationToken.None));
 
         await _fixedExpenses.DidNotReceive().CreateAsync(Arg.Any<FixedExpense>(), Arg.Any<CancellationToken>());
     }
@@ -693,8 +680,7 @@ public sealed class FixedExpenseHandlerTests
         var existing = new TransactionReview { Id = Guid.NewGuid(), Status = "confirmed" };
         var (userId, _, periodId, txId, _, _) = SetUpFixedFromTxFixture(existingReview: existing);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateFixedFromTxHandler().Handle(
-            new CreateFixedExpenseFromTransactionCommand(userId, txId, periodId, "", null, "month", 1, 1, 1), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateFixedFromTxHandler().CreateFixedExpenseFromTransaction(userId, txId, periodId, "", null, "month", 1, 1, 1, CancellationToken.None));
 
         await _fixedExpenses.DidNotReceive().CreateAsync(Arg.Any<FixedExpense>(), Arg.Any<CancellationToken>());
     }
@@ -705,8 +691,7 @@ public sealed class FixedExpenseHandlerTests
         var existing = new TransactionReview { Id = Guid.NewGuid(), Status = "dismissed" };
         var (userId, _, periodId, txId, feId, _) = SetUpFixedFromTxFixture(existingReview: existing);
 
-        var result = await CreateFixedFromTxHandler().Handle(
-            new CreateFixedExpenseFromTransactionCommand(userId, txId, periodId, "", null, "month", 1, 1, 1), CancellationToken.None);
+        var result = await CreateFixedFromTxHandler().CreateFixedExpenseFromTransaction(userId, txId, periodId, "", null, "month", 1, 1, 1, CancellationToken.None);
 
         Assert.Equal(feId, result.Expense.Id);
     }
@@ -733,8 +718,7 @@ public sealed class FixedExpenseHandlerTests
             .Returns(new Transaction { Id = Guid.NewGuid(), Name = "Rent", Amount = 60m, CategoryId = 3 });
         _reviews.ListAliasesAsync(feId, Arg.Any<CancellationToken>()).Returns([]);
 
-        await CreateUpdateFixedExpenseHandler().Handle(
-            new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(amount: 60m, dayOfMonth: 15)), CancellationToken.None);
+        await CreateUpdateFixedExpenseHandler().UpdateFixedExpense(adminId, feId, profileId, Fields(amount: 60m, dayOfMonth: 15), CancellationToken.None);
 
         await _reviews.Received(1).UpdateScoreIfPendingAsync(reviewId, Arg.Any<decimal>(), Arg.Any<CancellationToken>());
     }
@@ -760,8 +744,7 @@ public sealed class FixedExpenseHandlerTests
             .Returns(new Transaction { Id = Guid.NewGuid(), Name = "Coffee Shop", Amount = 4m });
         _reviews.ListAliasesAsync(feId, Arg.Any<CancellationToken>()).Returns([]);
 
-        await CreateUpdateFixedExpenseHandler().Handle(
-            new UpdateFixedExpenseCommand(adminId, feId, profileId, Fields(amount: 1500m, dayOfMonth: 15)), CancellationToken.None);
+        await CreateUpdateFixedExpenseHandler().UpdateFixedExpense(adminId, feId, profileId, Fields(amount: 1500m, dayOfMonth: 15), CancellationToken.None);
 
         await _reviews.Received(1).DeleteIfPendingAsync(reviewId, Arg.Any<CancellationToken>());
     }

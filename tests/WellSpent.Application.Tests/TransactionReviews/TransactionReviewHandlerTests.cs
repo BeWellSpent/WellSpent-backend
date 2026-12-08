@@ -5,10 +5,7 @@ using WellSpent.Application.Abstractions;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Notifications;
-using WellSpent.Application.TransactionReviews.ConfirmTransactionReview;
-using WellSpent.Application.TransactionReviews.DismissTransactionReview;
-using WellSpent.Application.TransactionReviews.ListTransactionReviews;
-using WellSpent.Application.TransactionReviews.MarkTransactionForReview;
+using WellSpent.Application.TransactionReviews;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -48,8 +45,8 @@ public sealed class TransactionReviewHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new ListTransactionReviewsQueryHandler(Access, _reviews)
-            .Handle(new ListTransactionReviewsQuery(strangerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionReviewService(Access, _reviews, null!, null!, null!, null!, null!)
+            .ListTransactionReviews(strangerId, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -60,8 +57,8 @@ public sealed class TransactionReviewHandlerTests
             new TransactionReviewListRow(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 80m, "pending", DateTime.UtcNow, "Netflix", 15.49m, "Netflix (fixed)", 1, 1),
         ]);
 
-        var result = await new ListTransactionReviewsQueryHandler(Access, _reviews)
-            .Handle(new ListTransactionReviewsQuery(adminId, profileId), CancellationToken.None);
+        var result = await new TransactionReviewService(Access, _reviews, null!, null!, null!, null!, null!)
+            .ListTransactionReviews(adminId, profileId, CancellationToken.None);
 
         Assert.Single(result);
         Assert.Equal(80, result[0].MatchScore);
@@ -76,8 +73,8 @@ public sealed class TransactionReviewHandlerTests
                 "NETFLIX.COM", 17.99m, "Netflix", 1, 1, new DateOnly(2026, 11, 9), "Chase Sapphire", true, 15.49m),
         ]);
 
-        var review = (await new ListTransactionReviewsQueryHandler(Access, _reviews)
-            .Handle(new ListTransactionReviewsQuery(adminId, profileId), CancellationToken.None)).Single();
+        var review = (await new TransactionReviewService(Access, _reviews, null!, null!, null!, null!, null!)
+            .ListTransactionReviews(adminId, profileId, CancellationToken.None)).Single();
 
         Assert.Equal(new DateOnly(2026, 11, 9), review.TransactionDate);
         Assert.Equal("Chase Sapphire", review.TransactionPaymentMethodName);
@@ -103,8 +100,8 @@ public sealed class TransactionReviewHandlerTests
         _reviews.UpsertAsync(periodId, txId, matchedId, 100.0m, Arg.Any<CancellationToken>())
             .Returns(new TransactionReview { Id = Guid.NewGuid(), BudgetPeriodId = periodId, TransactionId = txId, MatchedTransactionId = matchedId, MatchScore = 100.0m, Status = "pending" });
 
-        var result = await new MarkTransactionForReviewCommandHandler(Access, _transactions, _profiles, _reviews, Notifications)
-            .Handle(new MarkTransactionForReviewCommand(adminId, txId, matchedId, profileId), CancellationToken.None);
+        var result = await new TransactionReviewService(Access, _reviews, _transactions, null!, _profiles, null!, Notifications)
+            .MarkTransactionForReview(adminId, txId, matchedId, profileId, CancellationToken.None);
 
         Assert.Equal(100, result.MatchScore);
         Assert.Equal("pending", result.Status);
@@ -118,8 +115,8 @@ public sealed class TransactionReviewHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new MarkTransactionForReviewCommandHandler(Access, _transactions, _profiles, _reviews, Notifications)
-            .Handle(new MarkTransactionForReviewCommand(viewerId, Guid.NewGuid(), Guid.NewGuid(), profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionReviewService(Access, _reviews, _transactions, null!, _profiles, null!, Notifications)
+            .MarkTransactionForReview(viewerId, Guid.NewGuid(), Guid.NewGuid(), profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -130,8 +127,8 @@ public sealed class TransactionReviewHandlerTests
         _transactions.GetTransactionAsync(txId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, TransactionTypeId = 1, BudgetPeriodId = Guid.NewGuid() });
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new MarkTransactionForReviewCommandHandler(Access, _transactions, _profiles, _reviews, Notifications)
-            .Handle(new MarkTransactionForReviewCommand(adminId, txId, Guid.NewGuid(), profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new TransactionReviewService(Access, _reviews, _transactions, null!, _profiles, null!, Notifications)
+            .MarkTransactionForReview(adminId, txId, Guid.NewGuid(), profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -149,8 +146,8 @@ public sealed class TransactionReviewHandlerTests
         _transactions.GetTransactionAsync(matchedId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = matchedId, TransactionTypeId = 1, BudgetPeriodId = otherPeriodId });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new MarkTransactionForReviewCommandHandler(Access, _transactions, _profiles, _reviews, Notifications)
-            .Handle(new MarkTransactionForReviewCommand(adminId, txId, matchedId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionReviewService(Access, _reviews, _transactions, null!, _profiles, null!, Notifications)
+            .MarkTransactionForReview(adminId, txId, matchedId, profileId, CancellationToken.None));
     }
 
     // ── ConfirmTransactionReview ──────────────────────────────────────────
@@ -181,8 +178,8 @@ public sealed class TransactionReviewHandlerTests
         _transactions.SetTransactionExcludedAsync(importedTxId, periodId, true, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = importedTxId, IsExcluded = true });
 
-        await new ConfirmTransactionReviewCommandHandler(Access, _reviews, _transactions, _fixedExpenses, _profiles, NullLogger<ConfirmTransactionReviewCommandHandler>.Instance)
-            .Handle(new ConfirmTransactionReviewCommand(adminId, reviewId), CancellationToken.None);
+        await new TransactionReviewService(Access, _reviews, _transactions, _fixedExpenses, _profiles, NullLogger<TransactionReviewService>.Instance, null!)
+            .ConfirmTransactionReview(adminId, reviewId, CancellationToken.None);
 
         await _transactions.Received(1).MarkTransactionAsPaidAsync(matchedTxId, periodId, 800.00m, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
         await _reviews.Received(1).CreateAliasAsync(feId, "NETFLIX.COM", Arg.Any<CancellationToken>());
@@ -211,8 +208,8 @@ public sealed class TransactionReviewHandlerTests
         _transactions.SetTransactionExcludedAsync(importedTxId, periodId, true, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = importedTxId, IsExcluded = true });
 
-        await new ConfirmTransactionReviewCommandHandler(Access, _reviews, _transactions, _fixedExpenses, _profiles, NullLogger<ConfirmTransactionReviewCommandHandler>.Instance)
-            .Handle(new ConfirmTransactionReviewCommand(adminId, reviewId), CancellationToken.None);
+        await new TransactionReviewService(Access, _reviews, _transactions, _fixedExpenses, _profiles, NullLogger<TransactionReviewService>.Instance, null!)
+            .ConfirmTransactionReview(adminId, reviewId, CancellationToken.None);
 
         await _transactions.DidNotReceive().MarkTransactionAsPaidAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
     }
@@ -248,8 +245,8 @@ public sealed class TransactionReviewHandlerTests
         _transactions.SetTransactionExcludedAsync(thisTxId, periodId, true, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = thisTxId, IsExcluded = true });
 
-        await new ConfirmTransactionReviewCommandHandler(Access, _reviews, _transactions, _fixedExpenses, _profiles, NullLogger<ConfirmTransactionReviewCommandHandler>.Instance)
-            .Handle(new ConfirmTransactionReviewCommand(adminId, reviewId), CancellationToken.None);
+        await new TransactionReviewService(Access, _reviews, _transactions, _fixedExpenses, _profiles, NullLogger<TransactionReviewService>.Instance, null!)
+            .ConfirmTransactionReview(adminId, reviewId, CancellationToken.None);
 
         await _transactions.Received(1).MarkTransactionAsPaidAsync(matchedTxId, periodId, 500.00m, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
     }
@@ -267,8 +264,8 @@ public sealed class TransactionReviewHandlerTests
         _profiles.GetPeriodByIdAsync(periodId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPeriod { Id = periodId, BudgetProfileId = profileId });
 
-        await new DismissTransactionReviewCommandHandler(Access, _reviews)
-            .Handle(new DismissTransactionReviewCommand(adminId, reviewId), CancellationToken.None);
+        await new TransactionReviewService(Access, _reviews, null!, null!, null!, null!, null!)
+            .DismissTransactionReview(adminId, reviewId, CancellationToken.None);
 
         await _reviews.Received(1).UpdateStatusAsync(reviewId, "dismissed", Arg.Any<CancellationToken>());
     }

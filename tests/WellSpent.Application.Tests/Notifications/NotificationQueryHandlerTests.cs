@@ -1,10 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Notifications;
-using WellSpent.Application.Notifications.GetUnreadCount;
-using WellSpent.Application.Notifications.ListAlertSubscriptions;
-using WellSpent.Application.Notifications.ListNotifications;
-using WellSpent.Application.Notifications.MarkNotificationsRead;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using Xunit;
@@ -21,7 +17,7 @@ public sealed class ListNotificationsQueryHandlerTests
         _notifications.ListAsync(userId, null, NotificationConstants.DefaultListLimit, Arg.Any<CancellationToken>()).Returns([]);
         _notifications.GetUnreadCountAsync(userId, Arg.Any<CancellationToken>()).Returns(0);
 
-        await new ListNotificationsQueryHandler(_notifications).Handle(new ListNotificationsQuery(userId, null, 0), CancellationToken.None);
+        await new NotificationService(_notifications, null!, null!).ListNotifications(userId, null, 0, CancellationToken.None);
 
         await _notifications.Received(1).ListAsync(userId, null, NotificationConstants.DefaultListLimit, Arg.Any<CancellationToken>());
     }
@@ -34,7 +30,7 @@ public sealed class ListNotificationsQueryHandlerTests
         _notifications.ListAsync(userId, null, 10, Arg.Any<CancellationToken>()).Returns([notif]);
         _notifications.GetUnreadCountAsync(userId, Arg.Any<CancellationToken>()).Returns(3);
 
-        var result = await new ListNotificationsQueryHandler(_notifications).Handle(new ListNotificationsQuery(userId, null, 10), CancellationToken.None);
+        var result = await new NotificationService(_notifications, null!, null!).ListNotifications(userId, null, 10, CancellationToken.None);
 
         Assert.Single(result.Notifications);
         Assert.Equal(3, result.UnreadCount);
@@ -50,7 +46,7 @@ public sealed class MarkNotificationsReadCommandHandlerTests
         var userId = Guid.NewGuid();
         var ids = new List<Guid> { Guid.NewGuid() };
 
-        await new MarkNotificationsReadCommandHandler(notifications).Handle(new MarkNotificationsReadCommand(userId, ids), CancellationToken.None);
+        await new NotificationService(notifications, null!, null!).MarkNotificationsRead(userId, ids, CancellationToken.None);
 
         await notifications.Received(1).MarkReadAsync(userId, ids, Arg.Any<CancellationToken>());
     }
@@ -65,7 +61,7 @@ public sealed class GetUnreadCountQueryHandlerTests
         var userId = Guid.NewGuid();
         notifications.GetUnreadCountAsync(userId, Arg.Any<CancellationToken>()).Returns(7);
 
-        var result = await new GetUnreadCountQueryHandler(notifications).Handle(new GetUnreadCountQuery(userId), CancellationToken.None);
+        var result = await new NotificationService(notifications, null!, null!).GetUnreadCount(userId, CancellationToken.None);
 
         Assert.Equal(7, result);
     }
@@ -81,8 +77,8 @@ public sealed class ListAlertSubscriptionsQueryHandlerTests
         var profileId = Guid.NewGuid();
         notifications.ListSubscriptionsAsync(userId, profileId, Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await new ListAlertSubscriptionsQueryHandler(notifications)
-            .Handle(new ListAlertSubscriptionsQuery(userId, profileId), CancellationToken.None);
+        var result = await new NotificationService(notifications, null!, null!)
+            .ListAlertSubscriptions(userId, profileId, CancellationToken.None);
 
         Assert.Empty(result);
     }

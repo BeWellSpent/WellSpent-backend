@@ -7,14 +7,7 @@ using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Notifications;
 using WellSpent.Application.Tests.Budgets;
-using WellSpent.Application.Transactions.CreateTransaction;
-using WellSpent.Application.Transactions.DeleteTransaction;
-using WellSpent.Application.Transactions.ListTransactions;
-using WellSpent.Application.Transactions.MarkTransactionAsPaid;
-using WellSpent.Application.Transactions.SetTransactionExcluded;
-using WellSpent.Application.Transactions.SetTransactionPeriod;
-using WellSpent.Application.Transactions.UnmarkTransactionAsPaid;
-using WellSpent.Application.Transactions.UpdateTransaction;
+using WellSpent.Application.Transactions;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -36,16 +29,11 @@ public sealed class TransactionHandlerTests
         Substitute.For<IExpenseAllocationRepository>(), Substitute.For<IEmailSender>(),
         Options.Create(new AuthOptions()), NullLogger<NotificationDispatcher>.Instance);
 
-    private CreateTransactionCommandHandler CreateCreateHandler() => new(
-        Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications,
-        PaycheckTriggerFactory.Create(_profiles, _transactions, _fixedExpenses, _users),
-        new TransferSuggestionService(null!, Substitute.For<ITransferSuggestionRepository>(), null!, NullLogger<TransferSuggestionService>.Instance), NullLogger<CreateTransactionCommandHandler>.Instance);
+    private TransactionService CreateCreateHandler() => new(Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications, PaycheckTriggerFactory.Create(_profiles, _transactions, _fixedExpenses, _users), new TransferSuggestionService(null!, Substitute.For<ITransferSuggestionRepository>(), null!, NullLogger<TransferSuggestionService>.Instance), NullLogger<TransactionService>.Instance);
 
-    private UpdateTransactionCommandHandler CreateUpdateHandler() => new(
-        Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications, NullLogger<UpdateTransactionCommandHandler>.Instance);
+    private TransactionService CreateUpdateHandler() => new(Access, _transactions, _profiles, _fixedExpenses, _reviews, _users, Notifications, null!, null!, NullLogger<TransactionService>.Instance);
 
-    private UnmarkTransactionAsPaidCommandHandler CreateUnmarkHandler() => new(
-        Access, _transactions, _reviews, NullLogger<UnmarkTransactionAsPaidCommandHandler>.Instance);
+    private TransactionService CreateUnmarkHandler() => new(Access, _transactions, null!, null!, _reviews, null!, null!, null!, null!, NullLogger<TransactionService>.Instance);
 
     private (Guid AdminId, Guid ProfileId, Guid PeriodId) SetUpOpenPeriod()
     {
@@ -69,8 +57,8 @@ public sealed class TransactionHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new ListTransactionsQueryHandler(Access, _transactions, _profiles)
-            .Handle(new ListTransactionsQuery(strangerId, periodId, null, null, false), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionService(Access, _transactions, _profiles, null!, null!, null!, null!, null!, null!, null!)
+            .ListTransactions(strangerId, periodId, null, null, false, CancellationToken.None));
     }
 
     [Fact]
@@ -81,8 +69,8 @@ public sealed class TransactionHandlerTests
             .Returns(new BudgetPerson { Id = 7, BudgetProfileId = profileId, UserId = adminId, Role = "admin" });
         _transactions.ListTransactionsAsync(periodId, null, null, 7, Arg.Any<CancellationToken>()).Returns([]);
 
-        await new ListTransactionsQueryHandler(Access, _transactions, _profiles)
-            .Handle(new ListTransactionsQuery(adminId, periodId, null, null, true), CancellationToken.None);
+        await new TransactionService(Access, _transactions, _profiles, null!, null!, null!, null!, null!, null!, null!)
+            .ListTransactions(adminId, periodId, null, null, true, CancellationToken.None);
 
         await _transactions.Received(1).ListTransactionsAsync(periodId, null, null, 7, Arg.Any<CancellationToken>());
     }
@@ -96,8 +84,7 @@ public sealed class TransactionHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<Transaction>());
 
         var result = await CreateCreateHandler()
-            .Handle(new CreateTransactionCommand(adminId, "Rent", new Money(10, 0), new Money(10, 0), new DateOnly(2026, 1, 1), null,
-                periodId, null, null, null, "fixed"), CancellationToken.None);
+            .CreateTransaction(adminId, "Rent", new Money(10, 0), new Money(10, 0), new DateOnly(2026, 1, 1), null, periodId, null, null, null, "fixed", ct: CancellationToken.None);
 
         Assert.Equal("Rent", result.Name);
     }
@@ -109,8 +96,7 @@ public sealed class TransactionHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<Transaction>());
 
         var result = await CreateCreateHandler()
-            .Handle(new CreateTransactionCommand(userId, "Orphan", new Money(5, 0), new Money(5, 0), null, null,
-                null, null, null, null, null), CancellationToken.None);
+            .CreateTransaction(userId, "Orphan", new Money(5, 0), new Money(5, 0), null, null, null, null, null, null, null, ct: CancellationToken.None);
 
         Assert.Equal("Orphan", result.Name);
     }
@@ -142,9 +128,7 @@ public sealed class TransactionHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var t = ci.Arg<Transaction>(); t.Id = Guid.NewGuid(); return t; });
 
-        var result = await CreateCreateHandler().Handle(new CreateTransactionCommand(
-            adminId, "Netflix", new Money(15, 490_000_000), new Money(15, 490_000_000), new DateOnly(2026, 2, 10), null,
-            periodId, catId, null, null, "variable"), CancellationToken.None);
+        var result = await CreateCreateHandler().CreateTransaction(adminId, "Netflix", new Money(15, 490_000_000), new Money(15, 490_000_000), new DateOnly(2026, 2, 10), null, periodId, catId, null, null, "variable", ct: CancellationToken.None);
 
         await _reviews.Received(1).UpsertAsync(periodId, result.Id, unpaidId, 80m, Arg.Any<CancellationToken>());
     }
@@ -168,9 +152,7 @@ public sealed class TransactionHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var t = ci.Arg<Transaction>(); t.Id = Guid.NewGuid(); return t; });
 
-        var result = await CreateCreateHandler().Handle(new CreateTransactionCommand(
-            adminId, "Netflix", new Money(15, 490_000_000), new Money(15, 490_000_000), new DateOnly(2026, 2, 10), null,
-            periodId, catId, null, null, "variable"), CancellationToken.None);
+        var result = await CreateCreateHandler().CreateTransaction(adminId, "Netflix", new Money(15, 490_000_000), new Money(15, 490_000_000), new DateOnly(2026, 2, 10), null, periodId, catId, null, null, "variable", ct: CancellationToken.None);
 
         await _reviews.Received(1).UpsertAsync(periodId, result.Id, paidId, 80m, Arg.Any<CancellationToken>());
     }
@@ -187,9 +169,7 @@ public sealed class TransactionHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var t = ci.Arg<Transaction>(); t.Id = Guid.NewGuid(); return t; });
 
-        await CreateCreateHandler().Handle(new CreateTransactionCommand(
-            adminId, "Coffee Shop", new Money(4, 0), new Money(4, 0), new DateOnly(2026, 2, 10), null,
-            periodId, null, null, null, "variable"), CancellationToken.None);
+        await CreateCreateHandler().CreateTransaction(adminId, "Coffee Shop", new Money(4, 0), new Money(4, 0), new DateOnly(2026, 2, 10), null, periodId, null, null, null, "variable", ct: CancellationToken.None);
 
         await _reviews.DidNotReceive().UpsertAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<CancellationToken>());
     }
@@ -202,9 +182,7 @@ public sealed class TransactionHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var t = ci.Arg<Transaction>(); t.Id = Guid.NewGuid(); return t; });
 
-        await CreateCreateHandler().Handle(new CreateTransactionCommand(
-            adminId, "Netflix", new Money(15, 0), new Money(15, 0), new DateOnly(2026, 2, 10), null,
-            periodId, null, null, null, "fixed"), CancellationToken.None);
+        await CreateCreateHandler().CreateTransaction(adminId, "Netflix", new Money(15, 0), new Money(15, 0), new DateOnly(2026, 2, 10), null, periodId, null, null, null, "fixed", ct: CancellationToken.None);
 
         await _fixedExpenses.DidNotReceive().ListAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -218,9 +196,7 @@ public sealed class TransactionHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var t = ci.Arg<Transaction>(); t.Id = Guid.NewGuid(); return t; });
 
-        await CreateCreateHandler().Handle(new CreateTransactionCommand(
-            adminId, "Netflix", new Money(15, 0), new Money(15, 0), new DateOnly(2026, 2, 10), null,
-            periodId, null, null, null, "variable"), CancellationToken.None);
+        await CreateCreateHandler().CreateTransaction(adminId, "Netflix", new Money(15, 0), new Money(15, 0), new DateOnly(2026, 2, 10), null, periodId, null, null, null, "variable", ct: CancellationToken.None);
 
         await _fixedExpenses.DidNotReceive().ListAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -235,9 +211,7 @@ public sealed class TransactionHandlerTests
         _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var t = ci.Arg<Transaction>(); t.Id = Guid.NewGuid(); return t; });
 
-        await CreateCreateHandler().Handle(new CreateTransactionCommand(
-            adminId, "Netflix", new Money(15, 0), new Money(15, 0), new DateOnly(2026, 2, 10), null,
-            periodId, null, null, null, "variable"), CancellationToken.None);
+        await CreateCreateHandler().CreateTransaction(adminId, "Netflix", new Money(15, 0), new Money(15, 0), new DateOnly(2026, 2, 10), null, periodId, null, null, null, "variable", ct: CancellationToken.None);
 
         await _fixedExpenses.DidNotReceive().ListAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -261,9 +235,7 @@ public sealed class TransactionHandlerTests
         _reviews.GetByTransactionIdAsync(existing.Id, Arg.Any<CancellationToken>())
             .Returns(new TransactionReview { Id = staleReviewId, BudgetPeriodId = periodId, TransactionId = existing.Id, MatchedTransactionId = Guid.NewGuid(), Status = "pending" });
 
-        await CreateUpdateHandler().Handle(
-            new UpdateTransactionCommand(adminId, existing.Id, "Coffee Shop", new Money(4, 0), new Money(4, 0), new DateOnly(2026, 2, 10), null, null, null, "variable"),
-            CancellationToken.None);
+        await CreateUpdateHandler().UpdateTransaction(adminId, existing.Id, "Coffee Shop", new Money(4, 0), new Money(4, 0), new DateOnly(2026, 2, 10), null, null, null, "variable", ct: CancellationToken.None);
 
         await _reviews.Received(1).DeleteIfPendingAsync(staleReviewId, Arg.Any<CancellationToken>());
     }
@@ -280,9 +252,7 @@ public sealed class TransactionHandlerTests
         _reviews.GetByTransactionIdAsync(existing.Id, Arg.Any<CancellationToken>())
             .Returns(new TransactionReview { Id = Guid.NewGuid(), BudgetPeriodId = periodId, TransactionId = existing.Id, MatchedTransactionId = Guid.NewGuid(), Status = "confirmed" });
 
-        await CreateUpdateHandler().Handle(
-            new UpdateTransactionCommand(adminId, existing.Id, "Coffee Shop", new Money(4, 0), new Money(4, 0), new DateOnly(2026, 2, 10), null, null, null, "variable"),
-            CancellationToken.None);
+        await CreateUpdateHandler().UpdateTransaction(adminId, existing.Id, "Coffee Shop", new Money(4, 0), new Money(4, 0), new DateOnly(2026, 2, 10), null, null, null, "variable", ct: CancellationToken.None);
 
         await _fixedExpenses.DidNotReceive().ListAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await _reviews.DidNotReceive().DeleteIfPendingAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
@@ -304,9 +274,7 @@ public sealed class TransactionHandlerTests
         _transactions.GetTransactionAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(existing);
         _transactions.UpdateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<Transaction>());
 
-        var result = await CreateUpdateHandler().Handle(
-            new UpdateTransactionCommand(adminId, existing.Id, "Rent", new Money(100, 0), new Money(100, 0), new DateOnly(2026, 2, 5), 99, null, null, null),
-            CancellationToken.None);
+        var result = await CreateUpdateHandler().UpdateTransaction(adminId, existing.Id, "Rent", new Money(100, 0), new Money(100, 0), new DateOnly(2026, 2, 5), 99, null, null, null, ct: CancellationToken.None);
 
         Assert.Equal(99, result.CategoryId);
     }
@@ -321,9 +289,7 @@ public sealed class TransactionHandlerTests
         _transactions.GetTransactionAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(existing);
         _transactions.UpdateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<Transaction>());
 
-        var result = await CreateUpdateHandler().Handle(
-            new UpdateTransactionCommand(adminId, existing.Id, null, new Money(500, 0), new Money(500, 0), null, null, null, null, null),
-            CancellationToken.None);
+        var result = await CreateUpdateHandler().UpdateTransaction(adminId, existing.Id, null, new Money(500, 0), new Money(500, 0), null, null, null, null, null, ct: CancellationToken.None);
 
         Assert.Equal(500m, result.Amount.ToDecimal());
     }
@@ -336,9 +302,7 @@ public sealed class TransactionHandlerTests
         _transactions.GetTransactionAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(existing);
         _transactions.UpdateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<Transaction>());
 
-        await CreateUpdateHandler().Handle(
-            new UpdateTransactionCommand(adminId, existing.Id, null, new Money(-3200, 0), new Money(-3200, 0), null, 0, null, null, null, TransactionFlow.Income),
-            CancellationToken.None);
+        await CreateUpdateHandler().UpdateTransaction(adminId, existing.Id, null, new Money(-3200, 0), new Money(-3200, 0), null, 0, null, null, null, TransactionFlow.Income, CancellationToken.None);
 
         await _transactions.Received(1).UpdateTransactionAsync(
             Arg.Is<Transaction>(t => t.CategoryId == null && t.Flow == TransactionFlow.Income), Arg.Any<CancellationToken>());
@@ -356,9 +320,7 @@ public sealed class TransactionHandlerTests
         _transactions.GetTransactionAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(existing);
         _transactions.UpdateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<Transaction>());
 
-        var result = await CreateUpdateHandler().Handle(
-            new UpdateTransactionCommand(adminId, existing.Id, null, new Money(100, 0), new Money(100, 0), null, 42, null, null, null),
-            CancellationToken.None);
+        var result = await CreateUpdateHandler().UpdateTransaction(adminId, existing.Id, null, new Money(100, 0), new Money(100, 0), null, 42, null, null, null, ct: CancellationToken.None);
 
         Assert.Equal(42, result.CategoryId);
     }
@@ -372,8 +334,8 @@ public sealed class TransactionHandlerTests
         var tx = new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = periodId, PlaidTransactionId = "plaid-1" };
         _transactions.GetTransactionAsync(tx.Id, Arg.Any<CancellationToken>()).Returns(tx);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new DeleteTransactionCommandHandler(Access, _transactions, NullLogger<DeleteTransactionCommandHandler>.Instance)
-            .Handle(new DeleteTransactionCommand(adminId, tx.Id), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, NullLogger<TransactionService>.Instance)
+            .DeleteTransaction(adminId, tx.Id, CancellationToken.None));
     }
 
     [Fact]
@@ -383,7 +345,7 @@ public sealed class TransactionHandlerTests
         var tx = new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = periodId };
         _transactions.GetTransactionAsync(tx.Id, Arg.Any<CancellationToken>()).Returns(tx);
 
-        await new DeleteTransactionCommandHandler(Access, _transactions, NullLogger<DeleteTransactionCommandHandler>.Instance).Handle(new DeleteTransactionCommand(adminId, tx.Id), CancellationToken.None);
+        await new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, NullLogger<TransactionService>.Instance).DeleteTransaction(adminId, tx.Id, CancellationToken.None);
 
         await _transactions.Received(1).DeleteTransactionAsync(tx.Id, periodId, Arg.Any<CancellationToken>());
     }
@@ -395,8 +357,8 @@ public sealed class TransactionHandlerTests
         var tx = new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = periodId, FixedExpenseId = Guid.NewGuid() };
         _transactions.GetTransactionAsync(tx.Id, Arg.Any<CancellationToken>()).Returns(tx);
 
-        await new DeleteTransactionCommandHandler(Access, _transactions, NullLogger<DeleteTransactionCommandHandler>.Instance)
-            .Handle(new DeleteTransactionCommand(adminId, tx.Id), CancellationToken.None);
+        await new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, NullLogger<TransactionService>.Instance)
+            .DeleteTransaction(adminId, tx.Id, CancellationToken.None);
 
         Received.InOrder(() =>
         {
@@ -415,8 +377,8 @@ public sealed class TransactionHandlerTests
         _transactions.MarkTransactionAsPaidAsync(txId, periodId, 50m, new DateOnly(2026, 2, 10), Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, Amount = 50m, PlannedAmount = 60m, IsPaid = true, PaidDate = new DateOnly(2026, 2, 10) });
 
-        var result = await new MarkTransactionAsPaidCommandHandler(Access, _transactions, _fixedExpenses, _profiles, NullLogger<MarkTransactionAsPaidCommandHandler>.Instance)
-            .Handle(new MarkTransactionAsPaidCommand(adminId, txId, periodId, new Money(50, 0), new DateOnly(2026, 2, 10)), CancellationToken.None);
+        var result = await new TransactionService(Access, _transactions, _profiles, _fixedExpenses, null!, null!, null!, null!, null!, NullLogger<TransactionService>.Instance)
+            .MarkTransactionAsPaid(adminId, txId, periodId, new Money(50, 0), new DateOnly(2026, 2, 10), CancellationToken.None);
 
         Assert.True(result.IsPaid);
     }
@@ -440,8 +402,8 @@ public sealed class TransactionHandlerTests
         _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>())
             .Returns(new FixedExpense { Id = feId, BudgetProfileId = profileId, Name = "Rent", PlannedAmount = 60m });
 
-        await new MarkTransactionAsPaidCommandHandler(Access, _transactions, _fixedExpenses, _profiles, NullLogger<MarkTransactionAsPaidCommandHandler>.Instance)
-            .Handle(new MarkTransactionAsPaidCommand(adminId, txId, periodId, new Money(65, 0), new DateOnly(2026, 2, 12)), CancellationToken.None);
+        await new TransactionService(Access, _transactions, _profiles, _fixedExpenses, null!, null!, null!, null!, null!, NullLogger<TransactionService>.Instance)
+            .MarkTransactionAsPaid(adminId, txId, periodId, new Money(65, 0), new DateOnly(2026, 2, 12), CancellationToken.None);
 
         await _fixedExpenses.Received(1).UpdateFromPaymentAsync(
             feId, 65m, 12, Arg.Any<int>(), new DateOnly(2026, 2, 12), Arg.Any<CancellationToken>());
@@ -461,8 +423,8 @@ public sealed class TransactionHandlerTests
         _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>())
             .Returns(new FixedExpense { Id = feId, BudgetProfileId = profileId, Name = "Rent", PlannedAmount = 65m });
 
-        await new MarkTransactionAsPaidCommandHandler(Access, _transactions, _fixedExpenses, _profiles, NullLogger<MarkTransactionAsPaidCommandHandler>.Instance)
-            .Handle(new MarkTransactionAsPaidCommand(adminId, txId, periodId, new Money(65, 0), new DateOnly(2026, 2, 12)), CancellationToken.None);
+        await new TransactionService(Access, _transactions, _profiles, _fixedExpenses, null!, null!, null!, null!, null!, NullLogger<TransactionService>.Instance)
+            .MarkTransactionAsPaid(adminId, txId, periodId, new Money(65, 0), new DateOnly(2026, 2, 12), CancellationToken.None);
 
         await _fixedExpenses.DidNotReceive().UpdateFromPaymentAsync(
             Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>());
@@ -481,8 +443,8 @@ public sealed class TransactionHandlerTests
         _fixedExpenses.GetByIdAsync(feId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<FixedExpense>(new NotFoundException("fixed_expense", feId.ToString())));
 
-        var result = await new MarkTransactionAsPaidCommandHandler(Access, _transactions, _fixedExpenses, _profiles, NullLogger<MarkTransactionAsPaidCommandHandler>.Instance)
-            .Handle(new MarkTransactionAsPaidCommand(adminId, txId, periodId, new Money(65, 0), new DateOnly(2026, 2, 12)), CancellationToken.None);
+        var result = await new TransactionService(Access, _transactions, _profiles, _fixedExpenses, null!, null!, null!, null!, null!, NullLogger<TransactionService>.Instance)
+            .MarkTransactionAsPaid(adminId, txId, periodId, new Money(65, 0), new DateOnly(2026, 2, 12), CancellationToken.None);
 
         Assert.True(result.IsPaid);
     }
@@ -502,7 +464,7 @@ public sealed class TransactionHandlerTests
         _transactions.GetTransactionAsync(importedTxId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = importedTxId, Name = "Netflix.com" });
 
-        await CreateUnmarkHandler().Handle(new UnmarkTransactionAsPaidCommand(adminId, txId, periodId), CancellationToken.None);
+        await CreateUnmarkHandler().UnmarkTransactionAsPaid(adminId, txId, periodId, CancellationToken.None);
 
         await _reviews.Received(1).DeleteAliasAsync(feId, "Netflix.com", Arg.Any<CancellationToken>());
         await _transactions.Received(1).SetTransactionExcludedAsync(importedTxId, periodId, false, Arg.Any<CancellationToken>());
@@ -520,7 +482,7 @@ public sealed class TransactionHandlerTests
         _reviews.ListByMatchedTransactionIdAsync(txId, Arg.Any<CancellationToken>())
             .Returns([new TransactionReview { Id = Guid.NewGuid(), BudgetPeriodId = periodId, TransactionId = Guid.NewGuid(), MatchedTransactionId = txId, Status = "pending" }]);
 
-        await CreateUnmarkHandler().Handle(new UnmarkTransactionAsPaidCommand(adminId, txId, periodId), CancellationToken.None);
+        await CreateUnmarkHandler().UnmarkTransactionAsPaid(adminId, txId, periodId, CancellationToken.None);
 
         await _reviews.DidNotReceive().DismissConfirmedByMatchedTransactionAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -533,8 +495,8 @@ public sealed class TransactionHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 2, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new SetTransactionExcludedCommandHandler(Access, _transactions)
-            .Handle(new SetTransactionExcludedCommand(viewerId, Guid.NewGuid(), periodId, true), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
+            .SetTransactionExcluded(viewerId, Guid.NewGuid(), periodId, true, CancellationToken.None));
     }
 
     [Fact]
@@ -545,8 +507,8 @@ public sealed class TransactionHandlerTests
         _transactions.SetTransactionExcludedAsync(txId, periodId, true, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, IsExcluded = true });
 
-        var result = await new SetTransactionExcludedCommandHandler(Access, _transactions)
-            .Handle(new SetTransactionExcludedCommand(adminId, txId, periodId, true), CancellationToken.None);
+        var result = await new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
+            .SetTransactionExcluded(adminId, txId, periodId, true, CancellationToken.None);
 
         Assert.True(result.IsExcluded);
     }
@@ -564,8 +526,8 @@ public sealed class TransactionHandlerTests
         _transactions.SetTransactionPeriodOverrideAsync(txId, newPeriodId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, BudgetPeriodId = newPeriodId, PeriodOverridden = true });
 
-        var result = await new SetTransactionPeriodCommandHandler(Access, _transactions)
-            .Handle(new SetTransactionPeriodCommand(adminId, txId, periodId, newPeriodId), CancellationToken.None);
+        var result = await new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
+            .SetTransactionPeriod(adminId, txId, periodId, newPeriodId, CancellationToken.None);
 
         Assert.Equal(newPeriodId, result.BudgetPeriodId);
         Assert.True(result.PeriodOverridden);
@@ -580,8 +542,8 @@ public sealed class TransactionHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 3, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new SetTransactionPeriodCommandHandler(Access, _transactions)
-            .Handle(new SetTransactionPeriodCommand(viewerId, Guid.NewGuid(), periodId, Guid.NewGuid()), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
+            .SetTransactionPeriod(viewerId, Guid.NewGuid(), periodId, Guid.NewGuid(), CancellationToken.None));
         await _transactions.DidNotReceive().SetTransactionPeriodOverrideAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
@@ -598,8 +560,8 @@ public sealed class TransactionHandlerTests
         _profiles.GetPersonByUserIdAsync(otherProfileId, adminId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", adminId.ToString())));
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new SetTransactionPeriodCommandHandler(Access, _transactions)
-            .Handle(new SetTransactionPeriodCommand(adminId, Guid.NewGuid(), periodId, newPeriodId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
+            .SetTransactionPeriod(adminId, Guid.NewGuid(), periodId, newPeriodId, CancellationToken.None));
         await _transactions.DidNotReceive().SetTransactionPeriodOverrideAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
@@ -611,7 +573,7 @@ public sealed class TransactionHandlerTests
         _profiles.GetPeriodByIdAsync(missingPeriodId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPeriod>(new NotFoundException("budget_period", missingPeriodId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new SetTransactionPeriodCommandHandler(Access, _transactions)
-            .Handle(new SetTransactionPeriodCommand(adminId, Guid.NewGuid(), periodId, missingPeriodId), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
+            .SetTransactionPeriod(adminId, Guid.NewGuid(), periodId, missingPeriodId, CancellationToken.None));
     }
 }

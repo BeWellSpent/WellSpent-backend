@@ -6,7 +6,6 @@ using WellSpent.Application.Abstractions;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Plaid;
-using WellSpent.Application.Plaid.ExchangePublicToken;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -26,12 +25,7 @@ public sealed class ExchangePublicTokenCommandHandlerTests
     // Unconfigured CreateScope() returns null; PlaidItemSync catches and logs it.
     private readonly IServiceScopeFactory _scopeFactory = Substitute.For<IServiceScopeFactory>();
 
-    private ExchangePublicTokenCommandHandler CreateHandler() => new(
-        new PlaidAccessGuard(_users), new BudgetAccessGuard(_profiles), _items, _plaid, _crypto,
-        Options.Create(new AuthOptions { EncryptionKey = "test-key" }),
-        new PlaidPaymentMethodSync(_profiles, _transactions, NullLogger<PlaidPaymentMethodSync>.Instance),
-        new PlaidItemSync(_scopeFactory, NullLogger<PlaidItemSync>.Instance),
-        NullLogger<ExchangePublicTokenCommandHandler>.Instance);
+    private PlaidService CreateHandler() => new(new PlaidAccessGuard(_users), new BudgetAccessGuard(_profiles), _items, null!, _plaid, _crypto, Options.Create(new AuthOptions { EncryptionKey = "test-key" }), null!, new PlaidPaymentMethodSync(_profiles, _transactions, NullLogger<PlaidPaymentMethodSync>.Instance), new PlaidItemSync(_scopeFactory, NullLogger<PlaidItemSync>.Instance), NullLogger<PlaidService>.Instance, null!, null!);
 
     private static User UsUser(string plan = "lifetime") => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = plan };
 
@@ -56,7 +50,7 @@ public sealed class ExchangePublicTokenCommandHandlerTests
                 return Task.FromResult(item);
             });
 
-        var result = await CreateHandler().Handle(new ExchangePublicTokenCommand(user.Id, profileId, "public-token-sandbox"), CancellationToken.None);
+        var result = await CreateHandler().ExchangePublicToken(user.Id, profileId, "public-token-sandbox", CancellationToken.None);
 
         Assert.Equal(profileId, result.BudgetProfileId);
         Assert.Equal("active", result.Status);
@@ -69,7 +63,7 @@ public sealed class ExchangePublicTokenCommandHandlerTests
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new ExchangePublicTokenCommand(user.Id, Guid.NewGuid(), "public-token-sandbox"), CancellationToken.None));
+            CreateHandler().ExchangePublicToken(user.Id, Guid.NewGuid(), "public-token-sandbox", CancellationToken.None));
     }
 
     private (User user, Guid profileId) ArrangeLinkOf(string institutionId, params PlaidItem[] existing)
@@ -95,7 +89,7 @@ public sealed class ExchangePublicTokenCommandHandlerTests
         var (user, profileId) = ArrangeLinkOf("ins_1", new PlaidItem { AccessToken = "x", ItemId = "old", Id = Guid.NewGuid(), InstitutionId = "ins_1", Status = status });
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new ExchangePublicTokenCommand(user.Id, profileId, "public"), CancellationToken.None));
+            CreateHandler().ExchangePublicToken(user.Id, profileId, "public", CancellationToken.None));
 
         await _plaid.Received(1).RemoveItemAsync("access-token", Arg.Any<CancellationToken>());
         await _items.DidNotReceive().CreateAsync(Arg.Any<PlaidItem>(), Arg.Any<CancellationToken>());
@@ -108,7 +102,7 @@ public sealed class ExchangePublicTokenCommandHandlerTests
             new PlaidItem { AccessToken = "x", ItemId = "old", Id = Guid.NewGuid(), InstitutionId = "ins_1", Status = "disconnected" },
             new PlaidItem { AccessToken = "x", ItemId = "old", Id = Guid.NewGuid(), InstitutionId = "ins_2", Status = "active" });
 
-        await CreateHandler().Handle(new ExchangePublicTokenCommand(user.Id, profileId, "public"), CancellationToken.None);
+        await CreateHandler().ExchangePublicToken(user.Id, profileId, "public", CancellationToken.None);
 
         await _items.Received(1).CreateAsync(Arg.Any<PlaidItem>(), Arg.Any<CancellationToken>());
         await _plaid.DidNotReceive().RemoveItemAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());

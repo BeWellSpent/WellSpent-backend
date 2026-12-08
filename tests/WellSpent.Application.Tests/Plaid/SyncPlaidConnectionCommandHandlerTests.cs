@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Plaid;
-using WellSpent.Application.Plaid.SyncPlaidConnection;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -16,8 +15,8 @@ public sealed class SyncPlaidConnectionCommandHandlerTests
     private readonly PlaidItemSync _itemSync =
         Substitute.For<PlaidItemSync>(Substitute.For<IServiceScopeFactory>(), NullLogger<PlaidItemSync>.Instance);
 
-    private SyncPlaidConnectionCommandHandler CreateHandler() =>
-        new(new PlaidAccessGuard(_users), _items, _itemSync, NullLogger<SyncPlaidConnectionCommandHandler>.Instance);
+    private PlaidService CreateHandler() =>
+        new(new PlaidAccessGuard(_users), null!, _items, null!, null!, null!, null!, null!, null!, _itemSync, NullLogger<PlaidService>.Instance, null!, null!);
 
     private static User UsUser(string plan = "lifetime") => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = plan };
 
@@ -40,7 +39,7 @@ public sealed class SyncPlaidConnectionCommandHandlerTests
         var user = UsUser();
         var item = SetUp(user);
 
-        var result = await CreateHandler().Handle(new SyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None);
+        var result = await CreateHandler().SyncPlaidConnection(user.Id, item.Id, CancellationToken.None);
 
         await _itemSync.Received(1).SyncItemAsync(item.Id);
         await _items.DidNotReceive().ResetCursorAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
@@ -55,7 +54,7 @@ public sealed class SyncPlaidConnectionCommandHandlerTests
         var item = SetUp(user, syncSucceeds: false);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            CreateHandler().Handle(new SyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None));
+            CreateHandler().SyncPlaidConnection(user.Id, item.Id, CancellationToken.None));
     }
 
     [Fact]
@@ -65,7 +64,7 @@ public sealed class SyncPlaidConnectionCommandHandlerTests
         var item = SetUp(user, ownerId: "other");
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            CreateHandler().Handle(new SyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None));
+            CreateHandler().SyncPlaidConnection(user.Id, item.Id, CancellationToken.None));
         await _itemSync.DidNotReceive().SyncItemAsync(Arg.Any<Guid>());
     }
 
@@ -76,7 +75,7 @@ public sealed class SyncPlaidConnectionCommandHandlerTests
         var item = SetUp(user);
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new SyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None));
+            CreateHandler().SyncPlaidConnection(user.Id, item.Id, CancellationToken.None));
         await _itemSync.DidNotReceive().SyncItemAsync(Arg.Any<Guid>());
     }
 
@@ -87,7 +86,7 @@ public sealed class SyncPlaidConnectionCommandHandlerTests
         var item = SetUp(user, status: "disconnected");
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new SyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None));
+            CreateHandler().SyncPlaidConnection(user.Id, item.Id, CancellationToken.None));
         await _itemSync.DidNotReceive().SyncItemAsync(Arg.Any<Guid>());
     }
 
@@ -97,7 +96,7 @@ public sealed class SyncPlaidConnectionCommandHandlerTests
         var user = UsUser();
         var item = SetUp(user, status: "error");
 
-        await CreateHandler().Handle(new SyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None);
+        await CreateHandler().SyncPlaidConnection(user.Id, item.Id, CancellationToken.None);
 
         await _itemSync.Received(1).SyncItemAsync(item.Id);
     }

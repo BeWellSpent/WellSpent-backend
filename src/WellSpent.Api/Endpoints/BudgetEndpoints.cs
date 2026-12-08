@@ -1,5 +1,5 @@
 using WellSpent.Application.Reports;
-using WellSpent.Application.FixedExpenses.GetFixedExpenseProjection;
+using WellSpent.Application.FixedExpenses;
 using MediatR;
 using WellSpent.Api.Auth;
 using WellSpent.Application.Budgets.AddBudgetPeople;
@@ -33,14 +33,8 @@ using WellSpent.Application.Budgets.UpdateSavingsSource;
 using WellSpent.Application.Common;
 using WellSpent.Application.ExpenseAllocations;
 using WellSpent.Application.ExpenseSummary;
-using WellSpent.Application.FixedExpenses;
-using WellSpent.Application.FixedExpenses.CreateFixedExpense;
-using WellSpent.Application.FixedExpenses.DeleteFixedExpense;
-using WellSpent.Application.FixedExpenses.ListFixedExpenses;
-using WellSpent.Application.FixedExpenses.PayFixedExpenseInFull;
-using WellSpent.Application.FixedExpenses.UpdateFixedExpense;
 using WellSpent.Application.PaymentMethods;
-using WellSpent.Application.TransactionReviews.ListTransactionReviews;
+using WellSpent.Application.TransactionReviews;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -228,39 +222,38 @@ public static class BudgetEndpoints
         });
 
         // ── Fixed expenses ───────────────────────────────────────────────
-        group.MapPost("/{id:guid}/fixed-expenses", async (Guid id, FixedExpenseRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/fixed-expenses", async (Guid id, FixedExpenseRequestBody body, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
         {
-            var result = await sender.Send(new CreateFixedExpenseCommand(CurrentUser.GetId(ctx), id, body.ToFields()), ct);
+            var result = await fixedExpenseService.CreateFixedExpense(CurrentUser.GetId(ctx), id, body.ToFields(), ct);
             return Results.Ok(new { fixedExpense = result.Expense, transaction = result.Transaction });
         });
 
-        group.MapGet("/{id:guid}/fixed-expenses", async (Guid id, bool? focusedView, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/fixed-expenses", async (Guid id, bool? focusedView, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
         {
-            var fixedExpenses = await sender.Send(new ListFixedExpensesQuery(CurrentUser.GetId(ctx), id, focusedView ?? false), ct);
+            var fixedExpenses = await fixedExpenseService.ListFixedExpenses(CurrentUser.GetId(ctx), id, focusedView ?? false, ct);
             return Results.Ok(new { fixedExpenses });
         });
 
-        group.MapGet("/{id:guid}/fixed-expenses/projection", async (Guid id, bool? focusedView, HttpContext ctx, ISender sender, CancellationToken ct) =>
-            Results.Ok(await sender.Send(new GetFixedExpenseProjectionQuery(CurrentUser.GetId(ctx), id, focusedView ?? false), ct)));
+        group.MapGet("/{id:guid}/fixed-expenses/projection", async (Guid id, bool? focusedView, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
+            Results.Ok(await fixedExpenseService.GetFixedExpenseProjection(CurrentUser.GetId(ctx), id, focusedView ?? false, ct)));
 
         group.MapPut("/{id:guid}/fixed-expenses/{feId:guid}", async (
-            Guid id, Guid feId, FixedExpenseRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+            Guid id, Guid feId, FixedExpenseRequestBody body, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
         {
-            var fixedExpense = await sender.Send(new UpdateFixedExpenseCommand(CurrentUser.GetId(ctx), feId, id, body.ToFields()), ct);
+            var fixedExpense = await fixedExpenseService.UpdateFixedExpense(CurrentUser.GetId(ctx), feId, id, body.ToFields(), ct);
             return Results.Ok(new { fixedExpense });
         });
 
-        group.MapDelete("/{id:guid}/fixed-expenses/{feId:guid}", async (Guid id, Guid feId, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}/fixed-expenses/{feId:guid}", async (Guid id, Guid feId, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
         {
-            await sender.Send(new DeleteFixedExpenseCommand(CurrentUser.GetId(ctx), feId, id), ct);
+            await fixedExpenseService.DeleteFixedExpense(CurrentUser.GetId(ctx), feId, id, ct);
             return Results.Ok();
         });
 
         group.MapPost("/{id:guid}/fixed-expenses/{feId:guid}/pay-in-full", async (
-            Guid id, Guid feId, PayFixedExpenseInFullRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+            Guid id, Guid feId, PayFixedExpenseInFullRequestBody body, HttpContext ctx, FixedExpenseService fixedExpenseService, CancellationToken ct) =>
         {
-            var result = await sender.Send(
-                new PayFixedExpenseInFullCommand(CurrentUser.GetId(ctx), id, feId, body.Amount.ToDecimal(), body.PaidDate), ct);
+            var result = await fixedExpenseService.PayFixedExpenseInFull(CurrentUser.GetId(ctx), id, feId, body.Amount.ToDecimal(), body.PaidDate, ct);
             return Results.Ok(new { transaction = result.Transaction, fixedExpense = result.Expense });
         });
 
@@ -284,9 +277,9 @@ public static class BudgetEndpoints
         });
 
         // ── Transaction reviews (list only — mark/confirm/dismiss/create-from-tx live under /rest/v1/transactions, see TransactionEndpoints) ──
-        group.MapGet("/{id:guid}/transaction-reviews", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        group.MapGet("/{id:guid}/transaction-reviews", async (Guid id, HttpContext ctx, TransactionReviewService transactionReviewService, CancellationToken ct) =>
         {
-            var reviews = await sender.Send(new ListTransactionReviewsQuery(CurrentUser.GetId(ctx), id), ct);
+            var reviews = await transactionReviewService.ListTransactionReviews(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { reviews });
         });
 

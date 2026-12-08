@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Plaid;
-using WellSpent.Application.Plaid.ResyncPlaidConnection;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -18,10 +17,8 @@ public sealed class ResyncPlaidConnectionCommandHandlerTests
     // Unconfigured CreateScope() returns null; PlaidItemSync catches and logs it.
     private readonly IServiceScopeFactory _scopeFactory = Substitute.For<IServiceScopeFactory>();
 
-    private ResyncPlaidConnectionCommandHandler CreateHandler() =>
-        new(new PlaidAccessGuard(_users), _items,
-            new PlaidItemSync(_scopeFactory, NullLogger<PlaidItemSync>.Instance),
-            NullLogger<ResyncPlaidConnectionCommandHandler>.Instance);
+    private PlaidService CreateHandler() =>
+        new(new PlaidAccessGuard(_users), null!, _items, null!, null!, null!, null!, null!, null!, new PlaidItemSync(_scopeFactory, NullLogger<PlaidItemSync>.Instance), NullLogger<PlaidService>.Instance, null!, null!);
 
     private static User UsUser(string plan = "lifetime") => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = plan };
 
@@ -44,7 +41,7 @@ public sealed class ResyncPlaidConnectionCommandHandlerTests
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         SetUpResetCursor(item, () => reset = true);
 
-        var result = await CreateHandler().Handle(new ResyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None);
+        var result = await CreateHandler().ResyncPlaidConnection(user.Id, item.Id, CancellationToken.None);
 
         Assert.True(reset, "expected the cursor to be cleared");
         Assert.True(result.IsOwner);
@@ -61,7 +58,7 @@ public sealed class ResyncPlaidConnectionCommandHandlerTests
         SetUpResetCursor(item, () => reset = true);
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            CreateHandler().Handle(new ResyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None));
+            CreateHandler().ResyncPlaidConnection(user.Id, item.Id, CancellationToken.None));
         Assert.False(reset, "a non-owner must not clear anyone's cursor");
     }
 
@@ -75,7 +72,7 @@ public sealed class ResyncPlaidConnectionCommandHandlerTests
         SetUpResetCursor(item, () => reset = true);
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new ResyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None));
+            CreateHandler().ResyncPlaidConnection(user.Id, item.Id, CancellationToken.None));
         Assert.False(reset, "an unentitled connection must keep its cursor");
     }
 
@@ -89,7 +86,7 @@ public sealed class ResyncPlaidConnectionCommandHandlerTests
         SetUpResetCursor(item, () => reset = true);
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new ResyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None));
+            CreateHandler().ResyncPlaidConnection(user.Id, item.Id, CancellationToken.None));
         Assert.False(reset);
     }
 
@@ -107,7 +104,7 @@ public sealed class ResyncPlaidConnectionCommandHandlerTests
         SetUpResetCursor(item, () => reset = true);
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new ResyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None));
+            CreateHandler().ResyncPlaidConnection(user.Id, item.Id, CancellationToken.None));
         Assert.False(reset, "a second resync inside the cooldown must not replay the history again");
     }
 
@@ -124,7 +121,7 @@ public sealed class ResyncPlaidConnectionCommandHandlerTests
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         SetUpResetCursor(item, () => reset = true);
 
-        await CreateHandler().Handle(new ResyncPlaidConnectionCommand(user.Id, item.Id), CancellationToken.None);
+        await CreateHandler().ResyncPlaidConnection(user.Id, item.Id, CancellationToken.None);
 
         Assert.True(reset);
     }

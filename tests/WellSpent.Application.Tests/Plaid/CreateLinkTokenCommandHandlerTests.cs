@@ -3,7 +3,6 @@ using WellSpent.Application.Abstractions;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Plaid;
-using WellSpent.Application.Plaid.CreateLinkToken;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -20,9 +19,8 @@ public sealed class CreateLinkTokenCommandHandlerTests
     private readonly IPlaidClient _plaid = Substitute.For<IPlaidClient>();
     private readonly ICryptoService _crypto = Substitute.For<ICryptoService>();
 
-    private CreateLinkTokenCommandHandler CreateHandler() =>
-        new(new PlaidAccessGuard(_users), new BudgetAccessGuard(_profiles), _items, _profiles, _plaid, _crypto,
-            Options.Create(new AuthOptions { EncryptionKey = "test-key" }));
+    private PlaidService CreateHandler() =>
+        new(new PlaidAccessGuard(_users), new BudgetAccessGuard(_profiles), _items, _profiles, _plaid, _crypto, Options.Create(new AuthOptions { EncryptionKey = "test-key" }), null!, null!, null!, null!, null!, null!);
 
     private static User UsUser(string plan = "lifetime") => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = plan };
 
@@ -36,7 +34,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
         _plaid.CreateLinkTokenAsync(user.Id.ToString(), "", "", Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("link-token", "2099-01-01T00:00:00Z"));
 
-        var result = await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, null, ""), CancellationToken.None);
+        var result = await CreateHandler().CreateLinkToken(user.Id, profileId, null, "", CancellationToken.None);
 
         Assert.Equal("link-token", result.LinkToken);
     }
@@ -51,7 +49,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
         _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("link-token", "2099-01-01T00:00:00Z"));
 
-        await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, null, "https://bewellspent.com/plaid-oauth-redirect"), CancellationToken.None);
+        await CreateHandler().CreateLinkToken(user.Id, profileId, null, "https://bewellspent.com/plaid-oauth-redirect", CancellationToken.None);
 
         await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "https://bewellspent.com/plaid-oauth-redirect", Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
@@ -66,7 +64,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
         _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("link-token", "2099-01-01T00:00:00Z"));
 
-        await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, null, ""), CancellationToken.None);
+        await CreateHandler().CreateLinkToken(user.Id, profileId, null, "", CancellationToken.None);
 
         await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "", Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
@@ -78,7 +76,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, Guid.NewGuid(), null, ""), CancellationToken.None));
+            CreateHandler().CreateLinkToken(user.Id, Guid.NewGuid(), null, "", CancellationToken.None));
     }
 
     [Fact]
@@ -88,7 +86,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
         await Assert.ThrowsAsync<AppValidationException>(() =>
-            CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, Guid.NewGuid(), null, ""), CancellationToken.None));
+            CreateHandler().CreateLinkToken(user.Id, Guid.NewGuid(), null, "", CancellationToken.None));
     }
 
     [Fact]
@@ -105,7 +103,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
         _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("update-link-token", "2099-01-01T00:00:00Z"));
 
-        var result = await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, connectionId, ""), CancellationToken.None);
+        var result = await CreateHandler().CreateLinkToken(user.Id, profileId, connectionId, "", CancellationToken.None);
 
         Assert.Equal("update-link-token", result.LinkToken);
         await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "real-access-token", "", Arg.Any<int>(), Arg.Any<CancellationToken>());
@@ -124,7 +122,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
             .Returns(new PlaidItem { Id = connectionId, UserId = otherUserId, AccessToken = "encrypted", ItemId = "item-1" });
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, connectionId, ""), CancellationToken.None));
+            CreateHandler().CreateLinkToken(user.Id, profileId, connectionId, "", CancellationToken.None));
     }
 
     [Theory]
@@ -145,7 +143,7 @@ public sealed class CreateLinkTokenCommandHandlerTests
         _plaid.CreateLinkTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlaidLinkToken("link-token", "2099-01-01T00:00:00Z"));
 
-        await CreateHandler().Handle(new CreateLinkTokenCommand(user.Id, profileId, null, ""), CancellationToken.None);
+        await CreateHandler().CreateLinkToken(user.Id, profileId, null, "", CancellationToken.None);
 
         await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "", expectedDays, Arg.Any<CancellationToken>());
     }

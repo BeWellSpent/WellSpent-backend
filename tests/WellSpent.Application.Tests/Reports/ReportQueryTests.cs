@@ -2,7 +2,7 @@ using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.Reports;
 using Microsoft.Extensions.Logging.Abstractions;
-using WellSpent.Application.FixedExpenses.GetFixedExpenseProjection;
+using WellSpent.Application.FixedExpenses;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using Xunit;
@@ -84,7 +84,7 @@ public sealed class ReportQueryTests
     private Transaction Spent(int category, decimal amount, Guid card) =>
         new() { Id = Guid.NewGuid(), CategoryId = category, Amount = amount, PlannedAmount = amount, TransactionTypeId = 2, PaymentMethodId = card };
 
-    private GetFixedExpenseProjectionQueryHandler Projection => new(new BudgetAccessGuard(_profiles), _fixedExpenses, _profiles, _users, NullLogger<GetFixedExpenseProjectionQueryHandler>.Instance);
+    private FixedExpenseService Projection => new(new BudgetAccessGuard(_profiles), _fixedExpenses, _profiles, null!, null!, NullLogger<FixedExpenseService>.Instance, _users);
     private ReportService Scorecard => new(new BudgetAccessGuard(_profiles), _profiles, _transactions, _allocations, _fixedExpenses, _users, _plans, NullLogger<ReportService>.Instance);
     private ReportService Trends => new(new BudgetAccessGuard(_profiles), _profiles, _transactions, _allocations, _fixedExpenses, _users, _plans, NullLogger<ReportService>.Instance);
 
@@ -99,7 +99,7 @@ public sealed class ReportQueryTests
             new FixedExpense { Id = Guid.NewGuid(), BudgetProfileId = _profileId, Name = "Rent", PlannedAmount = 1850m, PaymentMethodId = _myCard },
         ]);
 
-        var result = await Projection.Handle(new GetFixedExpenseProjectionQuery(_userId, _profileId), CancellationToken.None);
+        var result = await Projection.GetFixedExpenseProjection(_userId, _profileId, ct: CancellationToken.None);
 
         Assert.False(result.Locked);
         var drop = Assert.Single(result.Projection!);
@@ -113,7 +113,7 @@ public sealed class ReportQueryTests
     {
         SetPlan("free");
 
-        var result = await Projection.Handle(new GetFixedExpenseProjectionQuery(_userId, _profileId), CancellationToken.None);
+        var result = await Projection.GetFixedExpenseProjection(_userId, _profileId, ct: CancellationToken.None);
 
         Assert.True(result.Locked);
         Assert.Null(result.Projection);
@@ -125,7 +125,7 @@ public sealed class ReportQueryTests
     {
         _profiles.GetPersonByUserIdAsync(_profileId, _userId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = Me, BudgetProfileId = _profileId, Role = "admin" });
 
-        await Projection.Handle(new GetFixedExpenseProjectionQuery(_userId, _profileId, FocusedView: true), CancellationToken.None);
+        await Projection.GetFixedExpenseProjection(_userId, _profileId, focusedView: true, CancellationToken.None);
 
         await _fixedExpenses.Received(1).ListAsync(_profileId, Arg.Any<CancellationToken>(), Me);
     }

@@ -4,7 +4,6 @@ using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Plaid;
-using WellSpent.Application.Plaid.RefreshPlaidAccounts;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -21,12 +20,7 @@ public sealed class RefreshPlaidAccountsCommandHandlerTests
     private readonly IPlaidClient _plaid = Substitute.For<IPlaidClient>();
     private readonly ICryptoService _crypto = Substitute.For<ICryptoService>();
 
-    private RefreshPlaidAccountsCommandHandler CreateHandler() => new(
-        new PlaidAccessGuard(_users), _items, _plaid, _crypto,
-        Options.Create(new AuthOptions { EncryptionKey = "test-key" }),
-        _transactions,
-        new PlaidPaymentMethodSync(_profiles, _transactions, NullLogger<PlaidPaymentMethodSync>.Instance),
-        NullLogger<RefreshPlaidAccountsCommandHandler>.Instance);
+    private PlaidService CreateHandler() => new(new PlaidAccessGuard(_users), null!, _items, null!, _plaid, _crypto, Options.Create(new AuthOptions { EncryptionKey = "test-key" }), null!, new PlaidPaymentMethodSync(_profiles, _transactions, NullLogger<PlaidPaymentMethodSync>.Instance), null!, NullLogger<PlaidService>.Instance, null!, _transactions);
 
     private static User UsUser() => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = "lifetime" };
 
@@ -78,7 +72,7 @@ public sealed class RefreshPlaidAccountsCommandHandlerTests
         _transactions.DeactivatePaymentMethodAsync(Arg.Do<Guid>(id => deactivatedIds.Add(id)), Arg.Any<CancellationToken>())
             .Returns(Task.CompletedTask);
 
-        var result = await CreateHandler().Handle(new RefreshPlaidAccountsCommand(user.Id, connId), CancellationToken.None);
+        var result = await CreateHandler().RefreshPlaidAccounts(user.Id, connId, CancellationToken.None);
 
         Assert.Equal(connId, result.Id);
         Assert.Equal(["Savings"], createdNames);
@@ -96,6 +90,6 @@ public sealed class RefreshPlaidAccountsCommandHandlerTests
             .Returns(new PlaidItem { Id = connId, UserId = otherUserId, AccessToken = "x", ItemId = "item-1" });
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            CreateHandler().Handle(new RefreshPlaidAccountsCommand(user.Id, connId), CancellationToken.None));
+            CreateHandler().RefreshPlaidAccounts(user.Id, connId, CancellationToken.None));
     }
 }
