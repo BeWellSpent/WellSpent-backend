@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.48.2",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Internal cleanup of old fields the app no longer uses. Nothing changes in how WellSpent behaves.", "es": "Limpieza interna de campos antiguos que la app ya no usa. No cambia el comportamiento de WellSpent." } }
+  ]
+}

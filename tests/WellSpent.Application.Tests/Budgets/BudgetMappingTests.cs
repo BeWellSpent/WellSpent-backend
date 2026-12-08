@@ -18,8 +18,8 @@ public class BudgetMappingTests
         };
         var dto = p.ToDto();
 
-        Assert.Equal((p.Id, p.BudgetProfileId, p.StartDate, p.EndDate, true, false, false),
-            (dto.Id, dto.BudgetProfileId, dto.StartDate, dto.EndDate, dto.IsArchived, dto.NeedsReview, dto.EndConfirmed)); // NeedsReview: always false, kept for older builds
+        Assert.Equal((p.Id, p.BudgetProfileId, p.StartDate, p.EndDate, true, false),
+            (dto.Id, dto.BudgetProfileId, dto.StartDate, dto.EndDate, dto.IsArchived, dto.EndConfirmed));
     }
 
     [Fact]
