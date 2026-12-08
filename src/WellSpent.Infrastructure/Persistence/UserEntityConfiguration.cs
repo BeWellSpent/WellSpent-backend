@@ -40,6 +40,8 @@ public sealed class UserEntityConfiguration : IEntityTypeConfiguration<User>
         b.Property(u => u.Status).HasColumnName("status");
         b.Property(u => u.ActiveUntil).HasColumnName("active_until");
         b.Property(u => u.Plan).HasColumnName("plan");
+        b.Property(u => u.LastLoggedInAt).HasColumnName("last_logged_in_at");
+        b.Property(u => u.LastActiveAt).HasColumnName("last_active_at");
         b.Property(u => u.AccountType).HasColumnName("account_type");
         b.Property(u => u.Attested).HasColumnName("attested");
 

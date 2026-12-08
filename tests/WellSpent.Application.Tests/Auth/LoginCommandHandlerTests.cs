@@ -56,6 +56,21 @@ public sealed class LoginCommandHandlerTests
         Assert.False(string.IsNullOrEmpty(result.RefreshToken));
         await _refreshTokens.Received(1).IssueAsync(
             user.Id, "device-1", Arg.Any<string>(), (int)AuthConstants.DefaultTokenLifetime.TotalSeconds, Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
+        await _users.Received(1).RecordLoginAsync(user.Id, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task LoginRecordFailing_DoesNotFailTheLogin()
+    {
+        var user = ActiveUser();
+        _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
+        _passwordHasher.Verify("correct", user.HashedPassword!).Returns(true);
+        _jwt.GenerateToken(user.Id, AuthConstants.AccessTokenLifetime).Returns("token");
+        _users.RecordLoginAsync(user.Id, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("db down")));
+
+        var result = await CreateHandler().Handle(new LoginCommand(user.Email, "correct", false, "device-1"), CancellationToken.None);
+
+        Assert.Equal("token", result.AccessToken);
     }
 
     [Fact]

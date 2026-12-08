@@ -46,6 +46,17 @@ public sealed class UserRepository(WellSpentDbContext db) : IUserRepository
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task RecordLoginAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
+        await db.Users.Where(u => u.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(u => u.LastLoggedInAt, at).SetProperty(u => u.LastActiveAt, at), ct);
+
+    public async Task RecordActivityAsync(Guid id, DateTimeOffset at, TimeSpan throttle, CancellationToken ct)
+    {
+        var staleBefore = at - throttle;
+        await db.Users.Where(u => u.Id == id && (u.LastActiveAt == null || u.LastActiveAt < staleBefore))
+            .ExecuteUpdateAsync(set => set.SetProperty(u => u.LastActiveAt, at), ct);
+    }
+
     public async Task<User> UpdateEmailAsync(Guid id, string email, CancellationToken ct)
     {
         var user = await GetByIdAsync(id, ct);

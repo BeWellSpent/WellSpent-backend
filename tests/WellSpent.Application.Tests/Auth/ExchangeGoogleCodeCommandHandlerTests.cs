@@ -41,6 +41,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
         Assert.Equal("token", result.AccessToken);
         Assert.False(string.IsNullOrEmpty(result.RefreshToken));
         await _users.Received(1).MarkVerifiedAsync(created.Id, Arg.Any<CancellationToken>());
+        await _users.Received(1).RecordLoginAsync(created.Id, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
         await _users.Received(1).CreateOAuthAccountAsync(
             Arg.Is<OAuthAccount>(o => o.OauthName == AuthConstants.OauthProviderGoogle && o.AccountId == "google-sub"),
             Arg.Any<CancellationToken>());

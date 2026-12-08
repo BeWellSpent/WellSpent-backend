@@ -124,6 +124,12 @@ public sealed class PlaidSyncEngine(
         }
     }
 
+    /// <summary>A connection pauses after this long with no activity by its owner.</summary>
+    public static readonly TimeSpan InactivityPause = TimeSpan.FromDays(30);
+
+    /// <summary>Unknown activity never pauses: only a known, old last_active_at does.</summary>
+    public static bool IsInactive(DateTimeOffset? lastActiveAt, DateTimeOffset now) => lastActiveAt is { } at && now - at > InactivityPause;
+
     private async Task<ItemSyncResult> SyncItemCoreAsync(PlaidItem item, CancellationToken ct)
     {
         var result = new ItemSyncResult { ItemId = item.Id, InstitutionName = item.InstitutionName ?? "" };
@@ -139,10 +145,19 @@ public sealed class PlaidSyncEngine(
                 result.SkippedUnentitled = true;
                 return result;
             }
+            // An owner away for a month pauses their own connection; the cursor catches up once they are back (#140).
+            if (IsInactive(owner.LastActiveAt, DateTimeOffset.UtcNow))
+            {
+                logger.LogInformation(
+                    "plaid.sync_paused_inactive plaid_item_id={PlaidItemId} owner_id={OwnerId} budget_id={BudgetId} last_active_at={LastActiveAt}",
+                    item.Id, item.UserId, item.BudgetProfileId, owner.LastActiveAt);
+                result.SkippedInactive = true;
+                return result;
+            }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Fall through — owner lookup failing is not itself a reason to skip.
+            logger.LogWarning(ex, "plaid.sync_owner_lookup_failed plaid_item_id={PlaidItemId} owner_id={OwnerId}: syncing anyway", item.Id, item.UserId);
         }
 
         Dictionary<string, int> categoryIds;

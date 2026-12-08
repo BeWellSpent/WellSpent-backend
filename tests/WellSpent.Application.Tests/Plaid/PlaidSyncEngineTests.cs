@@ -45,10 +45,10 @@ public sealed class PlaidSyncEngineTests
         new() { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), BudgetProfileId = profileId, AccessToken = "encrypted", ItemId = "item-1" };
 
     /// <summary>Wires every dependency to a harmless default — individual tests override only what they need.</summary>
-    private void SetUpDefaults(PlaidItem item, string plan = "pro")
+    private void SetUpDefaults(PlaidItem item, string plan = "pro", DateTimeOffset? ownerLastActive = null)
     {
         _users.GetByIdAsync(item.UserId, Arg.Any<CancellationToken>())
-            .Returns(new User { Id = item.UserId, Email = "owner@example.com", Plan = plan });
+            .Returns(new User { Id = item.UserId, Email = "owner@example.com", Plan = plan, LastActiveAt = ownerLastActive });
         _transactions.ListSystemCategoriesAsync(Arg.Any<CancellationToken>()).Returns(new Dictionary<string, int>());
         _crypto.Decrypt("encrypted", "test-key").Returns("real-access-token");
         // AutoUpdatePlannedAmount=false sidesteps template-sync, covered separately in B5 batch 5.
@@ -519,6 +519,34 @@ public sealed class PlaidSyncEngineTests
 
         Assert.Equal(1, result.SkippedDuplicate);
         Assert.Equal(30, result.Imported);
+    }
+
+    [Fact]
+    public async Task OwnerAwayForAMonth_PausesTheirConnection_AndSaysSo()
+    {
+        var item = NewItem(Guid.NewGuid());
+        SetUpDefaults(item, ownerLastActive: DateTimeOffset.UtcNow.AddDays(-31));
+
+        var result = await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+
+        Assert.True(result.SkippedInactive);
+        Assert.Null(result.Error);
+        await _plaid.DidNotReceive().SyncTransactionsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(29)]    // used the app within the month
+    [InlineData(null)]  // never recorded: unknown activity never pauses
+    public async Task OwnerRecentlyActiveOrUnknown_Syncs(int? daysAgo)
+    {
+        var item = NewItem(Guid.NewGuid());
+        SetUpDefaults(item, ownerLastActive: daysAgo is { } d ? DateTimeOffset.UtcNow.AddDays(-d) : null);
+        _plaid.SyncTransactionsAsync("real-access-token", Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new PlaidSyncResult([], [], [], "c"));
+
+        var result = await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+
+        Assert.False(result.SkippedInactive);
+        await _plaid.Received().SyncTransactionsAsync("real-access-token", Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

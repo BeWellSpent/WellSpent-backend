@@ -122,6 +122,7 @@ public sealed class RegisterCommandHandler(
             (int)AuthConstants.DefaultTokenLifetime.TotalSeconds, DateTime.UtcNow.Add(AuthConstants.DefaultTokenLifetime), ct);
         logger.LogInformation("auth.register.success user_id={UserId} device_id={DeviceId} app_attest={Outcome}", user.Id, request.DeviceId, outcome);
 
+        await UserActivity.RecordLoginAsync(users, user.Id, logger, ct);
         return new RegisterResult(accessToken, (long)AuthConstants.AccessTokenLifetime.TotalSeconds, rawRefreshToken);
     }
 }

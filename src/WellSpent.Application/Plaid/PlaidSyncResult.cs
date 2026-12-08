@@ -25,6 +25,9 @@ public sealed class ItemSyncResult
     /// <summary>Set when the connection's owner is on the free plan and the sync was skipped. A reported outcome, never a silent no-op.</summary>
     public bool SkippedUnentitled { get; set; }
 
+    /// <summary>Paused: the connection's owner has not used the app for 30 days.</summary>
+    public bool SkippedInactive { get; set; }
+
     public Exception? Error { get; set; }
 }
 

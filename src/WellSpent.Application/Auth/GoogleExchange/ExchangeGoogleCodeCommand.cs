@@ -90,6 +90,7 @@ public sealed class ExchangeGoogleCodeCommandHandler(
             (int)AuthConstants.RememberMeTokenLifetime.TotalSeconds, DateTime.UtcNow.Add(AuthConstants.RememberMeTokenLifetime), ct);
         logger.LogInformation("auth.google_exchange.success user_id={UserId} device_id={DeviceId} is_new={IsNew}", userId, request.DeviceId, isNew);
 
+        await UserActivity.RecordLoginAsync(users, userId, logger, ct);
         return new ExchangeGoogleCodeResult(accessToken, (long)AuthConstants.AccessTokenLifetime.TotalSeconds, isNew, userLang, userCurrency, rawRefreshToken);
     }
 }

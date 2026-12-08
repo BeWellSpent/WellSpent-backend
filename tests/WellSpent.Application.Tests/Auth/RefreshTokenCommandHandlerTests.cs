@@ -14,9 +14,10 @@ public sealed class RefreshTokenCommandHandlerTests
 {
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
     private readonly IJwtService _jwt = Substitute.For<IJwtService>();
+    private readonly IUserRepository _users = Substitute.For<IUserRepository>();
 
     private RefreshTokenCommandHandler CreateHandler() =>
-        new(_refreshTokens, _jwt, NullLogger<RefreshTokenCommandHandler>.Instance);
+        new(_refreshTokens, _users, _jwt, NullLogger<RefreshTokenCommandHandler>.Instance);
 
     private static WellSpent.Domain.Entities.RefreshToken Row(Guid userId, string deviceId, DateTime expiresAt, DateTime? revokedAt = null, int lifetimeSeconds = 86400) => new()
     {
@@ -45,6 +46,20 @@ public sealed class RefreshTokenCommandHandlerTests
         await _refreshTokens.Received(1).RevokeAsync(row.Id, Arg.Any<CancellationToken>());
         await _refreshTokens.Received(1).IssueAsync(userId, "device-1", Arg.Any<string>(), row.LifetimeSeconds, Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
         await _refreshTokens.DidNotReceive().RevokeAllForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _users.Received(1).RecordActivityAsync(userId, Arg.Any<DateTimeOffset>(), UserActivity.Throttle, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ActivityWriteFailing_DoesNotFailTheRefresh()
+    {
+        var userId = Guid.NewGuid();
+        _refreshTokens.GetByHashAsync(RefreshTokenGenerator.Hash("raw-token"), Arg.Any<CancellationToken>()).Returns(Row(userId, "device-1", DateTime.UtcNow.AddDays(1)));
+        _jwt.GenerateToken(userId, AuthConstants.AccessTokenLifetime).Returns("new-access-token");
+        _users.RecordActivityAsync(userId, Arg.Any<DateTimeOffset>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("db down")));
+
+        var result = await CreateHandler().Handle(new RefreshTokenCommand("raw-token", "device-1"), CancellationToken.None);
+
+        Assert.Equal("new-access-token", result.AccessToken);
     }
 
     [Fact]
@@ -55,6 +70,7 @@ public sealed class RefreshTokenCommandHandlerTests
         await Assert.ThrowsAsync<UnauthorizedException>(
             () => CreateHandler().Handle(new RefreshTokenCommand("unknown", "device-1"), CancellationToken.None));
         await _refreshTokens.DidNotReceive().RevokeAllForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _users.DidNotReceive().RecordActivityAsync(Arg.Any<Guid>(), Arg.Any<DateTimeOffset>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

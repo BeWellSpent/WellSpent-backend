@@ -138,6 +138,7 @@ public sealed class SignInWithAppleCommandHandler(
             (int)AuthConstants.RememberMeTokenLifetime.TotalSeconds, DateTime.UtcNow.Add(AuthConstants.RememberMeTokenLifetime), ct);
         logger.LogInformation("auth.apple.success user_id={UserId} device_id={DeviceId} is_new={IsNew}", userId, request.DeviceId, isNew);
 
+        await UserActivity.RecordLoginAsync(users, userId, logger, ct);
         return new SignInWithAppleResult(accessToken, (long)AuthConstants.AccessTokenLifetime.TotalSeconds, isNew, userLang, userCurrency, rawSessionRefreshToken);
     }
 

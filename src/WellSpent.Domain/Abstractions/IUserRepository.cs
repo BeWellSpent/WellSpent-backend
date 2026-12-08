@@ -36,6 +36,12 @@ public interface IUserRepository
 
     Task UpdatePasswordAsync(Guid id, string hashedPassword, CancellationToken ct);
 
+    /// <summary>A sign-in or sign-up: sets both last_logged_in_at and last_active_at.</summary>
+    Task RecordLoginAsync(Guid id, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>Sets last_active_at only if it is unset or older than <paramref name="throttle"/>; one statement, no read.</summary>
+    Task RecordActivityAsync(Guid id, DateTimeOffset at, TimeSpan throttle, CancellationToken ct);
+
     /// <summary>Also resets IsVerified to false, same as the underlying SQL.</summary>
     Task<User> UpdateEmailAsync(Guid id, string email, CancellationToken ct);
 

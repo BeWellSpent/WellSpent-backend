@@ -65,6 +65,7 @@ public sealed class SignInWithAppleCommandHandlerTests
         Assert.True(result.IsNewUser);
         Assert.False(string.IsNullOrEmpty(result.SessionRefreshToken));
         await _users.Received(1).MarkVerifiedAsync(created.Id, Arg.Any<CancellationToken>());
+        await _users.Received(1).RecordLoginAsync(created.Id, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
         await _refreshTokens.Received(1).IssueAsync(
             created.Id, "device-1", Arg.Any<string>(), (int)AuthConstants.RememberMeTokenLifetime.TotalSeconds,
             Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
