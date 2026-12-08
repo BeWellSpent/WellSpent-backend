@@ -291,6 +291,90 @@ public sealed class NotificationDispatcher(
         }
     }
 
+    /// <summary>Tells a bank link's owner it is paused for inactivity and when it will be disconnected (#141). Push and, to a verified address, email.</summary>
+    public async Task HandleInactivityNoticeAsync(User owner, PlaidItem item, int stage, int daysLeft, CancellationToken ct)
+    {
+        var bank = string.IsNullOrWhiteSpace(item.InstitutionName) ? "your bank" : item.InstitutionName;
+        var title = stage switch
+        {
+            1 => $"Syncing {bank} is paused",
+            2 => $"Reminder: {bank} will be disconnected",
+            _ => $"Last reminder: {bank} will be disconnected",
+        };
+        var body = $"You haven't opened WellSpent in a while, so we paused syncing {bank}. Open the app within {daysLeft} days to keep it connected; "
+            + "otherwise we'll disconnect it. Nothing you've already imported is lost, and you can reconnect any time.";
+        await PushToUserAsync(owner.Id, item.BudgetProfileId, "plaid_inactivity", title, body, ct);
+        await EmailVerifiedAsync(owner, title, body, ct);
+    }
+
+    /// <summary>Tells the owner, and the budget's other admins, that a bank link was disconnected for inactivity (#141).</summary>
+    public async Task HandleInactivityDisconnectAsync(User owner, PlaidItem item, CancellationToken ct)
+    {
+        var bank = string.IsNullOrWhiteSpace(item.InstitutionName) ? "a bank" : item.InstitutionName;
+        var ownerTitle = $"{bank} was disconnected";
+        var ownerBody = $"We disconnected {bank} after 60 days without opening WellSpent. Nothing you imported is lost; reconnect it from Bank Connections whenever you like.";
+        await PushToUserAsync(owner.Id, item.BudgetProfileId, "plaid_inactivity", ownerTitle, ownerBody, ct);
+        await EmailVerifiedAsync(owner, ownerTitle, ownerBody, ct);
+
+        List<BudgetPerson> people;
+        try
+        {
+            people = await profiles.ListPeopleAsync(item.BudgetProfileId, ct) ?? [];
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "notification.inactivity_list_people_failed plaid_item_id={PlaidItemId} budget_id={BudgetId}", item.Id, item.BudgetProfileId);
+            return;
+        }
+        var ownerName = $"{owner.FirstName} {owner.LastName}".Trim() is { Length: > 0 } n ? n : owner.Email;
+        var adminTitle = $"{ownerName}'s {bank} was disconnected";
+        var adminBody = $"{ownerName} hasn't used WellSpent in 60 days, so their {bank} connection was disconnected. Transactions from those accounts stop until they reconnect it.";
+        foreach (var admin in people.Where(p => p.IsActive && p.Role == "admin" && p.UserId is { } id && id != owner.Id))
+        {
+            await PushToUserAsync(admin.UserId!.Value, item.BudgetProfileId, "plaid_inactivity", adminTitle, adminBody, ct);
+            try
+            {
+                await EmailVerifiedAsync(await users.GetByIdAsync(admin.UserId!.Value, ct), adminTitle, adminBody, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "notification.inactivity_admin_lookup_failed plaid_item_id={PlaidItemId} user_id={UserId}", item.Id, admin.UserId);
+            }
+        }
+    }
+
+    private async Task PushToUserAsync(Guid userId, Guid profileId, string alertType, string title, string body, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var token in await notifications.ListDeviceTokensForUserAsync(userId, ct) ?? [])
+            {
+                await pushSender.SendAsync(token.Token, title, body, alertType, profileId, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "notification.push_failed user_id={UserId} alert_type={AlertType}", userId, alertType);
+        }
+    }
+
+    private async Task EmailVerifiedAsync(User user, string subject, string body, CancellationToken ct)
+    {
+        if (!user.IsVerified)
+        {
+            logger.LogWarning("notification.email_skipped_unverified user_id={UserId} subject={Subject}", user.Id, subject);
+            return;
+        }
+        try
+        {
+            await emailSender.SendAsync(user.Email, subject, $"<p>{System.Net.WebUtility.HtmlEncode(body)}</p>", ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "notification.email_failed user_id={UserId} subject={Subject}", user.Id, subject);
+        }
+    }
+
     private async Task SendEmailAsync(Guid userId, string subject, string body, CancellationToken ct)
     {
         User user;

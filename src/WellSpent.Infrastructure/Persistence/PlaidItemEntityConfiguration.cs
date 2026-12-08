@@ -25,5 +25,9 @@ public sealed class PlaidItemEntityConfiguration : IEntityTypeConfiguration<Plai
         b.Property(x => x.CreatedAt).HasColumnName("created_at")
             .HasDefaultValueSql("NOW()").ValueGeneratedOnAdd();
         b.Property(x => x.LastManualResyncAt).HasColumnName("last_manual_resync_at");
+        b.Property(x => x.DisconnectReason).HasColumnName("disconnect_reason");
+        b.Property(x => x.DisconnectedAt).HasColumnName("disconnected_at");
+        b.Property(x => x.InactivityNoticeStage).HasColumnName("inactivity_notice_stage");
+        b.Property(x => x.InactivityNoticeAt).HasColumnName("inactivity_notice_at");
     }
 }

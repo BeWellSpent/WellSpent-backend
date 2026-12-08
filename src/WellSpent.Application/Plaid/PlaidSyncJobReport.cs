@@ -34,9 +34,9 @@ public static class PlaidSyncJobReport
                 }
                 else if (item.SkippedInactive)
                 {
+                    // Paused by design, not a failure: logged, never in the alert email.
                     logger.LogInformation("plaid-sync.item_paused_inactive profile_id={ProfileId} institution={Institution} item_id={ItemId}",
                         profileId, institution, itemId);
-                    skipped.Add(new PlaidSyncSkip(profileId, institution, itemId));
                 }
                 else if (item.SkippedUnentitled)
                 {

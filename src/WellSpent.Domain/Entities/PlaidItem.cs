@@ -23,4 +23,12 @@ public sealed class PlaidItem
 
     /// <summary>When the owner last requested a manual resync — drives the 24-hour cooldown. Deliberately separate from LastSyncedAt, which a resync clears.</summary>
     public DateTime? LastManualResyncAt { get; set; }
+
+    /// <summary>Why it was disconnected: inactivity | user | error_timeout | plan_ineligible | account_deleted. Null while live.</summary>
+    public string? DisconnectReason { get; set; }
+    public DateTimeOffset? DisconnectedAt { get; set; }
+
+    /// <summary>Inactivity notices already sent to the owner: 0 none, 1 at 30 days, 2 at 45, 3 at 55.</summary>
+    public int InactivityNoticeStage { get; set; }
+    public DateTimeOffset? InactivityNoticeAt { get; set; }
 }

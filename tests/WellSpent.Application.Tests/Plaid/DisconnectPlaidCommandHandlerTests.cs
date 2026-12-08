@@ -20,9 +20,8 @@ public sealed class DisconnectPlaidCommandHandlerTests
     private readonly ICryptoService _crypto = Substitute.For<ICryptoService>();
 
     private DisconnectPlaidCommandHandler CreateHandler() => new(
-        new PlaidAccessGuard(_users), _items, _plaid, _crypto,
-        Options.Create(new AuthOptions { EncryptionKey = "test-key" }),
-        NullLogger<DisconnectPlaidCommandHandler>.Instance);
+        new PlaidAccessGuard(_users), _items,
+        new PlaidItemRemoval(_plaid, _crypto, Options.Create(new AuthOptions { EncryptionKey = "test-key" }), NullLogger<PlaidItemRemoval>.Instance));
 
     private static User UsUser(string plan = "lifetime") => new() { Id = Guid.NewGuid(), Email = "u@example.com", CountryCode = "US", Plan = plan };
 
@@ -38,7 +37,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
 
         await CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None);
 
-        await _items.Received(1).UpdateStatusAsync(connId, "disconnected", Arg.Any<CancellationToken>());
+        await _items.Received(1).MarkDisconnectedAsync(connId, "user", Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -68,7 +67,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
 
         await CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None);
 
-        await _items.Received(1).UpdateStatusAsync(connId, "disconnected", Arg.Any<CancellationToken>());
+        await _items.Received(1).MarkDisconnectedAsync(connId, "user", Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
 
     private (User user, Guid connId) Arrange()
@@ -91,7 +90,7 @@ public sealed class DisconnectPlaidCommandHandlerTests
         await Assert.ThrowsAsync<AppValidationException>(() =>
             CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None));
 
-        await _items.DidNotReceive().UpdateStatusAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _items.DidNotReceive().MarkDisconnectedAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -104,6 +103,6 @@ public sealed class DisconnectPlaidCommandHandlerTests
 
         await CreateHandler().Handle(new DisconnectPlaidCommand(user.Id, connId), CancellationToken.None);
 
-        await _items.Received(1).UpdateStatusAsync(connId, "disconnected", Arg.Any<CancellationToken>());
+        await _items.Received(1).MarkDisconnectedAsync(connId, "user", Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
 }

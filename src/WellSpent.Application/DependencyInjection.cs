@@ -26,6 +26,8 @@ public static class DependencyInjection
         services.AddScoped<Plaid.PlaidPaymentMethodSync>();
         services.AddScoped<TransferSuggestions.TransferSuggestionService>();
         services.AddScoped<Plaid.PlaidSyncEngine>();
+        services.AddScoped<Plaid.PlaidItemRemoval>();
+        services.AddScoped<Plaid.Inactivity.InactivityRun>();
         services.AddSingleton<Plaid.PlaidItemSync>();
 
         return services;

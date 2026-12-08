@@ -5,7 +5,8 @@ namespace WellSpent.Application.Plaid;
 public sealed record PlaidConnectionDto(
     Guid Id, string InstitutionId, string InstitutionName, string Status,
     DateTime? LastSyncedAt, Guid BudgetProfileId, string OwnerName, bool IsOwner,
-    bool SyncEnabled, DateTime? ResyncAvailableAt);
+    bool SyncEnabled, DateTime? ResyncAvailableAt,
+    bool PausedForInactivity = false, DateTimeOffset? InactiveSince = null, string? DisconnectReason = null, DateTimeOffset? DisconnectedAt = null);
 
 /// <summary>Aggregate, not the connections themselves — other members shouldn't see which institutions someone banks with.</summary>
 public sealed record BudgetSyncWarningDto(Guid BudgetProfileId, string BudgetName, string MemberName, int ConnectionCount, bool IsCurrentUser);
@@ -36,7 +37,13 @@ public static class PlaidConnectionMapping
             item.LastSyncedAt, item.BudgetProfileId, "", false, false, null);
 
     /// <summary>Adds the per-caller fields that only make sense once a budget's connections from several members appear in one list.</summary>
-    public static PlaidConnectionDto ToDto(PlaidItem item, string ownerName, bool isOwner, bool syncEnabled, DateTime? resyncAvailableAt) =>
-        new(item.Id, item.InstitutionId ?? "", item.InstitutionName ?? "", item.Status,
-            item.LastSyncedAt, item.BudgetProfileId, ownerName, isOwner, syncEnabled, resyncAvailableAt);
+    public static PlaidConnectionDto ToDto(PlaidItem item, string ownerName, bool isOwner, bool syncEnabled, DateTime? resyncAvailableAt,
+        DateTimeOffset? ownerLastActiveAt = null, DateTimeOffset? now = null)
+    {
+        var paused = item.Status != "disconnected" && PlaidSyncEngine.IsInactive(ownerLastActiveAt, now ?? DateTimeOffset.UtcNow);
+        var inactivityDisconnect = item.DisconnectReason == "inactivity";
+        return new(item.Id, item.InstitutionId ?? "", item.InstitutionName ?? "", item.Status,
+            item.LastSyncedAt, item.BudgetProfileId, ownerName, isOwner, syncEnabled, resyncAvailableAt,
+            paused, paused || inactivityDisconnect ? ownerLastActiveAt : null, item.DisconnectReason, item.DisconnectedAt);
+    }
 }

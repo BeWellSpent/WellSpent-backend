@@ -157,8 +157,9 @@ jobs:
             --max-retries=1 \
             --project=${{ secrets.GCP_PROJECT_ID }}
 
-      # plaid-sync's own Mon/Wed/Fri trigger was removed deliberately — sync
-      # is now webhook-driven (POST /webhooks/plaid), not polled. The job
+      # plaid-sync's own Mon/Wed/Fri sync trigger was removed deliberately — sync
+      # is now webhook-driven (POST /webhooks/plaid), not polled. Its only schedule
+      # is the daily --inactivity pass further down. The job
       # itself still redeploys here so `--backfill-webhooks` and any ad-hoc
       # manual full resync always run current code.
       - name: Deploy plaid-sync — Cloud Run Job
@@ -167,10 +168,32 @@ jobs:
             --image=${{ env.IMAGE }}:${{ github.sha }} \
             --region=${{ env.REGION }} \
             --command=./plaid-sync/WellSpent.Jobs.PlaidSync \
-            --set-env-vars="ENV=prod,PLAID_ENV=production,PLAID_CLIENT_ID=${{ env.PLAID_CLIENT_ID }},PLAID_WEBHOOK_URL=${{ env.PLAID_WEBHOOK_URL }},RESEND_FROM_EMAIL=${{ env.RESEND_FROM_EMAIL }},APNS_KEY_ID=${{ env.APNS_KEY_ID }},APNS_TEAM_ID=${{ env.APNS_TEAM_ID }},APNS_ENVIRONMENT=${{ env.APNS_ENVIRONMENT }},APNS_AUTH_KEY=${{ env.APNS_AUTH_KEY_RAW }},MEDIATR_LICENSE_KEY=${{ env.MEDIATR_LICENSE_KEY }}" \
+            --set-env-vars="ENV=prod,INACTIVITY_DISCONNECT_MODE=dry-run,PLAID_ENV=production,PLAID_CLIENT_ID=${{ env.PLAID_CLIENT_ID }},PLAID_WEBHOOK_URL=${{ env.PLAID_WEBHOOK_URL }},RESEND_FROM_EMAIL=${{ env.RESEND_FROM_EMAIL }},APNS_KEY_ID=${{ env.APNS_KEY_ID }},APNS_TEAM_ID=${{ env.APNS_TEAM_ID }},APNS_ENVIRONMENT=${{ env.APNS_ENVIRONMENT }},APNS_AUTH_KEY=${{ env.APNS_AUTH_KEY_RAW }},MEDIATR_LICENSE_KEY=${{ env.MEDIATR_LICENSE_KEY }}" \
             --set-secrets=DATABASE_URL=DATABASE_URL:latest,JWT_SECRET=JWT_SECRET:latest,PLAID_SECRET=PLAID_SECRET:latest,ENCRYPTION_KEY=ENCRYPTION_KEY:latest,RESEND_API_KEY=RESEND_API_KEY:latest \
             --max-retries=1 \
             --project=${{ secrets.GCP_PROJECT_ID }}
+
+      # Daily bank-link inactivity pass (#141): notices at 30/45/55 days without use, disconnect at 60.
+      # INACTIVITY_DISCONNECT_MODE on the job above decides whether it only logs (dry-run) or acts (on).
+      - name: Schedule plaid-sync --inactivity — daily 14:00 UTC
+        run: |
+          SA=$(gcloud config get-value account)
+          URI="https://${{ env.REGION }}-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/${{ secrets.GCP_PROJECT_ID }}/jobs/plaid-sync:run"
+          ARGS=(
+            http plaid-inactivity-daily
+            --location=${{ env.REGION }}
+            --schedule="0 14 * * *"
+            --time-zone="Etc/UTC"
+            --uri="$URI"
+            --message-body='{"overrides":{"containerOverrides":[{"args":["--inactivity"]}]}}'
+            --oauth-service-account-email="$SA"
+            --project=${{ secrets.GCP_PROJECT_ID }}
+          )
+          if gcloud scheduler jobs describe "${ARGS[1]}" --location=${{ env.REGION }} --project=${{ secrets.GCP_PROJECT_ID }} >/dev/null 2>&1; then
+            gcloud scheduler jobs update "${ARGS[@]}" --update-headers="Content-Type=application/json"
+          else
+            gcloud scheduler jobs create "${ARGS[@]}" --headers="Content-Type=application/json"
+          fi
 
       # Superseded by the two region-scoped jobs below — delete so it doesn't
       # keep firing a stale global-cutoff cycle alongside them.
