@@ -1,5 +1,5 @@
 using NSubstitute;
-using WellSpent.Application.Auth.VerifyEmail;
+using WellSpent.Application.Auth;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -11,7 +11,7 @@ public sealed class VerifyEmailCommandHandlerTests
 {
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
 
-    private VerifyEmailCommandHandler CreateHandler() => new(_users);
+    private AuthService CreateHandler() => new(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
 
     [Fact]
     public async Task Success_MarksUserVerified()
@@ -20,7 +20,7 @@ public sealed class VerifyEmailCommandHandlerTests
         var user = new User { Id = Guid.NewGuid(), Email = "x@example.com", EmailVerificationExpiresAt = DateTime.UtcNow.AddMinutes(5) };
         _users.GetByVerificationTokenAsync(token, Arg.Any<CancellationToken>()).Returns(user);
 
-        await CreateHandler().Handle(new VerifyEmailCommand(token.ToString()), CancellationToken.None);
+        await CreateHandler().VerifyEmail(token.ToString(), CancellationToken.None);
 
         await _users.Received(1).MarkVerifiedAsync(user.Id, Arg.Any<CancellationToken>());
     }
@@ -29,7 +29,7 @@ public sealed class VerifyEmailCommandHandlerTests
     public async Task MalformedToken_ThrowsGenericInvalidToken()
     {
         var ex = await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new VerifyEmailCommand("not-a-guid"), CancellationToken.None));
+            () => CreateHandler().VerifyEmail("not-a-guid", CancellationToken.None));
         Assert.Equal("invalid or expired verification token", ex.Message);
     }
 
@@ -41,7 +41,7 @@ public sealed class VerifyEmailCommandHandlerTests
             .Returns(Task.FromException<User>(new NotFoundException("user", token.ToString())));
 
         var ex = await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new VerifyEmailCommand(token.ToString()), CancellationToken.None));
+            () => CreateHandler().VerifyEmail(token.ToString(), CancellationToken.None));
         Assert.Equal("invalid or expired verification token", ex.Message);
     }
 
@@ -53,7 +53,7 @@ public sealed class VerifyEmailCommandHandlerTests
         _users.GetByVerificationTokenAsync(token, Arg.Any<CancellationToken>()).Returns(user);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new VerifyEmailCommand(token.ToString()), CancellationToken.None));
+            () => CreateHandler().VerifyEmail(token.ToString(), CancellationToken.None));
     }
 
     [Fact]
@@ -64,6 +64,6 @@ public sealed class VerifyEmailCommandHandlerTests
         _users.GetByVerificationTokenAsync(token, Arg.Any<CancellationToken>()).Returns(user);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new VerifyEmailCommand(token.ToString()), CancellationToken.None));
+            () => CreateHandler().VerifyEmail(token.ToString(), CancellationToken.None));
     }
 }

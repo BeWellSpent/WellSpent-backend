@@ -1,10 +1,6 @@
 using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.PaymentMethods;
-using WellSpent.Application.PaymentMethods.CreatePaymentMethod;
-using WellSpent.Application.PaymentMethods.DeletePaymentMethod;
-using WellSpent.Application.PaymentMethods.ListPaymentMethods;
-using WellSpent.Application.PaymentMethods.UpdatePaymentMethod;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -51,7 +47,7 @@ public sealed class PaymentMethodTests
             new PaymentMethod { Id = Guid.NewGuid(), Name = "Chase Visa", PaymentTypeId = 2, BudgetPersonId = 3 },
         ]);
 
-        var result = await new ListPaymentMethodsQueryHandler(_transactions).Handle(new ListPaymentMethodsQuery(userId, profileId), CancellationToken.None);
+        var result = await new PaymentMethodService(_transactions, null!, null!, null!).ListPaymentMethods(userId, profileId, CancellationToken.None);
 
         Assert.Single(result);
         Assert.Equal("credit", result[0].Type);
@@ -63,8 +59,8 @@ public sealed class PaymentMethodTests
     {
         var userId = Guid.NewGuid();
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new CreatePaymentMethodCommandHandler(_transactions)
-            .Handle(new CreatePaymentMethodCommand(userId, "Cash", "cash", 0, ""), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new PaymentMethodService(_transactions, null!, null!, null!)
+            .CreatePaymentMethod(userId, "Cash", "cash", 0, "", ct: CancellationToken.None));
     }
 
     [Fact]
@@ -75,8 +71,8 @@ public sealed class PaymentMethodTests
         _transactions.CreatePaymentMethodAsync(Arg.Any<PaymentMethod>(), Arg.Any<CancellationToken>())
             .Returns(ci => { captured = ci.Arg<PaymentMethod>(); return captured; });
 
-        var result = await new CreatePaymentMethodCommandHandler(_transactions)
-            .Handle(new CreatePaymentMethodCommand(userId, "Chase Visa", "credit", 3, "#123"), CancellationToken.None);
+        var result = await new PaymentMethodService(_transactions, null!, null!, null!)
+            .CreatePaymentMethod(userId, "Chase Visa", "credit", 3, "#123", ct: CancellationToken.None);
 
         Assert.Equal("credit", result.Type);
         Assert.Equal(userId, captured!.UserId);
@@ -98,8 +94,8 @@ public sealed class PaymentMethodTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 9, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new UpdatePaymentMethodCommandHandler(_transactions, _profiles, Access)
-            .Handle(new UpdatePaymentMethodCommand(viewerId, methodId, "x", "#000", ""), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new PaymentMethodService(_transactions, Access, _profiles, null!)
+            .UpdatePaymentMethod(viewerId, methodId, "x", "#000", "", CancellationToken.None));
     }
 
     [Fact]
@@ -111,8 +107,8 @@ public sealed class PaymentMethodTests
         _transactions.GetPaymentMethodAsync(methodId, Arg.Any<CancellationToken>())
             .Returns(new PaymentMethod { Id = methodId, Name = "Cash", UserId = ownerId, BudgetPersonId = null });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new UpdatePaymentMethodCommandHandler(_transactions, _profiles, Access)
-            .Handle(new UpdatePaymentMethodCommand(strangerId, methodId, "Cash", "#000", ""), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new PaymentMethodService(_transactions, Access, _profiles, null!)
+            .UpdatePaymentMethod(strangerId, methodId, "Cash", "#000", "", CancellationToken.None));
     }
 
     [Fact]
@@ -126,8 +122,8 @@ public sealed class PaymentMethodTests
         _transactions.UpdatePaymentMethodAsync(methodId, "Cash", "#000", Arg.Do<string?>(a => capturedAlias = a), Arg.Any<CancellationToken>())
             .Returns(new PaymentMethod { Id = methodId, Name = "Cash", UserId = ownerId });
 
-        await new UpdatePaymentMethodCommandHandler(_transactions, _profiles, Access)
-            .Handle(new UpdatePaymentMethodCommand(ownerId, methodId, "Cash", "#000", ""), CancellationToken.None);
+        await new PaymentMethodService(_transactions, Access, _profiles, null!)
+            .UpdatePaymentMethod(ownerId, methodId, "Cash", "#000", "", CancellationToken.None);
 
         Assert.Null(capturedAlias);
     }
@@ -144,8 +140,8 @@ public sealed class PaymentMethodTests
         _transactions.GetPaymentMethodAsync(id, Arg.Any<CancellationToken>()).Returns(new PaymentMethod { Id = id, Name = "x" });
         _transactions.GetPaymentMethodAsync(replacementId, Arg.Any<CancellationToken>()).Returns(new PaymentMethod { Id = replacementId, Name = "y" });
 
-        await new DeletePaymentMethodCommandHandler(_transactions, Access)
-            .Handle(new DeletePaymentMethodCommand(ownerId, id, replacementId, profileId), CancellationToken.None);
+        await new PaymentMethodService(_transactions, Access, null!, null!)
+            .DeletePaymentMethod(ownerId, id, replacementId, profileId, CancellationToken.None);
 
         await _transactions.Received(1).DeletePaymentMethodAndReassignAsync(id, replacementId, profileId, Arg.Any<CancellationToken>());
     }
@@ -161,8 +157,8 @@ public sealed class PaymentMethodTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 2, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new DeletePaymentMethodCommandHandler(_transactions, Access)
-            .Handle(new DeletePaymentMethodCommand(viewerId, Guid.NewGuid(), Guid.NewGuid(), profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new PaymentMethodService(_transactions, Access, null!, null!)
+            .DeletePaymentMethod(viewerId, Guid.NewGuid(), Guid.NewGuid(), profileId, CancellationToken.None));
 
         await _transactions.DidNotReceive().GetPaymentMethodAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }

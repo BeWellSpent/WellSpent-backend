@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Status;
-using WellSpent.Application.Status.GetActiveStatusBanner;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -22,7 +21,7 @@ public sealed class GetActiveStatusBannerQueryHandlerTests
         };
         _banners.GetActiveAsync(Arg.Any<CancellationToken>()).Returns(banner);
 
-        var result = await new GetActiveStatusBannerQueryHandler(_banners).Handle(new GetActiveStatusBannerQuery(), CancellationToken.None);
+        var result = await new StatusBannerService(_banners, null!).GetActiveStatusBanner(CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Equal("critical", result!.Severity);
@@ -34,7 +33,7 @@ public sealed class GetActiveStatusBannerQueryHandlerTests
         _banners.GetActiveAsync(Arg.Any<CancellationToken>())
             .Returns(Task.FromException<StatusBanner>(new NotFoundException("status_banner", "active")));
 
-        var result = await new GetActiveStatusBannerQueryHandler(_banners).Handle(new GetActiveStatusBannerQuery(), CancellationToken.None);
+        var result = await new StatusBannerService(_banners, null!).GetActiveStatusBanner(CancellationToken.None);
 
         Assert.Null(result);
     }

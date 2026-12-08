@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Abstractions;
-using WellSpent.Application.Users.ChangePassword;
+using WellSpent.Application.Users;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -15,8 +15,8 @@ public sealed class ChangePasswordCommandHandlerTests
     private readonly IPasswordHasher _passwordHasher = Substitute.For<IPasswordHasher>();
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
-    private ChangePasswordCommandHandler CreateHandler() =>
-        new(_users, _passwordHasher, _refreshTokens, NullLogger<ChangePasswordCommandHandler>.Instance);
+    private UserService CreateHandler() =>
+        new(_users, null!, _refreshTokens, NullLogger<UserService>.Instance, _passwordHasher, null!, null!, null!);
 
     [Fact]
     public async Task Success_HashesAndStoresNewPassword()
@@ -26,7 +26,7 @@ public sealed class ChangePasswordCommandHandlerTests
         _passwordHasher.Verify("current", "old-hash").Returns(true);
         _passwordHasher.Hash("new-password").Returns("new-hash");
 
-        await CreateHandler().Handle(new ChangePasswordCommand(user.Id, "current", "new-password"), CancellationToken.None);
+        await CreateHandler().ChangePassword(user.Id, "current", "new-password", CancellationToken.None);
 
         await _users.Received(1).UpdatePasswordAsync(user.Id, "new-hash", Arg.Any<CancellationToken>());
     }
@@ -39,7 +39,7 @@ public sealed class ChangePasswordCommandHandlerTests
         _passwordHasher.Verify("current", "old-hash").Returns(true);
         _passwordHasher.Hash("new-password").Returns("new-hash");
 
-        await CreateHandler().Handle(new ChangePasswordCommand(user.Id, "current", "new-password"), CancellationToken.None);
+        await CreateHandler().ChangePassword(user.Id, "current", "new-password", CancellationToken.None);
 
         await _refreshTokens.Received(1).RevokeAllForUserAsync(user.Id, Arg.Any<CancellationToken>());
     }
@@ -52,7 +52,7 @@ public sealed class ChangePasswordCommandHandlerTests
         _passwordHasher.Verify("wrong", "old-hash").Returns(false);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new ChangePasswordCommand(user.Id, "wrong", "new-password"), CancellationToken.None));
+            () => CreateHandler().ChangePassword(user.Id, "wrong", "new-password", CancellationToken.None));
         await _users.DidNotReceive().UpdatePasswordAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
@@ -63,6 +63,6 @@ public sealed class ChangePasswordCommandHandlerTests
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new ChangePasswordCommand(user.Id, "x", "new-password"), CancellationToken.None));
+            () => CreateHandler().ChangePassword(user.Id, "x", "new-password", CancellationToken.None));
     }
 }

@@ -4,7 +4,6 @@ using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.AppAttest;
 using WellSpent.Application.Auth;
-using WellSpent.Application.Auth.Login;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -25,8 +24,8 @@ public sealed class LoginCommandHandlerTests
     private AppAttestGate Gate() => new(_attestRepo,
         Options.Create(new AppAttestOptions { EnforcementEnabled = _attestEnforced, AppId = "app" }), NullLogger<AppAttestGate>.Instance);
 
-    private LoginCommandHandler CreateHandler() =>
-        new(_users, _passwordHasher, _jwt, _refreshTokens, Gate(), _limiter, NullLogger<LoginCommandHandler>.Instance);
+    private AuthService CreateHandler() =>
+        new(_users, null!, null!, _jwt, _refreshTokens, null!, NullLogger<AuthService>.Instance, null!, _passwordHasher, Gate(), _limiter, null!, null!);
 
     private static User ActiveUser(string? hashedPassword = "hashed") => new()
     {
@@ -47,7 +46,7 @@ public sealed class LoginCommandHandlerTests
         _passwordHasher.Verify("correct", user.HashedPassword!).Returns(true);
         _jwt.GenerateToken(user.Id, AuthConstants.AccessTokenLifetime).Returns("token");
 
-        var result = await CreateHandler().Handle(new LoginCommand(user.Email, "correct", false, "device-1"), CancellationToken.None);
+        var result = await CreateHandler().Login(user.Email, "correct", false, "device-1", ct: CancellationToken.None);
 
         Assert.Equal("token", result.AccessToken);
         Assert.Equal((long)AuthConstants.AccessTokenLifetime.TotalSeconds, result.ExpiresIn);
@@ -68,7 +67,7 @@ public sealed class LoginCommandHandlerTests
         _jwt.GenerateToken(user.Id, AuthConstants.AccessTokenLifetime).Returns("token");
         _users.RecordLoginAsync(user.Id, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("db down")));
 
-        var result = await CreateHandler().Handle(new LoginCommand(user.Email, "correct", false, "device-1"), CancellationToken.None);
+        var result = await CreateHandler().Login(user.Email, "correct", false, "device-1", ct: CancellationToken.None);
 
         Assert.Equal("token", result.AccessToken);
     }
@@ -81,7 +80,7 @@ public sealed class LoginCommandHandlerTests
         _passwordHasher.Verify("correct", user.HashedPassword!).Returns(true);
         _jwt.GenerateToken(user.Id, AuthConstants.AccessTokenLifetime).Returns("token");
 
-        var result = await CreateHandler().Handle(new LoginCommand(user.Email, "correct", true, "device-1"), CancellationToken.None);
+        var result = await CreateHandler().Login(user.Email, "correct", true, "device-1", ct: CancellationToken.None);
 
         Assert.Equal((long)AuthConstants.AccessTokenLifetime.TotalSeconds, result.ExpiresIn);
         await _refreshTokens.Received(1).IssueAsync(
@@ -95,7 +94,7 @@ public sealed class LoginCommandHandlerTests
             .Returns(Task.FromException<User>(new NotFoundException("user", "ghost@example.com")));
 
         var ex = await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new LoginCommand("ghost@example.com", "x", false, "device-1"), CancellationToken.None));
+            () => CreateHandler().Login("ghost@example.com", "x", false, "device-1", ct: CancellationToken.None));
         Assert.Equal("invalid email or password", ex.Message);
     }
 
@@ -107,7 +106,7 @@ public sealed class LoginCommandHandlerTests
         _passwordHasher.Verify("wrong", user.HashedPassword!).Returns(false);
 
         var ex = await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new LoginCommand(user.Email, "wrong", false, "device-1"), CancellationToken.None));
+            () => CreateHandler().Login(user.Email, "wrong", false, "device-1", ct: CancellationToken.None));
         Assert.Equal("invalid email or password", ex.Message);
     }
 
@@ -120,7 +119,7 @@ public sealed class LoginCommandHandlerTests
         _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
 
         var ex = await Assert.ThrowsAsync<ForbiddenException>(
-            () => CreateHandler().Handle(new LoginCommand(user.Email, "x", false, "device-1"), CancellationToken.None));
+            () => CreateHandler().Login(user.Email, "x", false, "device-1", ct: CancellationToken.None));
         Assert.Contains("contact support", ex.Message);
     }
 
@@ -133,7 +132,7 @@ public sealed class LoginCommandHandlerTests
         _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
 
         var ex = await Assert.ThrowsAsync<ForbiddenException>(
-            () => CreateHandler().Handle(new LoginCommand(user.Email, "x", false, "device-1"), CancellationToken.None));
+            () => CreateHandler().Login(user.Email, "x", false, "device-1", ct: CancellationToken.None));
         Assert.Equal("account is inactive", ex.Message);
     }
 
@@ -144,7 +143,7 @@ public sealed class LoginCommandHandlerTests
         _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
 
         var ex = await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new LoginCommand(user.Email, "x", false, "device-1"), CancellationToken.None));
+            () => CreateHandler().Login(user.Email, "x", false, "device-1", ct: CancellationToken.None));
         Assert.Equal("account uses OAuth login only", ex.Message);
     }
 
@@ -154,7 +153,7 @@ public sealed class LoginCommandHandlerTests
         _attestEnforced = true;
 
         var ex = await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new LoginCommand("user@example.com", "x", false, "device-1"), CancellationToken.None));
+            () => CreateHandler().Login("user@example.com", "x", false, "device-1", ct: CancellationToken.None));
 
         Assert.Contains("device", ex.Message);
         await _users.DidNotReceive().GetByEmailAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -169,7 +168,7 @@ public sealed class LoginCommandHandlerTests
         _passwordHasher.Verify("correct", "hashed").Returns(true);
         _jwt.GenerateToken(user.Id, Arg.Any<TimeSpan>()).Returns("token");
 
-        await CreateHandler().Handle(new LoginCommand(user.Email, "correct", false, "device-1", "9.9.9.9", null, "service_error"), CancellationToken.None);
+        await CreateHandler().Login(user.Email, "correct", false, "device-1", "9.9.9.9", null, "service_error", CancellationToken.None);
 
         _limiter.Received().Hit("login:unattested", "9.9.9.9", 10, TimeSpan.FromHours(1));
     }

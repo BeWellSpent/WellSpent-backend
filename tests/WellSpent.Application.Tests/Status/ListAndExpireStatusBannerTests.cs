@@ -2,8 +2,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Common;
 using WellSpent.Application.Status;
-using WellSpent.Application.Status.ExpireStatusBanner;
-using WellSpent.Application.Status.ListStatusBanners;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -22,8 +20,8 @@ public sealed class ListStatusBannersQueryHandlerTests
         _users.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(new User { Id = id, Email = "x@example.com", IsSuperuser = false });
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            new ListStatusBannersQueryHandler(_banners, new SuperuserGuard(_users))
-                .Handle(new ListStatusBannersQuery(id, 0), CancellationToken.None));
+            new StatusBannerService(_banners, new SuperuserGuard(_users))
+                .ListStatusBanners(id, 0, CancellationToken.None));
     }
 
     [Fact]
@@ -33,8 +31,8 @@ public sealed class ListStatusBannersQueryHandlerTests
         _users.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(new User { Id = id, Email = "x@example.com", IsSuperuser = true });
         _banners.ListAsync(StatusBannerConstants.DefaultListLimit, Arg.Any<CancellationToken>()).Returns([]);
 
-        await new ListStatusBannersQueryHandler(_banners, new SuperuserGuard(_users))
-            .Handle(new ListStatusBannersQuery(id, 0), CancellationToken.None);
+        await new StatusBannerService(_banners, new SuperuserGuard(_users))
+            .ListStatusBanners(id, 0, CancellationToken.None);
 
         await _banners.Received(1).ListAsync(StatusBannerConstants.DefaultListLimit, Arg.Any<CancellationToken>());
     }
@@ -51,8 +49,8 @@ public sealed class ExpireStatusBannerCommandHandlerTests
         _users.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(new User { Id = id, Email = "x@example.com", IsSuperuser = false });
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
-            new ExpireStatusBannerCommandHandler(_banners, new SuperuserGuard(_users))
-                .Handle(new ExpireStatusBannerCommand(id, Guid.NewGuid()), CancellationToken.None));
+            new StatusBannerService(_banners, new SuperuserGuard(_users))
+                .ExpireStatusBanner(id, Guid.NewGuid(), CancellationToken.None));
     }
 
     [Fact]
@@ -64,8 +62,8 @@ public sealed class ExpireStatusBannerCommandHandlerTests
         var expired = new StatusBanner { Id = bannerId, Severity = "info", Message = new() { ["en"] = "x" }, EndsAt = DateTime.UtcNow };
         _banners.ExpireAsync(bannerId, Arg.Any<CancellationToken>()).Returns(expired);
 
-        var result = await new ExpireStatusBannerCommandHandler(_banners, new SuperuserGuard(_users))
-            .Handle(new ExpireStatusBannerCommand(id, bannerId), CancellationToken.None);
+        var result = await new StatusBannerService(_banners, new SuperuserGuard(_users))
+            .ExpireStatusBanner(id, bannerId, CancellationToken.None);
 
         Assert.Equal(bannerId, result.Id);
     }

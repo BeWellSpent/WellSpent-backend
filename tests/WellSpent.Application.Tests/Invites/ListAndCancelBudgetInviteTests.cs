@@ -1,7 +1,6 @@
 using NSubstitute;
 using WellSpent.Application.Common;
-using WellSpent.Application.Invites.CancelBudgetInvite;
-using WellSpent.Application.Invites.ListBudgetInvites;
+using WellSpent.Application.Invites;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
@@ -13,7 +12,7 @@ public sealed class ListBudgetInvitesQueryHandlerTests
 {
     private readonly IInviteRepository _invites = Substitute.For<IInviteRepository>();
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private ListBudgetInvitesQueryHandler CreateHandler() => new(_invites, new BudgetAccessGuard(_profiles));
+    private InviteService CreateHandler() => new(_invites, null!, null!, null!, new BudgetAccessGuard(_profiles), null!, null!);
 
     [Fact]
     public async Task NonAdmin_ThrowsForbidden()
@@ -26,7 +25,7 @@ public sealed class ListBudgetInvitesQueryHandlerTests
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
         await Assert.ThrowsAsync<ForbiddenException>(
-            () => CreateHandler().Handle(new ListBudgetInvitesQuery(viewerId, profileId), CancellationToken.None));
+            () => CreateHandler().ListBudgetInvites(viewerId, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -41,7 +40,7 @@ public sealed class ListBudgetInvitesQueryHandlerTests
             new BudgetInvite { Id = Guid.NewGuid(), BudgetProfileId = profileId, Email = "a@example.com", Role = "viewer", Status = "pending", InvitedBy = adminId },
         ]);
 
-        var result = await CreateHandler().Handle(new ListBudgetInvitesQuery(adminId, profileId), CancellationToken.None);
+        var result = await CreateHandler().ListBudgetInvites(adminId, profileId, CancellationToken.None);
 
         Assert.Single(result);
         Assert.Equal("", result[0].BudgetName);
@@ -53,7 +52,7 @@ public sealed class CancelBudgetInviteCommandHandlerTests
 {
     private readonly IInviteRepository _invites = Substitute.For<IInviteRepository>();
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private CancelBudgetInviteCommandHandler CreateHandler() => new(_invites, new BudgetAccessGuard(_profiles));
+    private InviteService CreateHandler() => new(_invites, null!, null!, null!, new BudgetAccessGuard(_profiles), null!, null!);
 
     [Fact]
     public async Task NonAdmin_ThrowsForbidden()
@@ -69,7 +68,7 @@ public sealed class CancelBudgetInviteCommandHandlerTests
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
         await Assert.ThrowsAsync<ForbiddenException>(
-            () => CreateHandler().Handle(new CancelBudgetInviteCommand(viewerId, inviteId), CancellationToken.None));
+            () => CreateHandler().CancelBudgetInvite(viewerId, inviteId, CancellationToken.None));
     }
 
     [Fact]
@@ -84,7 +83,7 @@ public sealed class CancelBudgetInviteCommandHandlerTests
             .Returns(new BudgetProfile { Id = profileId, UserId = adminId, Name = "Budget" });
 
         await Assert.ThrowsAsync<AppValidationException>(
-            () => CreateHandler().Handle(new CancelBudgetInviteCommand(adminId, inviteId), CancellationToken.None));
+            () => CreateHandler().CancelBudgetInvite(adminId, inviteId, CancellationToken.None));
     }
 
     [Fact]
@@ -98,7 +97,7 @@ public sealed class CancelBudgetInviteCommandHandlerTests
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>())
             .Returns(new BudgetProfile { Id = profileId, UserId = adminId, Name = "Budget" });
 
-        await CreateHandler().Handle(new CancelBudgetInviteCommand(adminId, inviteId), CancellationToken.None);
+        await CreateHandler().CancelBudgetInvite(adminId, inviteId, CancellationToken.None);
 
         await _invites.Received(1).UpdateStatusAsync(inviteId, "cancelled", Arg.Any<CancellationToken>());
     }

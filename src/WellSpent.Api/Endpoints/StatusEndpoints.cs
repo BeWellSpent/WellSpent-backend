@@ -1,10 +1,5 @@
-using MediatR;
 using WellSpent.Api.Auth;
 using WellSpent.Application.Status;
-using WellSpent.Application.Status.CreateStatusBanner;
-using WellSpent.Application.Status.ExpireStatusBanner;
-using WellSpent.Application.Status.GetActiveStatusBanner;
-using WellSpent.Application.Status.ListStatusBanners;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -17,9 +12,9 @@ public static class StatusEndpoints
         // Public — a signed-out visitor on a broken login screen is one of
         // the people who most needs to read it. Same path/shape as the
         // existing Go REST endpoint.
-        group.MapGet("/banner", async (ISender sender, CancellationToken ct) =>
+        group.MapGet("/banner", async (StatusBannerService statusBannerService, CancellationToken ct) =>
         {
-            var banner = await sender.Send(new GetActiveStatusBannerQuery(), ct);
+            var banner = await statusBannerService.GetActiveStatusBanner(ct);
             return Results.Ok(new { banner });
         });
 
@@ -28,22 +23,21 @@ public static class StatusEndpoints
         // are called directly during an incident.
         var operatorGroup = group.MapGroup("/banners").RequireAuthorization();
 
-        operatorGroup.MapPost("", async (CreateStatusBannerRequestBody body, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        operatorGroup.MapPost("", async (CreateStatusBannerRequestBody body, HttpContext ctx, StatusBannerService statusBannerService, CancellationToken ct) =>
         {
-            var banner = await sender.Send(new CreateStatusBannerCommand(
-                CurrentUser.GetId(ctx), body.Severity, body.Message, body.StartsAt, body.EndsAt), ct);
+            var banner = await statusBannerService.CreateStatusBanner(CurrentUser.GetId(ctx), body.Severity, body.Message, body.StartsAt, body.EndsAt, ct);
             return Results.Ok(new { banner });
         });
 
-        operatorGroup.MapGet("", async (int? limit, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        operatorGroup.MapGet("", async (int? limit, HttpContext ctx, StatusBannerService statusBannerService, CancellationToken ct) =>
         {
-            var banners = await sender.Send(new ListStatusBannersQuery(CurrentUser.GetId(ctx), limit ?? 0), ct);
+            var banners = await statusBannerService.ListStatusBanners(CurrentUser.GetId(ctx), limit ?? 0, ct);
             return Results.Ok(new { banners });
         });
 
-        operatorGroup.MapPost("/{id:guid}/expire", async (Guid id, HttpContext ctx, ISender sender, CancellationToken ct) =>
+        operatorGroup.MapPost("/{id:guid}/expire", async (Guid id, HttpContext ctx, StatusBannerService statusBannerService, CancellationToken ct) =>
         {
-            var banner = await sender.Send(new ExpireStatusBannerCommand(CurrentUser.GetId(ctx), id), ct);
+            var banner = await statusBannerService.ExpireStatusBanner(CurrentUser.GetId(ctx), id, ct);
             return Results.Ok(new { banner });
         });
     }

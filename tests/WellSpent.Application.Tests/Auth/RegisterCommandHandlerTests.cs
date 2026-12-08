@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using WellSpent.Application.Abstractions;
 using WellSpent.Application.AppAttest;
-using WellSpent.Application.Auth.Register;
+using WellSpent.Application.Auth;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Domain.Abstractions;
@@ -28,11 +28,11 @@ public sealed class RegisterCommandHandlerTests
     private AppAttestGate Gate() => new(_attestRepo,
         Options.Create(new AppAttestOptions { EnforcementEnabled = _attestEnforced, AppId = "app" }), NullLogger<AppAttestGate>.Instance);
 
-    private RegisterCommandHandler CreateHandler(bool captchaEnforced = false)
+    private AuthService CreateHandler(bool captchaEnforced = false)
     {
         var options = Options.Create(new AuthOptions { CaptchaEnforcementEnabled = captchaEnforced, FrontendUrl = "http://localhost:3000" });
         var mailer = new VerificationMailer(_users, _emailSender, options, NullLogger<VerificationMailer>.Instance);
-        return new RegisterCommandHandler(_users, _passwordHasher, _captcha, Gate(), _limiter, _jwt, _refreshTokens, mailer, options, NullLogger<RegisterCommandHandler>.Instance);
+        return new AuthService(_users, null!, null!, _jwt, _refreshTokens, options, NullLogger<AuthService>.Instance, null!, _passwordHasher, Gate(), _limiter, _captcha, mailer);
     }
 
     private static RegisterCommand ValidCommand() => new(
@@ -189,4 +189,13 @@ public sealed class RegisterCommandHandlerTests
         await Assert.ThrowsAsync<TooManyRequestsException>(() => CreateHandler().Handle(ValidCommand(), CancellationToken.None));
         await _users.DidNotReceive().CreateAsync(Arg.Any<User>(), Arg.Any<CancellationToken>());
     }
+}
+
+// Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.
+internal sealed record RegisterCommand(string Email, string Password, string FirstName, string LastName, string CountryCode, string StateCode, string Language, string Currency, string CaptchaToken, string DeviceId, string ClientIp = "", AppAttestProof? AppAttest = null, string? AppAttestUnavailable = null);
+
+internal static class RegisterCommandExtensions
+{
+    public static Task<RegisterResult> Handle(this AuthService service, RegisterCommand c, CancellationToken ct) =>
+        service.Register(c.Email, c.Password, c.FirstName, c.LastName, c.CountryCode, c.StateCode, c.Language, c.Currency, c.CaptchaToken, c.DeviceId, c.ClientIp, c.AppAttest, c.AppAttestUnavailable, ct);
 }

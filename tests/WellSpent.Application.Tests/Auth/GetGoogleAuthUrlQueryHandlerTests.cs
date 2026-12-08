@@ -1,6 +1,6 @@
 using NSubstitute;
 using WellSpent.Application.Abstractions;
-using WellSpent.Application.Auth.GoogleAuthUrl;
+using WellSpent.Application.Auth;
 using Xunit;
 
 namespace WellSpent.Application.Tests.Auth;
@@ -13,7 +13,7 @@ public sealed class GetGoogleAuthUrlQueryHandlerTests
         var google = Substitute.For<IGoogleOAuthClient>();
         google.GetAuthUrl("csrf-state").Returns("https://accounts.google.com/...&state=csrf-state");
 
-        var result = await new GetGoogleAuthUrlQueryHandler(google).Handle(new GetGoogleAuthUrlQuery("csrf-state"), CancellationToken.None);
+        var result = await new AuthService(null!, null!, null!, null!, null!, null!, null!, google, null!, null!, null!, null!, null!).GetGoogleAuthUrl("csrf-state", CancellationToken.None);
 
         Assert.Equal("https://accounts.google.com/...&state=csrf-state", result);
     }
