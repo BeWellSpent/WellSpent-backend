@@ -64,8 +64,20 @@ public sealed class ReportQueryTests
 
     private BudgetPeriod Started(int indexFromEnd) => _periods[_periods.Count - 2 - indexFromEnd];
 
-    private void Bills(BudgetPeriod period, params Transaction[] txs) =>
+    private readonly List<Transaction> _balanceRows = [];
+
+    /// <summary>The period's rows; also what balances walk through, dated at its start and carrying a bank id unless given.</summary>
+    private void Bills(BudgetPeriod period, params Transaction[] txs)
+    {
+        foreach (var tx in txs)
+        {
+            tx.Date ??= period.StartDate;
+            tx.PlaidTransactionId ??= Guid.NewGuid().ToString();
+        }
+        _balanceRows.AddRange(txs);
         _transactions.ListTransactionsAsync(period.Id, null, null, null, Arg.Any<CancellationToken>()).Returns(txs.ToList());
+        _transactions.ListBalanceRowsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(_balanceRows.ToList());
+    }
 
     /// <summary>Income received (money in is stored negative), counted for the card's person.</summary>
     private Transaction Received(decimal amount, Guid card) =>
@@ -172,7 +184,7 @@ public sealed class ReportQueryTests
     }
 
     [Fact]
-    public async Task Trends_RunningTotalAddsEachPeriodsLeft_OldestFirst()
+    public async Task Trends_WithoutAChecking_Balance_LeftKeepsTheBudgetRule()
     {
         // The two ended months count income actually received (here, the planned 3000 and 1000 did arrive); the current one stays planned.
         Bills(Started(2), Spent(GroceriesId, 4500m, _myCard), Received(3000m, _myCard), Received(1000m, _samCard)); // overspent: left -500
@@ -182,7 +194,7 @@ public sealed class ReportQueryTests
         var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 3, null), CancellationToken.None);
 
         Assert.Equal([-500m, 3000m, 3500m], report.Periods.Select(p => p.LeftAfterBills!.Value.ToDecimal()));
-        Assert.Equal([-500m, 2500m, 6000m], report.Periods.Select(p => p.LeftRunningTotal!.Value.ToDecimal()));
+        Assert.All(report.Periods, p => Assert.Null(p.CheckingBalance));
     }
 
     [Fact]
@@ -194,20 +206,18 @@ public sealed class ReportQueryTests
         var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 2, Sam), CancellationToken.None);
 
         Assert.Equal([-55m, 945m], report.Periods.Select(p => p.LeftAfterBills!.Value.ToDecimal()));
-        Assert.Equal([-55m, 890m], report.Periods.Select(p => p.LeftRunningTotal!.Value.ToDecimal()));
     }
 
     [Fact]
-    public async Task Trends_RunningTotal_LockedPeriodsContributeNothing_AndPersonFilterUsesTheirLeft()
+    public async Task Trends_LockedPeriodsHaveNoLeft_AndPersonFilterUsesTheirLeft()
     {
         SetPlan("free");
         Bills(Started(0), Spent(GroceriesId, 70m, _myCard), Spent(GroceriesId, 70m, _samCard));
 
         var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 6, Sam), CancellationToken.None);
 
-        Assert.All(report.Periods.Where(p => p.Locked), p => Assert.Null(p.LeftRunningTotal));
+        Assert.All(report.Periods.Where(p => p.Locked), p => Assert.Null(p.LeftAfterBills));
         Assert.Equal(930m, report.Periods[^1].LeftAfterBills!.Value.ToDecimal()); // Sam's 1000 less 70
-        Assert.Equal(report.Periods.Where(p => !p.Locked).Sum(p => p.LeftAfterBills!.Value.ToDecimal()), report.Periods[^1].LeftRunningTotal!.Value.ToDecimal());
     }
 
     private void Cards(params PaymentMethod[] cards) =>
@@ -216,7 +226,8 @@ public sealed class ReportQueryTests
     private PaymentMethod Credit(Guid id, int person, decimal? owed, string? source) => new()
     {
         Id = id, Name = "Card", BudgetPersonId = person, PaymentTypeId = 2, BalanceOwed = owed, BalanceSource = source,
-        BalanceAsOf = owed is null ? null : new DateTimeOffset(_periods[0].StartDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
+        // A bank's balance is today's; a manual one was entered at the oldest period's start.
+        BalanceAsOf = owed is null ? null : source == "plaid" ? DateTimeOffset.UtcNow : new DateTimeOffset(_periods[0].StartDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
     };
 
     private Transaction Payment(decimal amount, Guid card) =>
@@ -275,28 +286,43 @@ public sealed class ReportQueryTests
     }
 
     [Fact]
-    public async Task Trends_PaymentBeyondTheEarlierDebt_ShowsOnlyThatPartAsDebtPaid()
+    public async Task Trends_CardPaidOff_DebtFromBeforeTheBudgetIsReportedApart()
     {
         Cards(Credit(_myCard, Me, 0m, "plaid"));
-        Bills(Started(0), Spent(GroceriesId, 300m, _myCard), Payment(-428.081m, _myCard)); // owed 128.081 at the start, all of it paid off
+        Bills(Started(0), Spent(GroceriesId, 300m, _myCard), Payment(-428.081m, _myCard)); // 128.081 was on the card before any period
 
         var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
 
         var current = report.Periods[^1];
-        Assert.Equal(128.081m, current.PaidToEarlierDebt!.Value.ToDecimal());
-        Assert.Equal(128.081m, Assert.Single(current.Cards!).PaidToEarlierDebt!.Value.ToDecimal());
-        Assert.Equal(current.LeftAfterBills!.Value.ToDecimal() - 128.081m, current.CashAfterCardPayments!.Value.ToDecimal());
+        Assert.Equal(128.081m, current.PaidBeforeTracking!.Value.ToDecimal());
+        Assert.Equal(0m, current.PaidToEarlierMonths!.Value.ToDecimal());
     }
 
     [Fact]
-    public async Task Trends_NoCardFigure_HasNoDebtPaidLines()
+    public async Task Trends_EndedPeriod_LeftIsCheckingMinusCardsOwedAtItsEnd()
+    {
+        var checking = new PaymentMethod { Id = Guid.NewGuid(), Name = "Checking", BudgetPersonId = Me, PaymentTypeId = 3, BalanceOwed = 1000m, BalanceAsOf = DateTimeOffset.UtcNow, BalanceSource = "plaid" };
+        Cards(Credit(_myCard, Me, 0m, "plaid"), checking);
+        Bills(Started(1), Spent(GroceriesId, 128.081m, _myCard));
+        Bills(Started(0), Payment(-128.081m, _myCard));
+
+        var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 2, Me), CancellationToken.None);
+
+        var ended = report.Periods[^2];
+        Assert.Equal(1000m, ended.CheckingBalance!.Value.ToDecimal());
+        Assert.Equal(1000m - 128.081m, ended.LeftAfterBills!.Value.ToDecimal());
+        Assert.Equal(128.081m, report.Periods[^1].PaidToEarlierMonths!.Value.ToDecimal());
+    }
+
+    [Fact]
+    public async Task Trends_NoBalances_HaveNoCashFigures()
     {
         Cards(Credit(_myCard, Me, null, null));
 
         var report = await Trends.Handle(new GetCategoryTrendsQuery(_userId, _profileId, 1, null), CancellationToken.None);
 
-        Assert.Null(report.Periods[^1].PaidToEarlierDebt);
-        Assert.Null(report.Periods[^1].CashAfterCardPayments);
+        Assert.Null(report.Periods[^1].CheckingBalance);
+        Assert.Null(report.Periods[^1].PaidToEarlierMonths);
     }
 
     private void Saved(BudgetPeriod period, int category, decimal amount, int? person = null) =>

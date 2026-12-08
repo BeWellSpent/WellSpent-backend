@@ -1,0 +1,9 @@
+{
+  "component": "server",
+  "version": "2.46.0",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "\"Left after bills\" is now real cash: what your checking account will hold once this period's bills and your card balances are paid, from the balance your bank reports, instead of a figure that started every month at zero.", "es": "\"Disponible tras facturas\" ahora es efectivo real: lo que tendrá tu cuenta corriente una vez pagadas las facturas del período y los saldos de tus tarjetas, a partir del saldo que informa tu banco, en lugar de una cifra que empezaba cada mes en cero." } },
+    { "changeType": "added", "summary": { "en": "Your checking and savings balances are read from your bank when you connect it and on every sync, and each period shows how much cash went to card debt from earlier months.", "es": "Los saldos de tus cuentas corriente y de ahorro se leen de tu banco al conectarlo y en cada sincronización, y cada período muestra cuánto efectivo fue a deudas de tarjeta de meses anteriores." } },
+    { "changeType": "changed", "summary": { "en": "\"Brought in from earlier periods\" and the running total are retired: real balances carry from month to month on their own.", "es": "\"Restante de períodos anteriores\" y el total acumulado se retiran: los saldos reales pasan de un mes a otro por sí solos." } }
+  ]
+}

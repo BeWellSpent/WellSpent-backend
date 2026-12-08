@@ -29,9 +29,9 @@ public sealed class SetPaymentMethodOpeningBalanceCommandHandler(
             throw new ForbiddenException("access denied");
         }
 
-        if (method.PaymentTypeId != FlowTotals.CreditPaymentTypeId || method.PlaidAccountId is not null)
+        if (!AccountBalances.HoldsBalance(method.PaymentTypeId) || method.PlaidAccountId is not null)
         {
-            throw new AppValidationException("only a credit card that is not linked to a bank has an opening balance");
+            throw new AppValidationException("only a credit card, checking or savings account that is not linked to a bank has an opening balance");
         }
         if (request.OpeningBalance < 0)
         {

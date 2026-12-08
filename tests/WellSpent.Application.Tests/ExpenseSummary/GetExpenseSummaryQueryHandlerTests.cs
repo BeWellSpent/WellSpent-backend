@@ -283,102 +283,112 @@ public sealed class GetExpenseSummaryQueryHandlerTests
         Assert.Equal(600.00m, resp.IncomeFromSources.ToDecimal());
     }
 
-    // ── brought in from earlier periods (#143) ───────────────────────────────────────────────
+    // ── real cash: balances, card payments, left after bills (#146) ──────────────────────────
 
-    private static readonly DateOnly Jan = new(2026, 1, 1);
+    private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow);
 
-    /// <summary>A budget with one person who plans 1000 of income a period; each earlier period spends and receives the given amounts, oldest first.</summary>
-    private (GetExpenseSummaryQueryHandler Handler, List<Guid> PeriodIds, Guid UserId) BudgetWith(params (decimal Spent, decimal Received)[] earlier)
+    /// <summary>
+    /// One person paid 3000 a period. Last period (ended) charged 800 on the card; this period (in progress) the
+    /// paycheck landed, 1000 went from checking to the card and 700 more was charged. The bank now reports checking
+    /// 2000 and the card <paramref name="cardOwedNow"/>.
+    /// </summary>
+    private (GetExpenseSummaryQueryHandler Handler, Guid Last, Guid Current, Guid UserId) CashBudget(decimal cardOwedNow = 500m, bool withChecking = true)
     {
         var profileId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var method = new PaymentMethod { Id = Guid.NewGuid(), Name = "Card", BudgetPersonId = 1 };
+        var asOf = DateTimeOffset.UtcNow;
+        var checking = new PaymentMethod { Id = Guid.NewGuid(), Name = "Checking", BudgetPersonId = 1, PaymentTypeId = 3, BalanceOwed = 2000m, BalanceAsOf = asOf, BalanceSource = "plaid" };
+        var card = new PaymentMethod { Id = Guid.NewGuid(), Name = "Card", BudgetPersonId = 1, PaymentTypeId = 2, BalanceOwed = cardOwedNow, BalanceAsOf = asOf, BalanceSource = "plaid" };
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = userId, Name = "B" });
         _profiles.ListPeopleAsync(profileId, Arg.Any<CancellationToken>()).Returns([new BudgetPerson { Id = 1, UserId = userId, UserName = "Me", Role = "admin" }]);
         _profiles.ListIncomeSourcesAsync(profileId, Arg.Any<CancellationToken>())
-            .Returns([new IncomeSource { Name = "Pay", BudgetPersonId = 1, DefaultAmount = 1000m, EffectiveTo = null }]);
-        _transactions.ListPaymentMethodsAsync(profileId, Arg.Any<CancellationToken>()).Returns([method]);
+            .Returns([new IncomeSource { Name = "Pay", BudgetPersonId = 1, DefaultAmount = 3000m, EffectiveTo = null }]);
+        _transactions.ListPaymentMethodsAsync(profileId, Arg.Any<CancellationToken>()).Returns(withChecking ? [checking, card] : [card]);
 
-        var periods = new List<BudgetPeriod>();
-        for (var i = 0; i <= earlier.Length; i++)
+        var last = new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profileId, StartDate = Today.AddDays(-60), EndDate = Today.AddDays(-31) };
+        var current = new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profileId, StartDate = Today.AddDays(-30), EndDate = Today.AddDays(5) };
+        Transaction Row(BudgetPeriod period, PaymentMethod pm, decimal amount, string flow, int day) => new()
         {
-            var period = new BudgetPeriod { Id = Guid.NewGuid(), BudgetProfileId = profileId, StartDate = Jan.AddMonths(i), EndDate = Jan.AddMonths(i + 1).AddDays(-1) };
-            periods.Add(period);
-            var (spend, received) = i < earlier.Length ? earlier[i] : (0m, 0m);
-            var rows = new List<Transaction>();
-            if (spend != 0m) rows.Add(new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = period.Id, PaymentMethodId = method.Id, CategoryId = 5, Amount = spend, PlannedAmount = spend, TransactionTypeId = 2, Flow = TransactionFlow.Spend });
-            if (received != 0m) rows.Add(new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = period.Id, PaymentMethodId = method.Id, Amount = -received, PlannedAmount = -received, TransactionTypeId = 2, Flow = TransactionFlow.Income });
-            _transactions.ListTransactionsAsync(period.Id, null, null, null, Arg.Any<CancellationToken>()).Returns(rows);
-            _profiles.GetPeriodByIdAsync(period.Id, Arg.Any<CancellationToken>()).Returns(period);
-        }
-        // The repository lists newest first.
-        _profiles.ListPeriodsAsync(profileId, Arg.Any<CancellationToken>()).Returns(Enumerable.Reverse(periods).ToList());
-        return (CreateHandler(), periods.Select(p => p.Id).ToList(), userId);
+            Id = Guid.NewGuid(), BudgetPeriodId = period.Id, PaymentMethodId = pm.Id, CategoryId = flow == TransactionFlow.Spend ? 5 : null, Amount = amount, PlannedAmount = amount,
+            TransactionTypeId = 2, Flow = flow, Date = period.StartDate.AddDays(day), PlaidTransactionId = Guid.NewGuid().ToString(),
+        };
+        var lastRows = new List<Transaction> { Row(last, card, 800m, TransactionFlow.Spend, 3) };
+        var currentRows = new List<Transaction>
+        {
+            Row(current, checking, -3000m, TransactionFlow.Income, 1),
+            Row(current, checking, 1000m, TransactionFlow.Payment, 2),
+            Row(current, card, -1000m, TransactionFlow.Payment, 2),
+            Row(current, card, 700m, TransactionFlow.Spend, 3),
+        };
+        _transactions.ListTransactionsAsync(last.Id, null, null, null, Arg.Any<CancellationToken>()).Returns(lastRows);
+        _transactions.ListTransactionsAsync(current.Id, null, null, null, Arg.Any<CancellationToken>()).Returns(currentRows);
+        _transactions.ListBalanceRowsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns([.. lastRows, .. currentRows]);
+        _profiles.GetPeriodByIdAsync(last.Id, Arg.Any<CancellationToken>()).Returns(last);
+        _profiles.GetPeriodByIdAsync(current.Id, Arg.Any<CancellationToken>()).Returns(current);
+        _profiles.ListPeriodsAsync(profileId, Arg.Any<CancellationToken>()).Returns([current, last]);
+        return (CreateHandler(), last.Id, current.Id, userId);
     }
 
     [Fact]
-    public async Task BroughtIn_IsOmitted_UnlessAskedFor()
+    public async Task Cash_IsOmitted_UnlessAskedFor()
     {
-        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
-        var currentId = periodIds[^1];
+        var (handler, _, current, userId) = CashBudget();
 
-        var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, currentId, false), CancellationToken.None);
+        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, current, false), CancellationToken.None)).People);
 
-        Assert.Null(Assert.Single(summary.People).BroughtIn);
-        await _profiles.DidNotReceive().ListPeriodsAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        Assert.Null(me.CheckingBalance);
+        await _transactions.DidNotReceive().ListBalanceRowsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task BroughtIn_SumsTheLeftOfEveryEarlierPeriod_SignedAcrossMonths()
+    public async Task Cash_InProgress_LeftIsCheckingPlusIncomeStillDueMinusBillsAndCards()
     {
-        // Left per earlier month: 1000 received - 300 = +700, then 1000 - 1500 = -500, so +200 comes in.
-        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
-        var currentId = periodIds[^1];
+        var (handler, _, current, userId) = CashBudget();
 
-        var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, currentId, false, IncludeBroughtIn: true), CancellationToken.None);
+        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, current, false, IncludeCash: true), CancellationToken.None)).People);
 
-        Assert.Equal(200m, Assert.Single(summary.People).BroughtIn!.Value.ToDecimal());
+        Assert.Equal(2000m, me.CheckingBalance!.Value.ToDecimal());
+        Assert.Equal(2000m, me.CheckingChange!.Value.ToDecimal());   // 0 before payday: +3000 paid, -1000 to the card
+        Assert.Equal(500m, me.CardsOwed!.Value.ToDecimal());
+        Assert.Equal(800m, me.PaidToEarlierMonths!.Value.ToDecimal()); // 800 owed at the start; the other 200 paid this period's charges
+        Assert.Null(me.PaidBeforeTracking);
+        Assert.Equal(2000m - 500m, me.LeftAfterBills.ToDecimal());   // all income arrived, nothing still to pay
     }
 
     [Fact]
-    public async Task BroughtIn_IsAbsent_OnTheFirstPeriod_BecauseNothingIsEarlier()
+    public async Task Cash_EndedPeriod_LeftIsCheckingMinusOwedAtItsEnd()
     {
-        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
+        var (handler, last, _, userId) = CashBudget();
 
-        var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, periodIds[0], false, IncludeBroughtIn: true), CancellationToken.None);
+        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, last, false, IncludeCash: true), CancellationToken.None)).People);
 
-        Assert.Null(Assert.Single(summary.People).BroughtIn);
+        Assert.Equal(0m, me.CheckingBalance!.Value.ToDecimal());
+        Assert.Equal(800m, me.CardsOwed!.Value.ToDecimal());
+        Assert.Equal(-800m, me.LeftAfterBills.ToDecimal());
     }
 
     [Fact]
-    public async Task BroughtIn_OnAMiddlePeriod_OnlyCountsWhatCameBefore()
+    public async Task Cash_DebtFromBeforeTheBudget_IsPaidFirstAndReportedApart()
     {
-        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
+        // The card now owes 800, so 300 was already on it before the first period.
+        var (handler, _, current, userId) = CashBudget(cardOwedNow: 800m);
 
-        var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, periodIds[1], false, IncludeBroughtIn: true), CancellationToken.None);
+        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, current, false, IncludeCash: true), CancellationToken.None)).People);
 
-        Assert.Equal(700m, Assert.Single(summary.People).BroughtIn!.Value.ToDecimal());
+        Assert.Equal(300m, me.PaidBeforeTracking!.Value.ToDecimal());
+        Assert.Equal(700m, me.PaidToEarlierMonths!.Value.ToDecimal());
     }
 
     [Fact]
-    public async Task BroughtIn_CountsIncomeActuallyReceived_NotThePlannedIncome()
+    public async Task Cash_WithoutAChecking_BalanceKeepsTheBudgetRule()
     {
-        // Planned income is 1000, but only 400 arrived in the first period and nothing in the second.
-        var (handler, periodIds, userId) = BudgetWith((55m, 400m), (55m, 0m));
+        var (handler, _, current, userId) = CashBudget(withChecking: false);
 
-        var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, periodIds[^1], false, IncludeBroughtIn: true), CancellationToken.None);
+        var me = Assert.Single((await handler.Handle(new GetExpenseSummaryQuery(userId, current, false, IncludeCash: true), CancellationToken.None)).People);
 
-        Assert.Equal(345m + -55m, Assert.Single(summary.People).BroughtIn!.Value.ToDecimal()); // 400-55 then 0-55: +290, not +1890
-    }
-
-    [Fact]
-    public async Task BroughtIn_FocusedView_StillCountsTheCallersOwnPerson()
-    {
-        var (handler, periodIds, userId) = BudgetWith((300m, 1000m), (1500m, 1000m));
-        var currentId = periodIds[^1];
-
-        var summary = await handler.Handle(new GetExpenseSummaryQuery(userId, currentId, true, IncludeBroughtIn: true), CancellationToken.None);
-
-        Assert.Equal(200m, Assert.Single(summary.People).BroughtIn!.Value.ToDecimal());
+        Assert.Null(me.CheckingBalance);
+        Assert.Equal(500m, me.CardsOwed!.Value.ToDecimal());
+        Assert.Equal(3000m - 700m, me.LeftAfterBills.ToDecimal());   // planned income minus spending
     }
 }

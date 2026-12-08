@@ -24,6 +24,9 @@ public interface ITransactionRepository
     /// <summary>The bank-imported rows already on a payment method, reduced to what identifies a purchase: used to recognise history a new connection brings in a second time.</summary>
     Task<List<PlaidRowKey>> ListPlaidRowKeysAsync(Guid paymentMethodId, CancellationToken ct);
 
+    /// <summary>Every dated row on these accounts from <paramref name="since"/> on, excluded ones included: what an account balance is worked back through.</summary>
+    Task<List<Transaction>> ListBalanceRowsAsync(IReadOnlyCollection<Guid> paymentMethodIds, DateOnly since, CancellationToken ct);
+
     Task<Transaction> CreateTransactionAsync(Transaction transaction, CancellationToken ct);
 
     /// <summary>Full replace of the editable fields (Name/Amount/PlannedAmount/Date/Category/PaymentMethod/Frequency/Type) — not BudgetPeriodId, RenewalDate, or any paid/excluded/Plaid/installment field.</summary>

@@ -328,6 +328,7 @@ public static class BudgetEndpoints
         // ── Expense summary ──────────────────────────────────────────────
         periodGroup.MapGet("/{id:guid}/expense-summary", async (Guid id, bool? focusedView, bool? includeBroughtIn, HttpContext ctx, ISender sender, CancellationToken ct) =>
         {
+            // includeBroughtIn is what Home has always sent; it now asks for the real cash figures.
             var summary = await sender.Send(new GetExpenseSummaryQuery(CurrentUser.GetId(ctx), id, focusedView ?? false, includeBroughtIn ?? false), ct);
             return Results.Ok(summary);
         });

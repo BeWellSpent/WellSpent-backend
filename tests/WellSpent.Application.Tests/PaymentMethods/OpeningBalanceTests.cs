@@ -40,8 +40,9 @@ public sealed class OpeningBalanceTests
     }
 
     [Theory]
-    [InlineData(3, null)]        // not a credit card
+    [InlineData(1, null)]         // cash has no balance to track
     [InlineData(2, "plaid-acct")] // the bank supplies this one
+    [InlineData(3, "plaid-acct")]
     public async Task RefusesACardThatIsNotAManualCreditCard(int type, string? plaidAccount)
     {
         var card = Card(type, plaidAccount);
@@ -62,7 +63,7 @@ public sealed class OpeningBalanceTests
     }
 
     [Fact]
-    public async Task CreatingACreditCardWithAnOpeningBalance_StoresIt_ButADebitCardIgnoresIt()
+    public async Task CreatingACardOrCheckingWithAnOpeningBalance_StoresIt_ButCashIgnoresIt()
     {
         var created = new PaymentMethod { Id = Guid.NewGuid(), Name = "Card" };
         _transactions.CreatePaymentMethodAsync(Arg.Any<PaymentMethod>(), Arg.Any<CancellationToken>()).Returns(created);
@@ -70,26 +71,31 @@ public sealed class OpeningBalanceTests
         var handler = new CreatePaymentMethodCommandHandler(_transactions);
 
         await handler.Handle(new CreatePaymentMethodCommand(_userId, "Card", "credit", 1, "#fff", 300m, new DateOnly(2026, 11, 1)), CancellationToken.None);
-        await handler.Handle(new CreatePaymentMethodCommand(_userId, "Debit", "debit", 1, "#fff", 300m, null), CancellationToken.None);
+        await handler.Handle(new CreatePaymentMethodCommand(_userId, "Checking", "debit", 1, "#fff", 300m, null), CancellationToken.None);
+        await handler.Handle(new CreatePaymentMethodCommand(_userId, "Wallet", "cash", 1, "#fff", 300m, null), CancellationToken.None);
 
-        await _transactions.Received(1).SetPaymentMethodBalanceAsync(created.Id, 300m, Arg.Any<DateTimeOffset>(), "manual", Arg.Any<CancellationToken>());
+        await _transactions.Received(2).SetPaymentMethodBalanceAsync(created.Id, 300m, Arg.Any<DateTimeOffset>(), "manual", Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task PlaidBalances_AreStoredOnlyForLinkedCreditCards()
+    public async Task PlaidBalances_AreStoredForCardsCheckingAndSavings_NotInvestments()
     {
         var credit = new PaymentMethod { Id = Guid.NewGuid(), Name = "Visa", PaymentTypeId = 2, PlaidAccountId = "a-credit" };
+        var checking = new PaymentMethod { Id = Guid.NewGuid(), Name = "Checking", PaymentTypeId = 3, PlaidAccountId = "a-checking" };
         _transactions.GetPaymentMethodByPlaidAccountIdAsync("a-credit", Arg.Any<CancellationToken>()).Returns(credit);
+        _transactions.GetPaymentMethodByPlaidAccountIdAsync("a-checking", Arg.Any<CancellationToken>()).Returns(checking);
         var sync = new PlaidPaymentMethodSync(_profiles, _transactions, NullLogger<PlaidPaymentMethodSync>.Instance);
 
         var updated = await sync.ApplyBalancesAsync(new PlaidItem { Id = Guid.NewGuid(), AccessToken = "t", ItemId = "i" }, [
             new PlaidLinkedAccount("a-credit", "Visa", "1234", "credit", "credit card", 421.5m),
             new PlaidLinkedAccount("a-checking", "Checking", "9", "depository", "checking", 9000m),
             new PlaidLinkedAccount("a-nobalance", "Other", "5", "credit", "credit card", null),
+            new PlaidLinkedAccount("a-brokerage", "Brokerage", "7", "investment", "brokerage", 50000m),
         ], CancellationToken.None);
 
-        Assert.Equal(1, updated);
+        Assert.Equal(2, updated);
         await _transactions.Received(1).SetPaymentMethodBalanceAsync(credit.Id, 421.5m, Arg.Any<DateTimeOffset>(), "plaid", Arg.Any<CancellationToken>());
+        await _transactions.Received(1).SetPaymentMethodBalanceAsync(checking.Id, 9000m, Arg.Any<DateTimeOffset>(), "plaid", Arg.Any<CancellationToken>());
     }
 }
 

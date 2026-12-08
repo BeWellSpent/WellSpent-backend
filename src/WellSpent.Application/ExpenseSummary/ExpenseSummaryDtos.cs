@@ -11,7 +11,8 @@ public sealed record PersonPeriodSummaryDto(
     long BudgetPersonId, Money SpentActual, Money SpentPlanned, Money SavedActual, Money SavedPlanned,
     Money IncomeActual, Money IncomePlanned, Money PlannedExpenses, Money PlannedRemaining, Money ExpensesActual,
     Money PlannedSpent, Money OtherSpent, Money OverPlan, Money Unplanned, Money FixedToPay, Money LeftAfterBills,
-    Money? BroughtIn = null);
+    Money? CheckingBalance = null, Money? CheckingChange = null, Money? SavingsBalance = null, Money? CardsOwed = null,
+    Money? PaidToEarlierMonths = null, Money? PaidBeforeTracking = null);
 
 /// <summary>
 /// ActualTotal/IsOver/NotDuePlannedTotal/NextDueDate are only ever populated
