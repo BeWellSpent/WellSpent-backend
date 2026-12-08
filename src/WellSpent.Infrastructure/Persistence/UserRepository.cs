@@ -46,6 +46,9 @@ public sealed class UserRepository(WellSpentDbContext db) : IUserRepository
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task ClearPasswordAsync(Guid id, CancellationToken ct) =>
+        await db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(s => s.SetProperty(u => u.HashedPassword, (string?)null), ct);
+
     public async Task RecordLoginAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
         await db.Users.Where(u => u.Id == id)
             .ExecuteUpdateAsync(set => set.SetProperty(u => u.LastLoggedInAt, at).SetProperty(u => u.LastActiveAt, at), ct);

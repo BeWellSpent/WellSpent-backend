@@ -25,7 +25,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     public async Task BrandNewUser_CreatesVerifiedUserAndLinksAccount()
     {
         _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
-            .Returns(new GoogleUserInfo("google-sub", "new@example.com", "First", "Last"));
+            .Returns(new GoogleUserInfo("google-sub", "new@example.com", "First", "Last", true));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "google:google-sub")));
         _users.GetByEmailAsync("new@example.com", Arg.Any<CancellationToken>())
@@ -53,7 +53,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     public async Task ExistingEmailPasswordUser_LinksAndAutoVerifies_IsNotNewUser()
     {
         _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
-            .Returns(new GoogleUserInfo("google-sub", "existing@example.com", "First", "Last"));
+            .Returns(new GoogleUserInfo("google-sub", "existing@example.com", "First", "Last", true));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "google:google-sub")));
         var existing = new User { Id = Guid.NewGuid(), Email = "existing@example.com", Language = "es", Currency = "ARS" };
@@ -72,7 +72,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     public async Task ReturningOAuthUser_ResolvedBySub_SkipsCreation()
     {
         _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
-            .Returns(new GoogleUserInfo("google-sub", "existing@example.com", "First", "Last"));
+            .Returns(new GoogleUserInfo("google-sub", "existing@example.com", "First", "Last", true));
         var existingUserId = Guid.NewGuid();
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
             .Returns(new OAuthAccount { Id = Guid.NewGuid(), UserId = existingUserId, OauthName = "google", AccountId = "google-sub", AccountEmail = "existing@example.com" });
@@ -84,6 +84,85 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
 
         Assert.False(result.IsNewUser);
         await _users.DidNotReceive().CreateOAuthAccountAsync(Arg.Any<OAuthAccount>(), Arg.Any<CancellationToken>());
+    }
+
+    private void NoGoogleLink(string email, bool emailVerified = true)
+    {
+        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
+            .Returns(new GoogleUserInfo("google-sub", email, "First", "Last", emailVerified));
+        _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "google:google-sub")));
+    }
+
+    [Fact]
+    public async Task UnverifiedGoogleEmail_NewUser_Rejected_NothingCreated()
+    {
+        NoGoogleLink("new@example.com", emailVerified: false);
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(Command(), CancellationToken.None));
+
+        await _users.DidNotReceive().CreateAsync(Arg.Any<User>(), Arg.Any<CancellationToken>());
+        await _users.DidNotReceive().CreateOAuthAccountAsync(Arg.Any<OAuthAccount>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UnverifiedGoogleEmail_ExistingAccount_Rejected_NotLinked()
+    {
+        NoGoogleLink("existing@example.com", emailVerified: false);
+        _users.GetByEmailAsync("existing@example.com", Arg.Any<CancellationToken>())
+            .Returns(new User { Id = Guid.NewGuid(), Email = "existing@example.com", HashedPassword = "hash" });
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(Command(), CancellationToken.None));
+
+        await _users.DidNotReceive().MarkVerifiedAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _users.DidNotReceive().CreateOAuthAccountAsync(Arg.Any<OAuthAccount>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ReturningUser_ResolvedBySub_SignsInEvenIfEmailNowUnverified()
+    {
+        var userId = Guid.NewGuid();
+        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
+            .Returns(new GoogleUserInfo("google-sub", "existing@example.com", "First", "Last", false));
+        _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
+            .Returns(new OAuthAccount { Id = Guid.NewGuid(), UserId = userId, OauthName = "google", AccountId = "google-sub", AccountEmail = "existing@example.com" });
+        _users.GetByIdAsync(userId, Arg.Any<CancellationToken>()).Returns(new User { Id = userId, Email = "existing@example.com", Language = "en", Currency = "USD" });
+        _jwt.GenerateToken(userId, AuthConstants.AccessTokenLifetime).Returns("token");
+
+        var result = await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        Assert.Equal("token", result.AccessToken);
+    }
+
+    [Fact]
+    public async Task LinkingToUnverifiedPasswordAccount_DropsPasswordAndRevokesSessions()
+    {
+        NoGoogleLink("victim@example.com");
+        var squatter = new User { Id = Guid.NewGuid(), Email = "victim@example.com", HashedPassword = "attacker-hash", IsVerified = false, Language = "en", Currency = "USD" };
+        _users.GetByEmailAsync("victim@example.com", Arg.Any<CancellationToken>()).Returns(squatter);
+        _jwt.GenerateToken(squatter.Id, AuthConstants.AccessTokenLifetime).Returns("token");
+
+        await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        await _users.Received(1).ClearPasswordAsync(squatter.Id, Arg.Any<CancellationToken>());
+        await _refreshTokens.Received(1).RevokeAllForUserAsync(squatter.Id, Arg.Any<CancellationToken>());
+        await _users.Received(1).MarkVerifiedAsync(squatter.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(true, "hash")]   // verified owner keeps their password
+    [InlineData(false, null)]    // nothing to drop on an OAuth-only account
+    public async Task LinkingToOtherAccounts_KeepsCredentials(bool isVerified, string? hash)
+    {
+        NoGoogleLink("owner@example.com");
+        var owner = new User { Id = Guid.NewGuid(), Email = "owner@example.com", HashedPassword = hash, IsVerified = isVerified, Language = "en", Currency = "USD" };
+        _users.GetByEmailAsync("owner@example.com", Arg.Any<CancellationToken>()).Returns(owner);
+        _jwt.GenerateToken(owner.Id, AuthConstants.AccessTokenLifetime).Returns("token");
+
+        await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        await _users.DidNotReceive().ClearPasswordAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _refreshTokens.DidNotReceive().RevokeAllForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 }
 

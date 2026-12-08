@@ -36,6 +36,9 @@ public interface IUserRepository
 
     Task UpdatePasswordAsync(Guid id, string hashedPassword, CancellationToken ct);
 
+    /// <summary>Leaves the account OAuth-only; used when an unverified password account is claimed by a verified OAuth identity.</summary>
+    Task ClearPasswordAsync(Guid id, CancellationToken ct);
+
     /// <summary>A sign-in or sign-up: sets both last_logged_in_at and last_active_at.</summary>
     Task RecordLoginAsync(Guid id, DateTimeOffset at, CancellationToken ct);
 

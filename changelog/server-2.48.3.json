@@ -1,0 +1,8 @@
+{
+  "component": "server",
+  "version": "2.48.3",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Payment methods and their balances are now only visible to, and editable by, the people on that budget.", "es": "Los métodos de pago y sus saldos ahora solo los ven y editan las personas de ese presupuesto." } },
+    { "changeType": "fixed", "summary": { "en": "Signing in with Google or Apple on an address that was never verified now takes over that account: any password set earlier is removed and old sessions are signed out.", "es": "Iniciar sesión con Google o Apple en una dirección que nunca se verificó ahora toma esa cuenta: se elimina cualquier contraseña anterior y se cierran las sesiones previas." } }
+  ]
+}

@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using WellSpent.Application.Abstractions;
 using WellSpent.Infrastructure.Configuration;
@@ -48,7 +49,10 @@ public sealed class GoogleOAuthClient(HttpClient http, AppConfig config) : IGoog
         var info = await userInfoResponse.Content.ReadFromJsonAsync<GoogleUserInfoResponse>(cancellationToken: ct)
             ?? throw new InvalidOperationException("google oauth: empty userinfo response");
 
-        return new GoogleUserInfo(info.Sub, info.Email, info.GivenName, info.FamilyName);
+        // Missing or malformed counts as unverified: linking by email must fail closed.
+        var verified = info.EmailVerified.ValueKind == JsonValueKind.True
+            || (info.EmailVerified.ValueKind == JsonValueKind.String && info.EmailVerified.GetString() == "true");
+        return new GoogleUserInfo(info.Sub, info.Email, info.GivenName, info.FamilyName, verified);
     }
 
     private sealed record GoogleTokenResponse([property: JsonPropertyName("access_token")] string AccessToken);
@@ -57,5 +61,6 @@ public sealed class GoogleOAuthClient(HttpClient http, AppConfig config) : IGoog
         string Sub,
         string Email,
         [property: JsonPropertyName("given_name")] string GivenName,
-        [property: JsonPropertyName("family_name")] string FamilyName);
+        [property: JsonPropertyName("family_name")] string FamilyName,
+        [property: JsonPropertyName("email_verified")] JsonElement EmailVerified);
 }
