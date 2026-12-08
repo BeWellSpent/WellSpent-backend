@@ -17,11 +17,10 @@ public sealed record SavingsSourceDto(
 
 public sealed record BudgetProfileDto(
     Guid Id, Guid UserId, string Name, string Cycle, string? CountryCode,
-    bool CarryoverEnabled, // always false; kept so builds that still decode it keep working
     bool AutoUpdatePlannedAmount, string PeriodMode = "calendar", int? PeriodCloseDay = null);
 
 public sealed record BudgetPeriodDto(
-    Guid Id, Guid BudgetProfileId, DateOnly StartDate, DateOnly EndDate, bool IsArchived, bool NeedsReview, bool EndConfirmed = true);
+    Guid Id, Guid BudgetProfileId, DateOnly StartDate, DateOnly EndDate, bool IsArchived, bool EndConfirmed = true);
 
 public sealed record BudgetPersonDto(
     long Id, Guid BudgetProfileId, string? UserName, Guid? UserId, string Color, string Role,
