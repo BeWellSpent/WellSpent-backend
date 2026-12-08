@@ -61,6 +61,7 @@ public sealed class LoginCommandHandler(
             (int)refreshLifetime.TotalSeconds, DateTime.UtcNow.Add(refreshLifetime), ct);
         logger.LogInformation("auth.login.success user_id={UserId} device_id={DeviceId} remember_me={RememberMe}", user.Id, request.DeviceId, request.RememberMe);
 
+        await UserActivity.RecordLoginAsync(users, user.Id, logger, ct);
         return new LoginResult(accessToken, (long)Auth.AuthConstants.AccessTokenLifetime.TotalSeconds, user.Language, user.Currency, rawRefreshToken);
     }
 }

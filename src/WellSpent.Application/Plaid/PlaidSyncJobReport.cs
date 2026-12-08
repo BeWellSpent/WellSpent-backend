@@ -32,6 +32,12 @@ public static class PlaidSyncJobReport
                         profileId, institution, itemId);
                     failures.Add(new PlaidSyncFailure(profileId, institution, itemId, item.Error));
                 }
+                else if (item.SkippedInactive)
+                {
+                    logger.LogInformation("plaid-sync.item_paused_inactive profile_id={ProfileId} institution={Institution} item_id={ItemId}",
+                        profileId, institution, itemId);
+                    skipped.Add(new PlaidSyncSkip(profileId, institution, itemId));
+                }
                 else if (item.SkippedUnentitled)
                 {
                     logger.LogWarning("plaid-sync.item_skipped_unentitled profile_id={ProfileId} institution={Institution} item_id={ItemId}",

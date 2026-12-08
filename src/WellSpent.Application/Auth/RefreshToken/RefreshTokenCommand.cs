@@ -17,7 +17,7 @@ public sealed record RefreshTokenResult(string AccessToken, long ExpiresIn, stri
 /// — every other active refresh token for that user is revoked too.
 /// </summary>
 public sealed class RefreshTokenCommandHandler(
-    IRefreshTokenRepository refreshTokens, IJwtService jwt, ILogger<RefreshTokenCommandHandler> logger)
+    IRefreshTokenRepository refreshTokens, IUserRepository users, IJwtService jwt, ILogger<RefreshTokenCommandHandler> logger)
     : IRequestHandler<RefreshTokenCommand, RefreshTokenResult>
 {
     public async Task<RefreshTokenResult> Handle(RefreshTokenCommand request, CancellationToken ct)
@@ -54,6 +54,7 @@ public sealed class RefreshTokenCommandHandler(
         var accessToken = jwt.GenerateToken(row.UserId, AuthConstants.AccessTokenLifetime);
         logger.LogInformation("auth.refresh.rotated user_id={UserId} device_id={DeviceId}", row.UserId, row.DeviceId);
 
+        await UserActivity.RecordActivityAsync(users, row.UserId, logger, ct);
         return new RefreshTokenResult(accessToken, (long)AuthConstants.AccessTokenLifetime.TotalSeconds, rawRefreshToken);
     }
 }

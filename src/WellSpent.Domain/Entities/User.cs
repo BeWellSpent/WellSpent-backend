@@ -20,6 +20,12 @@ public sealed class User
     public bool IsVerified { get; set; }
     public DateTime CreatedAt { get; set; }
 
+    /// <summary>Last password, Google or Apple sign-in, or sign-up. Null before migration 000076's first login.</summary>
+    public DateTimeOffset? LastLoggedInAt { get; set; }
+
+    /// <summary>Last time the app used a session (a refresh), written at most hourly. Drives the Plaid sync pause.</summary>
+    public DateTimeOffset? LastActiveAt { get; set; }
+
     public string? CountryCode { get; set; }
     public string? StateCode { get; set; }
 
