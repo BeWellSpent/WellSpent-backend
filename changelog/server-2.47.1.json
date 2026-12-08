@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.47.1",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Your list of bank connections no longer shows old, disconnected links.", "es": "Tu lista de conexiones bancarias ya no muestra vínculos antiguos y desconectados." } }
+  ]
+}

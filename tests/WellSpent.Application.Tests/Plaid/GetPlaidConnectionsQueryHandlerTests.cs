@@ -64,4 +64,19 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
         await Assert.ThrowsAsync<ForbiddenException>(() =>
             CreateHandler().Handle(new GetPlaidConnectionsQuery(caller.Id, profileId), CancellationToken.None));
     }
+
+    [Fact]
+    public async Task UserWide_LeavesOutDisconnectedLinks_KeepsBrokenOnes()
+    {
+        var caller = UsUser();
+        _users.GetByIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns(caller);
+        PlaidItem Item(string status) => new() { Id = Guid.NewGuid(), UserId = caller.Id, Status = status, AccessToken = "x", ItemId = status };
+        _items.ListByUserIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([Item("active"), Item("disconnected"), Item("error"), Item("disconnected")]);
+        _items.ListUnsyncableForUserAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await CreateHandler().Handle(new GetPlaidConnectionsQuery(caller.Id, null), CancellationToken.None);
+
+        // An errored link still needs its owner's attention; a disconnected one is history, not a connection.
+        Assert.Equal(["active", "error"], result.Connections.Select(c => c.Status).ToList());
+    }
 }
