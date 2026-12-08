@@ -60,6 +60,8 @@ public sealed class ExpenseSummaryService(
                 LeftAfterBills = left is { } l ? Money.FromDecimal(l) : p.LeftAfterBills,
                 CheckingBalance = M(cash.Checking), CheckingChange = M(cash.CheckingChange), SavingsBalance = M(cash.Savings),
                 CardsOwed = M(cash.CardsOwed), PaidToEarlierMonths = M(cash.PaidToEarlierMonths), PaidBeforeTracking = M(cash.PaidBeforeTracking),
+                // Old debt paid is real money out that no period counted as spending; payments for this period's own purchases are already in SpentActual.
+                SpentWithCardDebt = cash.PaidToEarlierMonths is { } earlier ? M(p.SpentActual.ToDecimal() + earlier + (cash.PaidBeforeTracking ?? 0m)) : null,
             };
         }).ToList();
 

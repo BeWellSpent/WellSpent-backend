@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.49.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "Each person's \"spent this period\" can now include card debt from earlier periods that was paid off in this one, so the total matches the money that actually left.", "es": "El \"gastado este período\" de cada persona ahora puede incluir la deuda de tarjeta de períodos anteriores que se pagó en este, para que el total coincida con el dinero que realmente salió." } }
+  ]
+}
