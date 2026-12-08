@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.48.1",
+  "items": [
+    { "changeType": "changed", "summary": { "en": "Internal cleanup of how the server is organised. Nothing changes in how WellSpent behaves.", "es": "Limpieza interna de la organización del servidor. No cambia el comportamiento de WellSpent." } }
+  ]
+}

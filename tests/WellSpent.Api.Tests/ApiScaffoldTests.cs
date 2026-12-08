@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Xunit;
@@ -48,6 +49,21 @@ public sealed class ApiScaffoldTests : IDisposable
         var response = await client.GetAsync("/health");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public void EveryApplicationService_ResolvesFromDi()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var services = typeof(WellSpent.Application.DependencyInjection).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && t.Name.EndsWith("Service") && t.Namespace?.StartsWith("WellSpent.Application") == true)
+            .ToList();
+
+        Assert.NotEmpty(services);
+        foreach (var type in services)
+        {
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService(type));
+        }
     }
 
     [Fact]

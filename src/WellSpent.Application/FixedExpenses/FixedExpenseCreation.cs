@@ -9,7 +9,7 @@ namespace WellSpent.Application.FixedExpenses;
 /// CreateFixedExpense and CreateInstallmentPlan (which literally calls
 /// CreateFixedExpense in Go). Pulled out so both call sites run the access
 /// check their own RPC actually requires exactly once, rather than nesting
-/// one MediatR command inside another.
+/// one service method inside another.
 /// </summary>
 public static class FixedExpenseCreation
 {
