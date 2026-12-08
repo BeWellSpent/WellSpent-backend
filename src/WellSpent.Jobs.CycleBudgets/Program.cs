@@ -1,9 +1,7 @@
-using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application;
 using WellSpent.Application.Budgets;
-using WellSpent.Application.Budgets.CreateBudgetPeriod;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Plaid;
 using WellSpent.Domain.Abstractions;
@@ -32,7 +30,7 @@ var logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CycleBu
 
 var profiles = provider.GetRequiredService<IBudgetProfileRepository>();
 var plaidSync = provider.GetRequiredService<PlaidSyncEngine>();
-var sender = provider.GetRequiredService<ISender>();
+var budgetPeriodService = provider.GetRequiredService<BudgetPeriodService>();
 
 // --region=emea|americas narrows this run to one Cloud Scheduler invocation's
 // slice of profiles, so each region's cutoff fires only once it's actually
@@ -113,7 +111,7 @@ foreach (var id in profileIds)
 
     try
     {
-        var period = await sender.Send(new CreateBudgetPeriodCommand(profile.UserId, id), CancellationToken.None);
+        var period = await budgetPeriodService.CreateBudgetPeriod(profile.UserId, id, CancellationToken.None);
         logger.LogInformation("cycle-budgets.cycle_ok profile_id={ProfileId} name={Name} new_period_start={Start} new_period_end={End}",
             id, profile.Name, period.StartDate, period.EndDate);
         succeeded++;

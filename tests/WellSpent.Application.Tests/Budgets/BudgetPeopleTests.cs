@@ -1,13 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
-using WellSpent.Application.Budgets.ListBudgetPeople;
-using WellSpent.Application.Budgets.RemoveBudgetPerson;
-using WellSpent.Application.Budgets.UpdateBudgetPerson;
-using WellSpent.Application.Budgets.UpdateBudgetPersonRole;
-using WellSpent.Application.Budgets.UpdateMyBudgetPreferences;
-using WellSpent.Application.Budgets.UpdateMyFocusedViewPreference;
-using WellSpent.Application.Budgets.UpdateMyManualMatchReviewPreference;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
@@ -38,8 +31,8 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new ListBudgetPeopleQueryHandler(Access, _profiles)
-            .Handle(new ListBudgetPeopleQuery(strangerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new BudgetPeopleService(Access, _profiles, null!)
+            .ListBudgetPeople(strangerId, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -50,8 +43,8 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new UpdateBudgetPersonCommandHandler(Access, _profiles)
-            .Handle(new UpdateBudgetPersonCommand(viewerId, profileId, 5, "#ff0000"), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new BudgetPeopleService(Access, _profiles, null!)
+            .UpdateBudgetPerson(viewerId, profileId, 5, "#ff0000", CancellationToken.None));
     }
 
     [Fact]
@@ -61,8 +54,8 @@ public sealed class BudgetPeopleTests
         _profiles.UpdatePersonRoleAsync(5, profileId, "collaborator", Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, Role = "collaborator" });
 
-        var result = await new UpdateBudgetPersonRoleCommandHandler(Access, _profiles)
-            .Handle(new UpdateBudgetPersonRoleCommand(adminId, profileId, 5, "collaborator"), CancellationToken.None);
+        var result = await new BudgetPeopleService(Access, _profiles, null!)
+            .UpdateBudgetPersonRole(adminId, profileId, 5, "collaborator", CancellationToken.None);
 
         Assert.Equal("collaborator", result.Role);
     }
@@ -77,8 +70,8 @@ public sealed class BudgetPeopleTests
         _profiles.UpdatePersonPreferencesAsync(profileId, viewerId, "bar", null, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 2, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer", PlanChartType = "bar" });
 
-        var result = await new UpdateMyBudgetPreferencesCommandHandler(Access, _profiles)
-            .Handle(new UpdateMyBudgetPreferencesCommand(viewerId, profileId, "bar", null), CancellationToken.None);
+        var result = await new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access)
+            .UpdateMyBudgetPreferences(viewerId, profileId, "bar", null, CancellationToken.None);
 
         Assert.Equal("bar", result.PlanChartType);
     }
@@ -91,8 +84,8 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new UpdateMyManualMatchReviewPreferenceCommandHandler(Access, _profiles)
-            .Handle(new UpdateMyManualMatchReviewPreferenceCommand(strangerId, profileId, false), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access)
+            .UpdateMyManualMatchReviewPreference(strangerId, profileId, false, CancellationToken.None));
     }
 
     [Fact]
@@ -102,8 +95,8 @@ public sealed class BudgetPeopleTests
         _profiles.UpdatePersonFocusedViewPreferenceAsync(profileId, adminId, true, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = adminId, Role = "admin", FocusedViewEnabled = true });
 
-        var result = await new UpdateMyFocusedViewPreferenceCommandHandler(Access, _profiles)
-            .Handle(new UpdateMyFocusedViewPreferenceCommand(adminId, profileId, true), CancellationToken.None);
+        var result = await new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access)
+            .UpdateMyFocusedViewPreference(adminId, profileId, true, CancellationToken.None);
 
         Assert.True(result.FocusedViewEnabled);
     }
@@ -115,8 +108,8 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonAsync(1, profileId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = adminId, Role = "admin" });
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new RemoveBudgetPersonCommandHandler(Access, _profiles)
-            .Handle(new RemoveBudgetPersonCommand(adminId, profileId, 1, 0, null), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new BudgetPeopleService(Access, _profiles, null!)
+            .RemoveBudgetPerson(adminId, profileId, 1, 0, null, CancellationToken.None));
     }
 
     [Fact]
@@ -127,8 +120,8 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonAsync(personId, profileId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = personId, BudgetProfileId = profileId, Role = "collaborator" });
 
-        await new RemoveBudgetPersonCommandHandler(Access, _profiles)
-            .Handle(new RemoveBudgetPersonCommand(adminId, profileId, personId, 0, null), CancellationToken.None);
+        await new BudgetPeopleService(Access, _profiles, null!)
+            .RemoveBudgetPerson(adminId, profileId, personId, 0, null, CancellationToken.None);
 
         await _profiles.Received(1).SoftRemovePersonAsync(personId, profileId, Arg.Any<CancellationToken>());
         await _profiles.DidNotReceive().SoftRemovePersonAndReassignAsync(
@@ -147,8 +140,8 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonAsync(replacementId, profileId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = replacementId, BudgetProfileId = profileId, Role = "collaborator" });
 
-        await new RemoveBudgetPersonCommandHandler(Access, _profiles)
-            .Handle(new RemoveBudgetPersonCommand(adminId, profileId, personId, replacementId, replacementPmId), CancellationToken.None);
+        await new BudgetPeopleService(Access, _profiles, null!)
+            .RemoveBudgetPerson(adminId, profileId, personId, replacementId, replacementPmId, CancellationToken.None);
 
         await _profiles.Received(1).SoftRemovePersonAndReassignAsync(personId, profileId, replacementPmId, replacementId, Arg.Any<CancellationToken>());
     }
@@ -164,7 +157,7 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonAsync(replacementId, profileId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", replacementId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new RemoveBudgetPersonCommandHandler(Access, _profiles)
-            .Handle(new RemoveBudgetPersonCommand(adminId, profileId, personId, replacementId, null), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new BudgetPeopleService(Access, _profiles, null!)
+            .RemoveBudgetPerson(adminId, profileId, personId, replacementId, null, CancellationToken.None));
     }
 }

@@ -29,6 +29,11 @@ public static class DependencyInjection
         services.AddScoped<FixedExpenses.FixedExpenseService>();
         services.AddScoped<Transactions.TransactionService>();
         services.AddScoped<Plaid.PlaidService>();
+        services.AddScoped<Budgets.BudgetProfileService>();
+        services.AddScoped<Budgets.BudgetPeopleService>();
+        services.AddScoped<Budgets.IncomeService>();
+        services.AddScoped<Budgets.SavingsService>();
+        services.AddScoped<Budgets.BudgetPeriodService>();
         services.AddScoped<Common.VerificationMailer>();
         services.AddSingleton(_ => new AppAttest.AppAttestVerifier(AppAttest.AppAttestVerifier.LoadAppleRoot()));
         services.AddScoped<AppAttest.AppAttestGate>();

@@ -1,11 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using WellSpent.Application.Budgets.AddIncomeSource;
-using WellSpent.Application.Budgets.DeleteIncomeSource;
-using WellSpent.Application.Budgets.ListIncomeEntries;
-using WellSpent.Application.Budgets.ListIncomeSources;
-using WellSpent.Application.Budgets.UpdateIncomeEntry;
-using WellSpent.Application.Budgets.UpdateIncomeSource;
+using WellSpent.Application.Budgets;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
@@ -41,8 +36,8 @@ public sealed class IncomeSourceTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new AddIncomeSourceCommandHandler(Access, _profiles, _users, TaxReserve)
-            .Handle(new AddIncomeSourceCommand(viewerId, profileId, "Salary", "salary", new Money(5000, 0), true, null, "monthly", true), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new IncomeService(Access, _profiles, _users, TaxReserve)
+            .AddIncomeSource(viewerId, profileId, "Salary", "salary", new Money(5000, 0), true, null, "monthly", true, ct: CancellationToken.None));
     }
 
     [Fact]
@@ -51,8 +46,8 @@ public sealed class IncomeSourceTests
         var (adminId, profileId) = SetUpOwner();
         _profiles.AddIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<IncomeSource>());
 
-        var result = await new AddIncomeSourceCommandHandler(Access, _profiles, _users, TaxReserve)
-            .Handle(new AddIncomeSourceCommand(adminId, profileId, "Salary", "salary", new Money(5000, 0), true, null, "monthly", true), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, _users, TaxReserve)
+            .AddIncomeSource(adminId, profileId, "Salary", "salary", new Money(5000, 0), true, null, "monthly", true, ct: CancellationToken.None);
 
         Assert.Equal("Salary", result.Name);
         Assert.Equal(5000, result.DefaultAmount.Units);
@@ -67,8 +62,8 @@ public sealed class IncomeSourceTests
             new IncomeSource { Id = 2, BudgetProfileId = profileId, Name = "B", BudgetPersonId = 5 },
         ]);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => new AddIncomeSourceCommandHandler(Access, _profiles, _users, TaxReserve)
-            .Handle(new AddIncomeSourceCommand(adminId, profileId, "C", "salary", new Money(1000, 0), true, 5, "monthly", false), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => new IncomeService(Access, _profiles, _users, TaxReserve)
+            .AddIncomeSource(adminId, profileId, "C", "salary", new Money(1000, 0), true, 5, "monthly", false, ct: CancellationToken.None));
     }
 
     [Fact]
@@ -81,8 +76,8 @@ public sealed class IncomeSourceTests
         ]);
         _profiles.AddIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<IncomeSource>());
 
-        var result = await new AddIncomeSourceCommandHandler(Access, _profiles, _users, TaxReserve)
-            .Handle(new AddIncomeSourceCommand(adminId, profileId, "C", "salary", new Money(1000, 0), true, 9, "monthly", false), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, _users, TaxReserve)
+            .AddIncomeSource(adminId, profileId, "C", "salary", new Money(1000, 0), true, 9, "monthly", false, ct: CancellationToken.None);
 
         Assert.Equal("C", result.Name);
     }
@@ -98,8 +93,8 @@ public sealed class IncomeSourceTests
         ]);
         _profiles.AddIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<IncomeSource>());
 
-        var result = await new AddIncomeSourceCommandHandler(Access, _profiles, _users, TaxReserve)
-            .Handle(new AddIncomeSourceCommand(adminId, profileId, "Second", "salary", new Money(1000, 0), true, 5, "monthly", false), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, _users, TaxReserve)
+            .AddIncomeSource(adminId, profileId, "Second", "salary", new Money(1000, 0), true, 5, "monthly", false, ct: CancellationToken.None);
 
         Assert.Equal("Second", result.Name);
     }
@@ -112,8 +107,8 @@ public sealed class IncomeSourceTests
         _profiles.GetPersonByUserIdAsync(profileId, strangerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", strangerId.ToString())));
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new ListIncomeSourcesQueryHandler(Access, _profiles)
-            .Handle(new ListIncomeSourcesQuery(strangerId, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new IncomeService(Access, _profiles, null!, null!)
+            .ListIncomeSources(strangerId, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -125,8 +120,8 @@ public sealed class IncomeSourceTests
             new IncomeSource { Id = 2, BudgetProfileId = profileId, Name = "Current" },
         ]);
 
-        var result = await new ListIncomeSourcesQueryHandler(Access, _profiles)
-            .Handle(new ListIncomeSourcesQuery(adminId, profileId), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, null!, null!)
+            .ListIncomeSources(adminId, profileId, CancellationToken.None);
 
         var single = Assert.Single(result);
         Assert.Equal("Current", single.Name);
@@ -142,8 +137,8 @@ public sealed class IncomeSourceTests
         _profiles.UpdateIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<IncomeSource>());
 
-        await new UpdateIncomeSourceCommandHandler(Access, _profiles, TaxReserve)
-            .Handle(new UpdateIncomeSourceCommand(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true), CancellationToken.None);
+        await new IncomeService(Access, _profiles, null!, TaxReserve)
+            .UpdateIncomeSource(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, ct: CancellationToken.None);
 
         // Once for the access check, once inside TaxReserveRecalculator.
         await _profiles.Received(2).GetByIdAsync(profileId, Arg.Any<CancellationToken>());
@@ -160,8 +155,8 @@ public sealed class IncomeSourceTests
         _profiles.UpdateIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<IncomeSource>());
 
-        var result = await new UpdateIncomeSourceCommandHandler(Access, _profiles, TaxReserve)
-            .Handle(new UpdateIncomeSourceCommand(adminId, 1, profileId, "Salary renamed", "salary", new Money(6000, 0), true, null, "monthly", true, anchor, 2), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, null!, TaxReserve)
+            .UpdateIncomeSource(adminId, 1, profileId, "Salary renamed", "salary", new Money(6000, 0), true, null, "monthly", true, anchor, 2, ct: CancellationToken.None);
 
         Assert.Equal(1, result.Id);
         Assert.Equal("Salary renamed", result.Name);
@@ -188,8 +183,8 @@ public sealed class IncomeSourceTests
         _profiles.AddIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var s = ci.Arg<IncomeSource>(); s.Id = 2; return s; });
 
-        var result = await new UpdateIncomeSourceCommandHandler(Access, _profiles, TaxReserve)
-            .Handle(new UpdateIncomeSourceCommand(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, newAnchor, 0), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, null!, TaxReserve)
+            .UpdateIncomeSource(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, newAnchor, 0, ct: CancellationToken.None);
 
         Assert.Equal(2, result.Id);
         Assert.Equal(newAnchor, result.AnchorDate);
@@ -213,8 +208,8 @@ public sealed class IncomeSourceTests
         _profiles.AddIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var s = ci.Arg<IncomeSource>(); s.Id = 2; return s; });
 
-        var result = await new UpdateIncomeSourceCommandHandler(Access, _profiles, TaxReserve)
-            .Handle(new UpdateIncomeSourceCommand(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, anchor, 3), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, null!, TaxReserve)
+            .UpdateIncomeSource(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, anchor, 3, ct: CancellationToken.None);
 
         Assert.Equal(2, result.Id);
         Assert.Equal(3, result.EarlyArrivalToleranceDays);
@@ -237,8 +232,8 @@ public sealed class IncomeSourceTests
         _profiles.AddIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var s = ci.Arg<IncomeSource>(); s.Id = 2; return s; });
 
-        var result = await new UpdateIncomeSourceCommandHandler(Access, _profiles, TaxReserve)
-            .Handle(new UpdateIncomeSourceCommand(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, anchor, 0, AdjustForWeekends: true), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, null!, TaxReserve)
+            .UpdateIncomeSource(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, anchor, 0, adjustForWeekends: true, ct: CancellationToken.None);
 
         Assert.Equal(2, result.Id);
         Assert.True(result.AdjustForWeekends);
@@ -260,8 +255,8 @@ public sealed class IncomeSourceTests
         _profiles.UpdateIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>())
             .Returns(ci => ci.Arg<IncomeSource>());
 
-        var result = await new UpdateIncomeSourceCommandHandler(Access, _profiles, TaxReserve)
-            .Handle(new UpdateIncomeSourceCommand(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, newAnchor, 0), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, null!, TaxReserve)
+            .UpdateIncomeSource(adminId, 1, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, newAnchor, 0, ct: CancellationToken.None);
 
         Assert.Equal(1, result.Id);
         await _profiles.DidNotReceive().AddIncomeSourceAsync(Arg.Any<IncomeSource>(), Arg.Any<CancellationToken>());
@@ -274,8 +269,8 @@ public sealed class IncomeSourceTests
         var (adminId, profileId) = SetUpOwner();
         _profiles.ListIncomeSourcesAsync(profileId, Arg.Any<CancellationToken>()).Returns([]);
 
-        await Assert.ThrowsAsync<NotFoundException>(() => new UpdateIncomeSourceCommandHandler(Access, _profiles, TaxReserve)
-            .Handle(new UpdateIncomeSourceCommand(adminId, 99, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true), CancellationToken.None));
+        await Assert.ThrowsAsync<NotFoundException>(() => new IncomeService(Access, _profiles, null!, TaxReserve)
+            .UpdateIncomeSource(adminId, 99, profileId, "Salary", "salary", new Money(6000, 0), true, null, "monthly", true, ct: CancellationToken.None));
     }
 
     [Fact]
@@ -286,8 +281,8 @@ public sealed class IncomeSourceTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new DeleteIncomeSourceCommandHandler(Access, _profiles, TaxReserve)
-            .Handle(new DeleteIncomeSourceCommand(viewerId, 1, profileId), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => new IncomeService(Access, _profiles, null!, TaxReserve)
+            .DeleteIncomeSource(viewerId, 1, profileId, CancellationToken.None));
     }
 
     [Fact]
@@ -299,8 +294,8 @@ public sealed class IncomeSourceTests
             .Returns(new BudgetPeriod { Id = periodId, BudgetProfileId = profileId });
         _profiles.ListIncomeEntriesAsync(periodId, Arg.Any<CancellationToken>()).Returns([]);
 
-        var result = await new ListIncomeEntriesQueryHandler(Access, _profiles)
-            .Handle(new ListIncomeEntriesQuery(adminId, periodId), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, null!, null!)
+            .ListIncomeEntries(adminId, periodId, CancellationToken.None);
 
         Assert.Empty(result);
     }
@@ -315,8 +310,8 @@ public sealed class IncomeSourceTests
         _profiles.UpdateIncomeEntryAsync(1, periodId, 250m, Arg.Any<CancellationToken>())
             .Returns(new IncomeEntry { Id = 1, BudgetPeriodId = periodId, Amount = 250m });
 
-        var result = await new UpdateIncomeEntryCommandHandler(Access, _profiles)
-            .Handle(new UpdateIncomeEntryCommand(adminId, 1, periodId, new Money(250, 0)), CancellationToken.None);
+        var result = await new IncomeService(Access, _profiles, null!, null!)
+            .UpdateIncomeEntry(adminId, 1, periodId, new Money(250, 0), CancellationToken.None);
 
         Assert.Equal(250, result.Amount.Units);
     }

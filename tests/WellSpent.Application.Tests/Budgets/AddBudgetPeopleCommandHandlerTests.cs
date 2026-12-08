@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WellSpent.Application.Budgets;
-using WellSpent.Application.Budgets.AddBudgetPeople;
 using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
@@ -14,7 +13,7 @@ public sealed class AddBudgetPeopleCommandHandlerTests
 {
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
-    private AddBudgetPeopleCommandHandler CreateHandler() => new(new BudgetAccessGuard(_profiles), _profiles, _users);
+    private BudgetPeopleService CreateHandler() => new(new BudgetAccessGuard(_profiles), _profiles, _users);
 
     private (Guid AdminId, Guid ProfileId) SetUpOwner(string plan = "pro", string? countryCode = "US")
     {
@@ -35,8 +34,7 @@ public sealed class AddBudgetPeopleCommandHandlerTests
         _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().Handle(
-            new AddBudgetPeopleCommand(viewerId, profileId, [new NewBudgetPersonInput("Jane", null, "")]), CancellationToken.None));
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().AddBudgetPeople(viewerId, profileId, [new NewBudgetPersonInput("Jane", null, "")], CancellationToken.None));
     }
 
     [Fact]
@@ -46,9 +44,7 @@ public sealed class AddBudgetPeopleCommandHandlerTests
         _profiles.ListPeopleAsync(profileId, Arg.Any<CancellationToken>())
             .Returns([new BudgetPerson { Id = 1, BudgetProfileId = profileId, Role = "admin", IsActive = true }]);
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new AddBudgetPeopleCommand(adminId, profileId,
-                [new NewBudgetPersonInput("Jane", null, ""), new NewBudgetPersonInput("Jo", null, "")]), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().AddBudgetPeople(adminId, profileId, [new NewBudgetPersonInput("Jane", null, ""), new NewBudgetPersonInput("Jo", null, "")], CancellationToken.None));
     }
 
     [Fact]
@@ -59,8 +55,7 @@ public sealed class AddBudgetPeopleCommandHandlerTests
             .Returns([new BudgetPerson { Id = 1, BudgetProfileId = profileId, Role = "admin", IsActive = true }]);
         _profiles.AddPersonAsync(Arg.Any<BudgetPerson>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<BudgetPerson>());
 
-        var result = await CreateHandler().Handle(
-            new AddBudgetPeopleCommand(adminId, profileId, [new NewBudgetPersonInput("Jane", null, "")]), CancellationToken.None);
+        var result = await CreateHandler().AddBudgetPeople(adminId, profileId, [new NewBudgetPersonInput("Jane", null, "")], CancellationToken.None);
 
         Assert.Single(result);
     }
@@ -73,8 +68,7 @@ public sealed class AddBudgetPeopleCommandHandlerTests
         _users.GetByIdAsync(otherUserId, Arg.Any<CancellationToken>())
             .Returns(new User { Id = otherUserId, Email = "x@example.com", CountryCode = "AR" });
 
-        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(
-            new AddBudgetPeopleCommand(adminId, profileId, [new NewBudgetPersonInput("Remote", otherUserId, "")]), CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().AddBudgetPeople(adminId, profileId, [new NewBudgetPersonInput("Remote", otherUserId, "")], CancellationToken.None));
     }
 
     [Fact]
@@ -83,8 +77,7 @@ public sealed class AddBudgetPeopleCommandHandlerTests
         var (adminId, profileId) = SetUpOwner();
         _profiles.ExistsPersonAsync(profileId, "Jane", Arg.Any<CancellationToken>()).Returns(true);
 
-        await Assert.ThrowsAsync<DuplicateException>(() => CreateHandler().Handle(
-            new AddBudgetPeopleCommand(adminId, profileId, [new NewBudgetPersonInput("Jane", null, "")]), CancellationToken.None));
+        await Assert.ThrowsAsync<DuplicateException>(() => CreateHandler().AddBudgetPeople(adminId, profileId, [new NewBudgetPersonInput("Jane", null, "")], CancellationToken.None));
     }
 
     [Fact]
@@ -98,8 +91,7 @@ public sealed class AddBudgetPeopleCommandHandlerTests
         _profiles.AddPersonAsync(Arg.Any<BudgetPerson>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var p = ci.Arg<BudgetPerson>(); captured.Add(p); return p; });
 
-        await CreateHandler().Handle(new AddBudgetPeopleCommand(adminId, profileId,
-            [new NewBudgetPersonInput("Linked", linkedUserId, ""), new NewBudgetPersonInput("Placeholder", null, "")]), CancellationToken.None);
+        await CreateHandler().AddBudgetPeople(adminId, profileId, [new NewBudgetPersonInput("Linked", linkedUserId, ""), new NewBudgetPersonInput("Placeholder", null, "")], CancellationToken.None);
 
         Assert.Equal("collaborator", captured[0].Role);
         Assert.Equal("unspecified", captured[1].Role);
