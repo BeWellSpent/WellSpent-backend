@@ -468,7 +468,7 @@ public sealed class PlaidSyncEngineTests
         await _transactions.DidNotReceive().CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>());
     }
 
-    private async Task<ItemSyncResult> FirstImportOf(string existingName, string cursor, int otherRows = 0)
+    private async Task<ItemSyncResult> FirstImportOf(string existingName, string cursor, int otherRows = 0, decimal existingAmount = 4m)
     {
         var item = NewItem(Guid.NewGuid());
         item.Cursor = cursor;
@@ -481,7 +481,7 @@ public sealed class PlaidSyncEngineTests
         _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(OpenPeriod(item.BudgetProfileId));
         _transactions.GetPaymentMethodByPlaidAccountIdAsync("acct-1", Arg.Any<CancellationToken>()).Returns(new PaymentMethod { Id = pmId, Name = "Checking" });
         _transactions.ListPlaidRowKeysAsync(pmId, Arg.Any<CancellationToken>())
-            .Returns([new PlaidRowKey("old-id", today, 4m, existingName)]);
+            .Returns([new PlaidRowKey("old-id", today, existingAmount, existingName)]);
         return await CreateEngine().SyncItemAsync(item, CancellationToken.None);
     }
 
@@ -498,7 +498,7 @@ public sealed class PlaidSyncEngineTests
     [Fact]
     public async Task FirstImport_ImportsRowsThatAreNotOnTheAccount()
     {
-        var result = await FirstImportOf("Something else", cursor: "");
+        var result = await FirstImportOf("Something else", cursor: "", existingAmount: 5m);
 
         Assert.Equal(1, result.Imported);
     }

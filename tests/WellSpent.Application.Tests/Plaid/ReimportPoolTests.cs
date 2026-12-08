@@ -36,12 +36,33 @@ public sealed class ReimportPoolTests
     }
 
     [Theory]
-    [InlineData("Other", 10)]
-    [InlineData("Shop", 11)]
-    public void DifferentPurchase_IsNotMatched(string name, int amount)
+    [InlineData(0, 11)]   // another amount
+    [InlineData(4, 10)]   // same amount, too far apart
+    [InlineData(-4, 10)]
+    public void DifferentPurchase_IsNotMatched(int days, int amount)
     {
         var pool = ReimportPool.Build([Row("a")], new HashSet<string>());
 
-        Assert.False(pool.TryConsume(Day, amount, name));
+        Assert.False(pool.TryConsume(Day.AddDays(days), amount, "Shop"));
+    }
+
+    [Fact]
+    public void RenamedAndRedatedCopy_IsTheSameMovement()
+    {
+        // A bill matched to a fixed expense was renamed "Pse&g"; the new link sends it as the bank names it, two days later.
+        var pool = ReimportPool.Build([Row("a", "Pse&g", 245.38m)], new HashSet<string>());
+
+        Assert.True(pool.TryConsume(Day.AddDays(2), 245.38m, "PUBLIC SERVICE PSEG PPD ID: 4221212"));
+        Assert.False(pool.TryConsume(Day.AddDays(2), 245.38m, "PUBLIC SERVICE PSEG PPD ID: 4221212"));
+    }
+
+    [Fact]
+    public void ExactMatch_WinsOverANearerOne()
+    {
+        var pool = ReimportPool.Build([Row("a", "Zelle", 80m), new PlaidRowKey("b", Day.AddDays(1), 80m, "Zelle")], new HashSet<string>());
+
+        Assert.True(pool.TryConsume(Day.AddDays(1), 80m, "Zelle"));   // takes b, its exact copy
+        Assert.True(pool.TryConsume(Day, 80m, "Zelle"));              // a is still there for its own copy
+        Assert.False(pool.TryConsume(Day, 80m, "Zelle"));             // a third would be a real new payment
     }
 }
