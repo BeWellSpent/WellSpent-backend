@@ -21,7 +21,7 @@ public static partial class TransferSuggestionDetector
         var used = new HashSet<Guid>();
         var drafts = new List<SuggestionDraft>();
 
-        // Pairs: nearest dates first, so each row goes to its closest mirror.
+        // Pairs: a shared bank reference first, then nearest dates, then two different accounts over one, so each row goes to its real mirror.
         var candidates = new List<(Transaction Out, Transaction In, int Gap)>();
         foreach (var bucket in usable.GroupBy(t => Math.Abs(t.Amount)))
         {
@@ -34,7 +34,11 @@ public static partial class TransferSuggestionDetector
                     if (gap <= WindowDays) candidates.Add((o, i, gap));
                 }
         }
-        foreach (var c in candidates.OrderBy(c => c.Gap).ThenBy(c => c.Out.Date).ThenBy(c => c.Out.Id).ThenBy(c => c.In.Id))
+        foreach (var c in candidates
+            .OrderByDescending(c => SharesReference(c.Out, c.In))
+            .ThenBy(c => c.Gap)
+            .ThenByDescending(c => c.Out.PaymentMethodId != c.In.PaymentMethodId)
+            .ThenBy(c => c.Out.Date).ThenBy(c => c.Out.Id).ThenBy(c => c.In.Id))
         {
             if (used.Contains(c.Out.Id) || used.Contains(c.In.Id)) continue;
             used.Add(c.Out.Id);
@@ -54,10 +58,16 @@ public static partial class TransferSuggestionDetector
         return drafts;
     }
 
+    /// <summary>Both rows quote the same bank "transaction#", as the two halves of an own-account transfer do.</summary>
+    private static bool SharesReference(Transaction a, Transaction b) =>
+        Reference().Match(a.Name ?? "") is { Success: true } ra && Reference().Match(b.Name ?? "") is { Success: true } rb
+        && ra.Groups[1].Value == rb.Groups[1].Value;
+
     /// <summary>The description without digits, punctuation or case, so "Transfer from SAV ...1234" and "...5678" are one thing.</summary>
     public static string Normalize(string? name) =>
         Spaces().Replace(NonLetters().Replace((name ?? "").ToLowerInvariant(), " "), " ").Trim();
 
+    [GeneratedRegex(@"transaction\s*#\s*:?\s*(\d{6,})", RegexOptions.IgnoreCase)] private static partial Regex Reference();
     [GeneratedRegex("[^a-z]+")] private static partial Regex NonLetters();
     [GeneratedRegex(" {2,}")] private static partial Regex Spaces();
 }

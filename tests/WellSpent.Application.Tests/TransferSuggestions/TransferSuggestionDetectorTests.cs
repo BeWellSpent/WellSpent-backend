@@ -38,6 +38,39 @@ public class TransferSuggestionDetectorTests
     }
 
     [Fact]
+    public void RowsQuotingTheSameTransactionNumber_PairEvenWhenAnotherRowTiesOnDateAndAmount()
+    {
+        var checking = Guid.NewGuid();
+        var inflow = Tx(-100m, "Online Transfer from SAV ...1413 transaction#: 31938118169", 8, checking);
+        var zelle = Tx(100m, "Zelle payment to SOMEONE JPM99d5qn28k", 8, checking);
+        var savingsOut = Tx(100m, "Online Transfer to CHK ...2638 transaction#: 31938118169", 8);
+
+        // The unrelated Zelle row sorts first by id, so only the shared reference can save the pairing.
+        zelle.Id = new Guid("00000000-0000-0000-0000-000000000001");
+        savingsOut.Id = new Guid("ffffffff-0000-0000-0000-000000000002");
+        inflow.Id = new Guid("ffffffff-0000-0000-0000-000000000003");
+
+        var pair = Assert.Single(TransferSuggestionDetector.Detect([inflow, zelle, savingsOut]), d => d.Kind == TransferSuggestion.Pair);
+
+        Assert.Equal(new[] { inflow.Id, savingsOut.Id }.Order(), pair.TransactionIds.Order());
+    }
+
+    [Fact]
+    public void WhenEverythingElseTies_TwoDifferentAccountsPairBeforeOneAccountWithItself()
+    {
+        var checking = Guid.NewGuid();
+        var inflow = Tx(-100m, "Transfer in", 8, checking);
+        var sameAccountOut = Tx(100m, "Card payment", 8, checking);
+        var otherAccountOut = Tx(100m, "Transfer out", 8);
+        sameAccountOut.Id = new Guid("00000000-0000-0000-0000-000000000001");
+        otherAccountOut.Id = new Guid("ffffffff-0000-0000-0000-000000000002");
+
+        var pair = Assert.Single(TransferSuggestionDetector.Detect([inflow, sameAccountOut, otherAccountOut]), d => d.Kind == TransferSuggestion.Pair);
+
+        Assert.Contains(otherAccountOut.Id, pair.TransactionIds);
+    }
+
+    [Fact]
     public void RowsMoreThanFiveDaysApart_AreNotAPair()
     {
         var drafts = TransferSuggestionDetector.Detect([Tx(700m, "out", 1), Tx(-700m, "in", 8)]);

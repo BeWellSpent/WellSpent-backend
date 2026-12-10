@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.49.1",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "Review's transfer suggestions now pair the two halves of a transfer between your own accounts first (rows quoting the same bank transaction number, then rows on different accounts), instead of sometimes pairing an incoming transfer with an unrelated payment of the same amount.", "es": "Las sugerencias de transferencias de Revisar ahora emparejan primero las dos mitades de una transferencia entre tus cuentas (filas con el mismo número de transacción del banco, luego filas de cuentas distintas), en vez de emparejar a veces una transferencia entrante con un pago no relacionado del mismo monto." } }
+  ]
+}
