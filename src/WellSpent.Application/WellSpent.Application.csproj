@@ -9,7 +9,7 @@
     <PackageReference Include="Going.Plaid" Version="6.68.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
-    <PackageReference Include="System.Formats.Cbor" Version="10.0.15" />
+    <PackageReference Include="System.Formats.Cbor" Version="10.0.16" />
   </ItemGroup>
 
   <PropertyGroup>
