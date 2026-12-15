@@ -485,6 +485,35 @@ public sealed class PlaidSyncEngineTests
         return await CreateEngine().SyncItemAsync(item, CancellationToken.None);
     }
 
+    private async Task<ItemSyncResult> ImportCoffeeOn(PaymentMethod method)
+    {
+        var item = NewItem(Guid.NewGuid());
+        item.Cursor = "existing-cursor";
+        SetUpDefaults(item);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        _plaid.SyncTransactionsAsync("real-access-token", "existing-cursor", Arg.Any<CancellationToken>())
+            .Returns(new PlaidSyncResult([Tx("new-id", "Coffee", 4m, today, accountId: "acct-1")], [], [], "new-cursor"));
+        _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(OpenPeriod(item.BudgetProfileId));
+        _transactions.GetPaymentMethodByPlaidAccountIdAsync("acct-1", Arg.Any<CancellationToken>()).Returns(method);
+        return await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ImportCounts_AreReportedUnderTheAccountAlias()
+    {
+        var result = await ImportCoffeeOn(new PaymentMethod { Id = Guid.NewGuid(), Name = "Checking", Alias = "Joint" });
+
+        Assert.Equal([new AccountImport("Joint", 1)], result.ByAccount);
+    }
+
+    [Fact]
+    public async Task ImportCounts_FallBackToTheAccountName_WhenThereIsNoAlias()
+    {
+        var result = await ImportCoffeeOn(new PaymentMethod { Id = Guid.NewGuid(), Name = "Checking", Alias = "" });
+
+        Assert.Equal([new AccountImport("Checking", 1)], result.ByAccount);
+    }
+
     [Fact]
     public async Task FirstImport_SkipsHistoryAlreadyOnTheAccountUnderAnotherLink()
     {
