@@ -292,7 +292,7 @@ public sealed class PlaidSyncEngine(
                     var pm = await transactions.GetPaymentMethodByPlaidAccountIdAsync(tx.AccountId, ct);
                     if (pm is not null)
                     {
-                        cached = (pm.Id, pm.Name, pm.BudgetPersonId);
+                        cached = (pm.Id, string.IsNullOrEmpty(pm.Alias) ? pm.Name : pm.Alias, pm.BudgetPersonId);
                     }
 
                     pmCache[tx.AccountId] = cached;

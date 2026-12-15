@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.49.2",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "The \"new transactions imported\" notification now names an account by its alias when you gave it one, instead of its bank name.", "es": "La notificación de \"nuevas transacciones importadas\" ahora nombra la cuenta por su alias cuando le pusiste uno, en vez de su nombre del banco." } }
+  ]
+}
