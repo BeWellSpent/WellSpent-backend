@@ -28,7 +28,7 @@ public static class PlaidSyncMatching
             }
 
             var aliasHit = aliasesByFixedExpenseId.TryGetValue(fe.Id, out var aliases) &&
-                aliases.Any(alias => string.Equals(alias, name, StringComparison.OrdinalIgnoreCase) || NameWordsOverlap(alias.ToLowerInvariant(), nameLower));
+                aliases.Any(alias => string.Equals(alias, name, StringComparison.OrdinalIgnoreCase) || NameWordsOverlap(alias.ToLowerInvariant(), nameLower, ignoreGeneric: true));
 
             // Exact match first: a short name has no words >= 4 chars for overlap to catch.
             if (aliasHit || string.Equals(name, fe.Name, StringComparison.OrdinalIgnoreCase) || NameWordsOverlap(nameLower, fe.Name.ToLowerInvariant()))
@@ -61,10 +61,15 @@ public static class PlaidSyncMatching
     private static bool AmountWithinTolerance(decimal txAmount, FixedExpense fe) =>
         Math.Abs(txAmount - fe.PlannedAmount) <= AmountTolerance;
 
-    private static bool NameWordsOverlap(string a, string b)
+    // Words every bank descriptor carries; sharing one says nothing about the payee ("...AME PAYMENT" vs "CITI CARD ONLINE PAYMENT").
+    // shortcut: a fixed list, extend it when another generic word causes a false alias hit.
+    private static readonly HashSet<string> GenericWords =
+        ["payment", "online", "card", "debit", "credit", "purchase", "transfer", "withdrawal", "deposit", "autopay", "recurring", "zelle", "mobile", "check", "from"];
+
+    private static bool NameWordsOverlap(string a, string b, bool ignoreGeneric = false)
     {
         var aWords = Words(a);
-        return Words(b).Any(aWords.Contains);
+        return Words(b).Any(w => aWords.Contains(w) && !(ignoreGeneric && GenericWords.Contains(w)));
     }
 
     private static HashSet<string> Words(string s)

@@ -391,6 +391,14 @@ public sealed class PlaidSyncEngine(
             // Unconsumed = "newly available", counted in the per-account summary.
             var consumed = false;
 
+            // A card payment has its own tab and never settles a bill; an amount coincidence must not pair it.
+            if (flow == TransactionFlow.Payment)
+            {
+                logger.LogInformation("plaid.sync_skipped_bill_match plaid_item_id={PlaidItemId} name={Name} flow={Flow}", item.Id, tx.Name, flow);
+                byAccount[accountName] = byAccount.GetValueOrDefault(accountName) + 1;
+                continue;
+            }
+
             var (bestScore, bestFe, bestAliasHit, bestAmountOk) =
                 PlaidSyncMatching.ScoreBestMatch(tx.Name, tx.Amount, categoryId, paymentMethodId, fixedExpenseList, aliasesByFe);
             if (bestFe is null)
@@ -424,12 +432,9 @@ public sealed class PlaidSyncEngine(
                 consumed = await TryConfirmAlreadyPaidMatchAsync(item.Id, inserted, period, alreadyPaid, bestFe, bestScore, byAccount, accountName, ct);
                 if (consumed) autoConfirmed++;
             }
-            // Below the normal queue threshold, this alias+amount match would
-            // otherwise auto-confirm (branch above) — it's being redirected to
-            // manual review only because the target's already reconciled, not
-            // because the match itself is weak, so it still belongs in front
-            // of a person rather than silently dropped.
-            else if ((bestScore >= 80 || (bestAliasHit && bestAmountOk && alreadyReconciled)) && hasAnyTarget)
+            // A saved-alias hit that cannot auto-confirm (the amount drifted, or the target is already reconciled)
+            // is still a likely match, so it goes in front of a person instead of being dropped.
+            else if ((bestScore >= 80 || bestAliasHit) && hasAnyTarget)
             {
                 var targetId = hasUnpaidTarget ? unpaid!.Id : alreadyPaid!.Id;
                 try

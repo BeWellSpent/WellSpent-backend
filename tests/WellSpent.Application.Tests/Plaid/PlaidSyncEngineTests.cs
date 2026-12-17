@@ -400,6 +400,52 @@ public sealed class PlaidSyncEngineTests
         await _transactions.DidNotReceive().MarkTransactionAsPaidAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
     }
 
+    private async Task<ItemSyncResult> ImportAgainstWaterBill(PlaidImportedTransaction row)
+    {
+        var item = NewItem(Guid.NewGuid());
+        SetUpDefaults(item);
+        var periodId = Guid.NewGuid();
+        var feId = Guid.NewGuid();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        _plaid.SyncTransactionsAsync("real-access-token", "", Arg.Any<CancellationToken>())
+            .Returns(new PlaidSyncResult([row], [], [], "new-cursor"));
+        _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns(new BudgetPeriod { Id = periodId, BudgetProfileId = item.BudgetProfileId, StartDate = today.AddDays(-10), EndDate = today.AddDays(10) });
+        _fixedExpenses.ListAsync(item.BudgetProfileId, Arg.Any<CancellationToken>())
+            .Returns([new FixedExpense { Id = feId, BudgetProfileId = item.BudgetProfileId, Name = "Water", PlannedAmount = 59.99m }]);
+        _reviews.ListAliasesAsync(feId, Arg.Any<CancellationToken>()).Returns(["NEW JERSEY - AME PAYMENT PPD ID: 7221546642"]);
+        _fixedExpenses.GetUnpaidTransactionInPeriodAsync(feId, periodId, Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .Returns(new Transaction { Id = Guid.NewGuid(), BudgetPeriodId = periodId, PlannedAmount = 59.99m, Amount = 59.99m });
+        return await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task CardPayment_IsNeverPairedWithABill_EvenWhenTheAmountAndAnAliasWordFit()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var card = new PlaidImportedTransaction("citi-1", "", "CITI CARD ONLINE PAYMENT 422198282349865 WEB ID: CITICTP", 60.91m, today, "LOAN_PAYMENTS", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", "", "", "");
+
+        var result = await ImportAgainstWaterBill(card);
+
+        Assert.Equal(1, result.Imported);
+        Assert.Equal(0, result.AutoConfirmed);
+        Assert.Equal(0, result.Queued);
+        await _transactions.DidNotReceive().MarkTransactionAsPaidAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
+        await _reviews.DidNotReceive().UpsertAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SavedAliasHit_WithADriftedAmount_IsQueuedForReviewNotAutoConfirmed()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+
+        var result = await ImportAgainstWaterBill(Tx("nj-1", "New Jersey American Water", 94.41m, today));
+
+        Assert.Equal(1, result.Queued);
+        Assert.Equal(0, result.AutoConfirmed);
+        await _transactions.DidNotReceive().MarkTransactionAsPaidAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task QueuesForReview_WhenScoreMeetsThresholdWithoutAliasAndAmount()
     {
