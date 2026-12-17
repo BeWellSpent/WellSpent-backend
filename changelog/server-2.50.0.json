@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.50.0",
+  "items": [
+    { "changeType": "added", "summary": { "en": "The server can now tell the app the oldest version it still supports, so an outdated app can ask you to update before anything else.", "es": "El servidor ahora puede indicarle a la app la versión más antigua que sigue soportando, para que una app desactualizada te pida actualizar antes de cualquier otra cosa." } }
+  ]
+}
