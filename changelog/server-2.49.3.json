@@ -1,0 +1,8 @@
+{
+  "component": "server",
+  "version": "2.49.3",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "A bank row that merely shares a generic word such as \"payment\" with a saved bill name no longer pays that bill on its own, and card payments are never paired with bills.", "es": "Una fila del banco que solo comparte una palabra genérica como \"payment\" con el nombre guardado de un gasto fijo ya no lo marca como pagado sola, y los pagos de tarjeta nunca se emparejan con gastos fijos." } },
+    { "changeType": "changed", "summary": { "en": "When an imported transaction looks like a bill you have a saved name for but the amount is different (a utility bill that changed), it now goes to Review for you to confirm instead of being left unpaired.", "es": "Cuando una transacción importada parece un gasto fijo con nombre guardado pero el monto es distinto (por ejemplo una factura de servicios que cambió), ahora va a Revisar para que la confirmes en vez de quedar sin emparejar." } }
+  ]
+}

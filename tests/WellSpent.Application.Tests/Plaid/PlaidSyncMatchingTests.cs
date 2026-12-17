@@ -84,6 +84,34 @@ public sealed class PlaidSyncMatchingTests
         Assert.False(aliasHit);
     }
 
+    private const string WaterAlias = "NEW JERSEY - AME PAYMENT PPD ID: 7221546642";
+
+    [Fact]
+    public void AliasSharingOnlyAGenericWordIsNotAHit()
+    {
+        var feId = Guid.NewGuid();
+        var aliases = new Dictionary<Guid, List<string>> { [feId] = [WaterAlias] };
+
+        var (_, _, aliasHit, amountOk) = PlaidSyncMatching.ScoreBestMatch(
+            "CITI CARD ONLINE PAYMENT 422198282349865 WEB ID: CITICTP", 60.91m, null, null, [Fe(feId, "Water", 59.99m)], aliases);
+
+        Assert.False(aliasHit);
+        Assert.True(amountOk);
+    }
+
+    [Fact]
+    public void AliasSharingADistinctiveWordIsAHit_EvenWhenTheAmountDrifted()
+    {
+        var feId = Guid.NewGuid();
+        var aliases = new Dictionary<Guid, List<string>> { [feId] = [WaterAlias] };
+
+        var (_, _, aliasHit, amountOk) = PlaidSyncMatching.ScoreBestMatch(
+            "New Jersey American Water", 94.41m, null, null, [Fe(feId, "Water", 59.99m)], aliases);
+
+        Assert.True(aliasHit);
+        Assert.False(amountOk);
+    }
+
     [Fact]
     public void NoCandidatesReturnsNull()
     {
