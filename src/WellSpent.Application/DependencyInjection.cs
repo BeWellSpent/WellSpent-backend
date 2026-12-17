@@ -10,6 +10,7 @@ public static class DependencyInjection
         services.AddScoped<AppAttest.AppAttestService>();
         services.AddScoped<Changelog.ChangelogService>();
         services.AddScoped<Status.StatusBannerService>();
+        services.AddScoped<AppVersion.AppVersionPolicyService>();
         services.AddScoped<Categories.CategoryService>();
         services.AddScoped<PaymentMethods.PaymentMethodService>();
         services.AddScoped<ExpenseAllocations.ExpenseAllocationService>();

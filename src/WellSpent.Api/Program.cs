@@ -50,6 +50,11 @@ try
         o.EmailVerificationEnabled = config.EmailVerificationEnabled;
         o.EncryptionKey = config.EncryptionKey;
     });
+    builder.Services.Configure<AppVersionOptions>(o =>
+    {
+        o.IosMinimumBuild = config.AppMinBuildIos;
+        o.IosUpdateUrl = config.AppUpdateUrlIos;
+    });
     builder.Services.Configure<AppAttestOptions>(o =>
     {
         o.EnforcementEnabled = config.AppAttestEnforcementEnabled;
@@ -173,6 +178,7 @@ try
     app.MapUserEndpoints();
     app.MapCountryEndpoints();
     app.MapStatusEndpoints();
+    app.MapAppVersionEndpoints();
     app.MapChangelogEndpoints();
     app.MapNotificationEndpoints();
     app.MapInviteEndpoints();
