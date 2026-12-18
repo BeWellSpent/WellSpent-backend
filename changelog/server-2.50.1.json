@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.50.1",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "A bank payment is no longer offered as a second payment on a bill that is already paid. It is offered to another unpaid bill with the same bank name instead, so two mortgages that share a bank name no longer end up paired to one.", "es": "Un pago del banco ya no se ofrece como segundo pago de un gasto que ya está pagado. Se ofrece a otro gasto sin pagar con el mismo nombre de banco, así dos hipotecas que comparten nombre de banco ya no terminan emparejadas a una sola." } }
+  ]
+}

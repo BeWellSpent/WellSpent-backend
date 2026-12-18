@@ -331,13 +331,10 @@ public sealed class PlaidSyncEngineTests
     }
 
     [Fact]
-    public async Task QueuesForReview_AgainstAlreadyPaidTransaction_WhenAlreadyReconciledByADifferentTransaction()
+    public async Task ReconciledBill_IsNeverQueuedAgainst_AndTheImportStaysPlain()
     {
-        // The reported bug: once an already-paid occurrence has a CONFIRMED
-        // match from one transaction, a second, unrelated transaction that
-        // also scores an alias/amount match must not auto-confirm and sum
-        // into it — that's two separate real payments, not one bill paid via
-        // two transfers. It should queue for manual review instead.
+        // An occurrence with a CONFIRMED match from one transaction is out of the running: a second payment
+        // must neither auto-confirm into it nor be queued as a review that would sum into it when confirmed.
         var item = NewItem(Guid.NewGuid());
         SetUpDefaults(item);
         var periodId = Guid.NewGuid();
@@ -355,16 +352,55 @@ public sealed class PlaidSyncEngineTests
         _fixedExpenses.GetUnpaidTransactionInPeriodAsync(feId, periodId, Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>()).Returns((Transaction?)null);
         _fixedExpenses.GetTransactionInPeriodAsync(feId, periodId, Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = matchedTxId, BudgetPeriodId = periodId, PlannedAmount = 15.00m, Amount = 15.00m, IsPaid = true });
-        // Already has a confirmed match from a prior, different transaction.
         _reviews.ListByMatchedTransactionIdAsync(matchedTxId, Arg.Any<CancellationToken>())
             .Returns([new TransactionReview { Id = Guid.NewGuid(), BudgetPeriodId = periodId, TransactionId = Guid.NewGuid(), MatchedTransactionId = matchedTxId, Status = "confirmed" }]);
 
         var result = await CreateEngine().SyncItemAsync(item, CancellationToken.None);
 
-        Assert.Equal(1, result.Queued);
+        Assert.Equal(0, result.Queued);
         Assert.Equal(0, result.AutoConfirmed);
-        await _reviews.Received(1).UpsertAsync(periodId, Arg.Any<Guid>(), matchedTxId, Arg.Any<decimal>(), Arg.Any<CancellationToken>());
+        await _reviews.DidNotReceive().UpsertAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<CancellationToken>());
         await _transactions.DidNotReceive().MarkTransactionAsPaidAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ReconciledBill_FallsBackToASiblingBillWithTheSameAlias()
+    {
+        // Mortgage 1 / Mortgage 2: same bank alias. The second payment fits Mortgage 2's amount, but that bill
+        // is already reconciled, so it is offered against Mortgage 1's unpaid row instead.
+        var item = NewItem(Guid.NewGuid());
+        SetUpDefaults(item);
+        var periodId = Guid.NewGuid();
+        var reconciledFeId = Guid.NewGuid();
+        var siblingFeId = Guid.NewGuid();
+        var reconciledTxId = Guid.NewGuid();
+        var siblingTxId = Guid.NewGuid();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var period = new BudgetPeriod { Id = periodId, BudgetProfileId = item.BudgetProfileId, StartDate = today.AddDays(-10), EndDate = today.AddDays(10) };
+
+        _plaid.SyncTransactionsAsync("real-access-token", "", Arg.Any<CancellationToken>())
+            .Returns(new PlaidSyncResult([Tx("plaid-tx-2", "Chase Mortgage Loan", 2660.56m, today)], [], [], "new-cursor"));
+        _budgets.GetPeriodByDateAsync(item.BudgetProfileId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(period);
+        _fixedExpenses.ListAsync(item.BudgetProfileId, Arg.Any<CancellationToken>())
+            .Returns([
+                new FixedExpense { Id = reconciledFeId, BudgetProfileId = item.BudgetProfileId, Name = "Mortgage 2", PlannedAmount = 2660.55m },
+                new FixedExpense { Id = siblingFeId, BudgetProfileId = item.BudgetProfileId, Name = "Mortgage 1", PlannedAmount = 2562.90m }
+            ]);
+        _reviews.ListAliasesAsync(reconciledFeId, Arg.Any<CancellationToken>()).Returns(["Chase Mortgage Loan"]);
+        _reviews.ListAliasesAsync(siblingFeId, Arg.Any<CancellationToken>()).Returns(["Chase Mortgage Loan"]);
+        _fixedExpenses.GetUnpaidTransactionInPeriodAsync(reconciledFeId, periodId, Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>()).Returns((Transaction?)null);
+        _fixedExpenses.GetTransactionInPeriodAsync(reconciledFeId, periodId, Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .Returns(new Transaction { Id = reconciledTxId, BudgetPeriodId = periodId, PlannedAmount = 2660.55m, Amount = 2660.55m, IsPaid = true });
+        _reviews.ListByMatchedTransactionIdAsync(reconciledTxId, Arg.Any<CancellationToken>())
+            .Returns([new TransactionReview { Id = Guid.NewGuid(), BudgetPeriodId = periodId, TransactionId = Guid.NewGuid(), MatchedTransactionId = reconciledTxId, Status = "confirmed" }]);
+        _fixedExpenses.GetUnpaidTransactionInPeriodAsync(siblingFeId, periodId, Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .Returns(new Transaction { Id = siblingTxId, BudgetPeriodId = periodId, PlannedAmount = 2562.90m });
+
+        var result = await CreateEngine().SyncItemAsync(item, CancellationToken.None);
+
+        Assert.Equal(1, result.Queued);
+        await _reviews.Received(1).UpsertAsync(periodId, Arg.Any<Guid>(), siblingTxId, Arg.Any<decimal>(), Arg.Any<CancellationToken>());
+        await _reviews.DidNotReceive().UpsertAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), reconciledTxId, Arg.Any<decimal>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

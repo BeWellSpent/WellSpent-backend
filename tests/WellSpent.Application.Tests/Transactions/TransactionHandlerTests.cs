@@ -158,6 +158,32 @@ public sealed class TransactionHandlerTests
     }
 
     [Fact]
+    public async Task Create_Variable_NeverQueuesReview_AgainstAReconciledBill()
+    {
+        var (adminId, profileId, periodId) = SetUpOpenPeriod();
+        SetUpManualMatchEligible(profileId, adminId);
+        var feId = Guid.NewGuid();
+        var paidId = Guid.NewGuid();
+        const int catId = 9;
+        _fixedExpenses.ListAsync(profileId, Arg.Any<CancellationToken>())
+            .Returns([new FixedExpense { Id = feId, BudgetProfileId = profileId, Name = "Netflix", PlannedAmount = 15.49m, CategoryId = catId }]);
+        _reviews.ListAliasesAsync(feId, Arg.Any<CancellationToken>()).Returns([]);
+        _reviews.GetByTransactionIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((TransactionReview?)null);
+        _fixedExpenses.GetUnpaidTransactionInPeriodAsync(feId, periodId, Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>()).Returns((Transaction?)null);
+        _fixedExpenses.GetTransactionInPeriodAsync(feId, periodId, Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .Returns(new Transaction { Id = paidId, BudgetPeriodId = periodId, IsPaid = true });
+        // Already settled by a confirmed payment: a second one must not be offered against it.
+        _reviews.ListByMatchedTransactionIdAsync(paidId, Arg.Any<CancellationToken>())
+            .Returns([new TransactionReview { Id = Guid.NewGuid(), BudgetPeriodId = periodId, TransactionId = Guid.NewGuid(), MatchedTransactionId = paidId, Status = "confirmed" }]);
+        _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>())
+            .Returns(ci => { var t = ci.Arg<Transaction>(); t.Id = Guid.NewGuid(); return t; });
+
+        await CreateCreateHandler().CreateTransaction(adminId, "Netflix", new Money(15, 490_000_000), new Money(15, 490_000_000), new DateOnly(2026, 2, 10), null, periodId, catId, null, null, "variable", ct: CancellationToken.None);
+
+        await _reviews.DidNotReceive().UpsertAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<decimal>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Create_Variable_NoReview_WhenScoreUnder80()
     {
         var (adminId, profileId, periodId) = SetUpOpenPeriod();
