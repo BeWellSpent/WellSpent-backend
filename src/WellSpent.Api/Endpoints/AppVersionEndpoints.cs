@@ -14,9 +14,9 @@ public static class AppVersionEndpoints
     public static void MapAppVersionEndpoints(this IEndpointRouteBuilder app)
     {
         // Public — a signed-out user on the login screen must be stopped too. Falls under the global per-IP limiter.
-        app.MapGet("/rest/v1/app/version-policy", (string platform, HttpContext ctx, AppVersionPolicyService service) =>
+        app.MapGet("/rest/v1/app/version-policy", async (string platform, HttpContext ctx, AppVersionPolicyService service, CancellationToken ct) =>
         {
-            var policy = service.GetPolicy(platform);
+            var policy = await service.GetPolicyAsync(platform, ct);
             return CacheableJson(ctx, new { policy });
         }).WithTags("app");
     }

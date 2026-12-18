@@ -26,6 +26,7 @@ public static class DependencyInjection
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ICountryRepository, CountryRepository>();
         services.AddScoped<IStatusBannerRepository, StatusBannerRepository>();
+        services.AddScoped<IAppVersionPolicyRepository, AppVersionPolicyRepository>();
         services.AddScoped<IChangelogRepository, ChangelogRepository>();
         services.AddScoped<IBudgetProfileRepository, BudgetProfileRepository>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
