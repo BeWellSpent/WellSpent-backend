@@ -122,21 +122,42 @@ public static class ManualMatchReview
             }
         }
 
+        // A bill whose occurrence already has a confirmed payment is out of the running (a second payment would
+        // sum into it on confirm), so it is dropped and the rest rescored, e.g. a sibling with the same alias.
+        var candidates = fixedExpenseList;
+        Transaction? target = null;
         var (bestScore, bestFe) = TransactionMatching.ScoreBestMatch(
-            tx.Name, tx.Amount, tx.CategoryId, tx.PaymentMethodId, fixedExpenseList, aliasesByFixedExpenseId);
+            tx.Name, tx.Amount, tx.CategoryId, tx.PaymentMethodId, candidates, aliasesByFixedExpenseId);
+        while (bestFe is not null && bestScore >= 80)
+        {
+            // Same-period only, matching MarkTransactionForReview's guard — a
+            // review linking two different periods can't be rendered by either client.
+            // Falls back to an already-paid transaction (issue #90): the bill may have been paid by hand before this import arrived.
+            var unpaid = await fixedExpenses.GetUnpaidTransactionInPeriodAsync(bestFe.Id, periodId, tx.Date, ct);
+            var paid = unpaid is null ? await fixedExpenses.GetTransactionInPeriodAsync(bestFe.Id, periodId, tx.Date, ct) : null;
+            var reconciled = paid is not null &&
+                (await reviews.ListByMatchedTransactionIdAsync(paid.Id, ct) ?? []).Any(r => r.Status == "confirmed");
+            if (!reconciled)
+            {
+                target = unpaid ?? paid;
+                break;
+            }
+
+            logger.LogInformation("transaction.match: tx {TransactionId}: skipped reconciled fixed expense {FixedExpenseId}", tx.Id, bestFe.Id);
+            var skippedId = bestFe.Id;
+            candidates = candidates.Where(f => f.Id != skippedId).ToList();
+            (bestScore, bestFe) = TransactionMatching.ScoreBestMatch(
+                tx.Name, tx.Amount, tx.CategoryId, tx.PaymentMethodId, candidates, aliasesByFixedExpenseId);
+        }
+
         if (bestScore < 80 || bestFe is null)
         {
             logger.LogInformation("transaction.match: tx {TransactionId} {Name} ${Amount}: best score {Score} against {Count} fixed expenses — below threshold",
-                tx.Id, tx.Name, tx.Amount, bestScore, fixedExpenseList.Count);
+                tx.Id, tx.Name, tx.Amount, bestScore, candidates.Count);
             await RemoveStaleAsync(bestScore);
             return;
         }
 
-        // Same-period only, matching MarkTransactionForReview's guard — a
-        // review linking two different periods can't be rendered by either client.
-        // Falls back to an already-paid transaction (issue #90): the bill may have been paid by hand before this import arrived.
-        var target = await fixedExpenses.GetUnpaidTransactionInPeriodAsync(bestFe.Id, periodId, tx.Date, ct)
-            ?? await fixedExpenses.GetTransactionInPeriodAsync(bestFe.Id, periodId, tx.Date, ct);
         if (target is null)
         {
             logger.LogInformation("transaction.match: tx {TransactionId}: matched fixed expense {FixedExpenseId} (score={Score}) but no transaction at all in period {PeriodId}",

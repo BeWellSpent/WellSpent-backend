@@ -399,40 +399,51 @@ public sealed class PlaidSyncEngine(
                 continue;
             }
 
+            // A bill whose occurrence already has a confirmed payment is out of the running: a second payment is not
+            // paired to it, nor queued against it, so rescore the rest (e.g. a sibling template with the same alias).
+            var candidates = fixedExpenseList;
             var (bestScore, bestFe, bestAliasHit, bestAmountOk) =
-                PlaidSyncMatching.ScoreBestMatch(tx.Name, tx.Amount, categoryId, paymentMethodId, fixedExpenseList, aliasesByFe);
+                PlaidSyncMatching.ScoreBestMatch(tx.Name, tx.Amount, categoryId, paymentMethodId, candidates, aliasesByFe);
+            Transaction? unpaid = null;
+            Transaction? alreadyPaid = null;
+            while (bestFe is not null)
+            {
+                // Scoped to this transaction's own period, not every live one (issue #41).
+                unpaid = await fixedExpenses.GetUnpaidTransactionInPeriodAsync(bestFe.Id, period.Id, inserted.Date, ct);
+                // Falls back to an already-paid transaction (issue #90): the bill may have been marked paid by hand before this import arrived.
+                alreadyPaid = unpaid is not null ? null : await fixedExpenses.GetTransactionInPeriodAsync(bestFe.Id, period.Id, inserted.Date, ct);
+                var reconciled = alreadyPaid is not null &&
+                    (await reviews.ListByMatchedTransactionIdAsync(alreadyPaid.Id, ct) ?? []).Any(r => r.Status == "confirmed");
+                if (!reconciled) break;
+
+                logger.LogInformation("plaid.sync_skipped_reconciled_bill plaid_item_id={PlaidItemId} name={Name} fixed_expense={FixedExpenseName} matched_transaction_id={MatchedTransactionId}",
+                    item.Id, tx.Name, bestFe.Name, alreadyPaid!.Id);
+                var skippedId = bestFe.Id;
+                candidates = candidates.Where(f => f.Id != skippedId).ToList();
+                (bestScore, bestFe, bestAliasHit, bestAmountOk) =
+                    PlaidSyncMatching.ScoreBestMatch(tx.Name, tx.Amount, categoryId, paymentMethodId, candidates, aliasesByFe);
+            }
+
             if (bestFe is null)
             {
                 byAccount[accountName] = byAccount.GetValueOrDefault(accountName) + 1;
                 continue;
             }
 
-            // Scoped to this transaction's own period, not every live one (issue #41).
-            var unpaid = await fixedExpenses.GetUnpaidTransactionInPeriodAsync(bestFe.Id, period.Id, inserted.Date, ct);
             var hasUnpaidTarget = unpaid is not null;
-            // Falls back to an already-paid transaction (issue #90): the bill may have been marked paid by hand before this import arrived.
-            var alreadyPaid = hasUnpaidTarget ? null : await fixedExpenses.GetTransactionInPeriodAsync(bestFe.Id, period.Id, inserted.Date, ct);
             var hasAnyTarget = hasUnpaidTarget || alreadyPaid is not null;
-
-            // An already-paid target that already has a confirmed match from a
-            // DIFFERENT transaction is not "paid by hand before this import
-            // arrived" (issue #90) — it's already fully reconciled, so a second
-            // unrelated alias/amount match here would silently sum into it via
-            // the split-payment logic instead of flagging a real duplicate.
-            var alreadyReconciled = alreadyPaid is not null &&
-                (await reviews.ListByMatchedTransactionIdAsync(alreadyPaid.Id, ct) ?? []).Any(r => r.Status == "confirmed");
 
             if (bestAliasHit && bestAmountOk && hasUnpaidTarget)
             {
                 consumed = await TryAutoConfirmAsync(item.Id, tx, period, inserted, unpaid!, bestFe, bestScore, autoUpdatePlanned, byAccount, accountName, ct);
                 if (consumed) autoConfirmed++;
             }
-            else if (bestAliasHit && bestAmountOk && alreadyPaid is not null && !alreadyReconciled)
+            else if (bestAliasHit && bestAmountOk && alreadyPaid is not null)
             {
                 consumed = await TryConfirmAlreadyPaidMatchAsync(item.Id, inserted, period, alreadyPaid, bestFe, bestScore, byAccount, accountName, ct);
                 if (consumed) autoConfirmed++;
             }
-            // A saved-alias hit that cannot auto-confirm (the amount drifted, or the target is already reconciled)
+            // A saved-alias hit that cannot auto-confirm (the amount drifted)
             // is still a likely match, so it goes in front of a person instead of being dropped.
             else if ((bestScore >= 80 || bestAliasHit) && hasAnyTarget)
             {
