@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.50.3",
+  "items": [
+    { "changeType": "changed", "summaryEn": "The minimum app version that must be installed can now be changed without releasing a new server version.", "summaryEs": "La versión mínima de la app que debe estar instalada ahora se puede cambiar sin publicar una nueva versión del servidor." }
+  ]
+}

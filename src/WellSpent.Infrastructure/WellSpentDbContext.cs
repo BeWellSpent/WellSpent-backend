@@ -18,6 +18,7 @@ public class WellSpentDbContext(DbContextOptions<WellSpentDbContext> options) : 
     public DbSet<Country> Countries => Set<Country>();
     public DbSet<CountryFeature> CountryFeatures => Set<CountryFeature>();
     public DbSet<StatusBanner> StatusBanners => Set<StatusBanner>();
+    public DbSet<AppVersionPolicy> AppVersionPolicies => Set<AppVersionPolicy>();
     public DbSet<ChangelogRelease> ChangelogReleases => Set<ChangelogRelease>();
     public DbSet<ChangelogItem> ChangelogItems => Set<ChangelogItem>();
     public DbSet<BudgetProfile> BudgetProfiles => Set<BudgetProfile>();
@@ -54,6 +55,7 @@ public class WellSpentDbContext(DbContextOptions<WellSpentDbContext> options) : 
         modelBuilder.ApplyConfiguration(new CountryEntityConfiguration());
         modelBuilder.ApplyConfiguration(new CountryFeatureEntityConfiguration());
         modelBuilder.ApplyConfiguration(new StatusBannerEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new AppVersionPolicyEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ChangelogReleaseEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ChangelogItemEntityConfiguration());
         modelBuilder.ApplyConfiguration(new BudgetProfileEntityConfiguration());
