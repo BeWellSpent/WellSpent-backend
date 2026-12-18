@@ -103,4 +103,32 @@ public class AccountBalancesTests
     [Fact]
     public void LeftAfterBills_WithoutChecking_IsNull() =>
         Assert.Null(AccountBalances.LeftAfterBills(new CashFigures(null, null, null, 500m, null, null), false, 0m, 0m));
+
+    [Theory]
+    [InlineData("900", "1400", "700", "1400")]   // the payment only cleared old debt, so every charge of this period is still owed
+    [InlineData("500", "300", "600", "200")]     // 500 cleared the old debt, the last 100 went onto this period's 300
+    [InlineData("0", "400", "0", "400")]         // no old debt: the whole balance is this period's
+    public void For_CardsOwedThisPeriod_LeavesOutDebtFromEarlierPeriods(string oldText, string chargedText, string paidText, string expectedText)
+    {
+        decimal old = decimal.Parse(oldText), charged = decimal.Parse(chargedText), paid = decimal.Parse(paidText), expected = decimal.Parse(expectedText);
+        var card = Account(AccountBalances.CreditTypeId, old + charged - paid);
+        var periods = new List<(DateOnly, DateOnly)> { (Today.AddDays(-60), Today.AddDays(-31)), (Today.AddDays(-30), Today.AddDays(5)) };
+        var rows = new Dictionary<Guid, List<Transaction>>
+        {
+            [card.Id] = [Row(card, old, Today.AddDays(-50)), Row(card, charged, Today.AddDays(-20)), Row(card, -paid, Today.AddDays(-10), TransactionFlow.Payment)],
+        };
+
+        var cash = AccountBalances.For([card], rows, periods, 1, Today);
+
+        Assert.Equal(old + charged - paid, cash.CardsOwed);
+        Assert.Equal(expected, cash.CardsOwedThisPeriod);
+    }
+
+    [Fact]
+    public void LeftAfterBills_TakesOnlyThisPeriodsCardDebt_WhenKnown()
+    {
+        var cash = new CashFigures(1277.20m, null, null, 2280.39m, null, null, CardsOwedThisPeriod: 1382.27m);
+
+        Assert.Equal(1277.20m - 500m - 1382.27m, AccountBalances.LeftAfterBills(cash, ended: false, incomeStillExpected: 0m, fixedToPay: 500m));
+    }
 }
