@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.50.2",
+  "items": [
+    { "changeType": "fixed", "summary": { "en": "\"Left after bills\" and \"Needs … transferred\" now count only what this period's own card charges still owe, not the card's whole balance, so older card debt no longer makes a person look short.", "es": "\"Queda después de las cuentas\" y \"Necesita … transferido\" ahora cuentan solo lo que los cargos de este período aún deben en la tarjeta, no todo su saldo, así la deuda anterior de la tarjeta ya no hace parecer que a una persona le falta dinero." } }
+  ]
+}
