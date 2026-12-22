@@ -13,6 +13,10 @@ public sealed class RefreshToken
     /// <summary>The window this token's class uses (1 day, or 90 for remember-me/OAuth) — carried forward on every rotation.</summary>
     public int LifetimeSeconds { get; set; }
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>When the login session began; carried unchanged through every rotation so a session can be capped at an absolute age.</summary>
+    public DateTime SessionStartedAt { get; set; } = DateTime.UtcNow;
+
     public DateTime ExpiresAt { get; set; }
     public DateTime? RevokedAt { get; set; }
     public DateTime? LastUsedAt { get; set; }

@@ -44,6 +44,9 @@ public sealed class User
 
     /// <summary>"active" | "blocked" | "disabled".</summary>
     public string Status { get; set; } = "active";
+
+    /// <summary>False for a deleted (<c>disabled</c>) or <c>blocked</c> account, whichever of is_active and status says so.</summary>
+    public bool CanSignIn() => IsActive && Status == "active";
     public DateTime? ActiveUntil { get; set; }
 
     /// <summary>"free" | "pro" | "lifetime".</summary>

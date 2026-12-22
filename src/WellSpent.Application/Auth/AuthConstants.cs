@@ -15,6 +15,9 @@ public static class AuthConstants
     /// <summary>Throttles ResendVerificationEmail so a user (or attacker) can't trigger unlimited emails to an address.</summary>
     public static readonly TimeSpan VerificationResendCooldown = TimeSpan.FromSeconds(60);
 
+    /// <summary>A login session ends this long after it began, however often its token rotates; the user signs in again.</summary>
+    public static readonly TimeSpan SessionMaxAge = TimeSpan.FromDays(180);
+
     /// <summary>How long an emailed password-reset code works.</summary>
     public static readonly TimeSpan PasswordResetCodeLifetime = TimeSpan.FromMinutes(10);
 

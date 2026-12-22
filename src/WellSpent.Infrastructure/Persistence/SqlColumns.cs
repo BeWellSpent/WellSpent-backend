@@ -11,7 +11,7 @@ internal static class SqlColumns
 
     public const string BudgetInvite = "id as Id, budget_profile_id as BudgetProfileId, email as Email, role as Role, token as Token, status as Status, invited_by as InvitedBy, budget_person_id as BudgetPersonId, expires_at as ExpiresAt, created_at as CreatedAt";
 
-    public const string RefreshToken = "id as Id, user_id as UserId, device_id as DeviceId, token_hash as TokenHash, lifetime_seconds as LifetimeSeconds, created_at as CreatedAt, expires_at as ExpiresAt, revoked_at as RevokedAt, last_used_at as LastUsedAt";
+    public const string RefreshToken = "id as Id, user_id as UserId, device_id as DeviceId, token_hash as TokenHash, lifetime_seconds as LifetimeSeconds, created_at as CreatedAt, session_started_at as SessionStartedAt, expires_at as ExpiresAt, revoked_at as RevokedAt, last_used_at as LastUsedAt";
 
     public const string Notification = "id as Id, user_id as UserId, budget_profile_id as BudgetProfileId, alert_type as AlertType, title as Title, body as Body, is_read as IsRead, created_at as CreatedAt";
 
