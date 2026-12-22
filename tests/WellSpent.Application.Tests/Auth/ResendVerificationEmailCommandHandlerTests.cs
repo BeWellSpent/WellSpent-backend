@@ -24,7 +24,7 @@ public sealed class ResendVerificationEmailCommandHandlerTests
     {
         var options = Options.Create(new AuthOptions { FrontendUrl = "http://localhost:3000" });
         var mailer = new VerificationMailer(_users, _emailSender, options, NullLogger<VerificationMailer>.Instance);
-        return new AuthService(_users, null!, null!, null!, null!, null!, NullLogger<AuthService>.Instance, null!, null!, null!, _limiter, null!, mailer);
+        return new AuthService(_users, null!, null!, null!, null!, null!, NullLogger<AuthService>.Instance, null!, null!, null!, _limiter, null!, mailer, null!);
     }
 
     [Fact]

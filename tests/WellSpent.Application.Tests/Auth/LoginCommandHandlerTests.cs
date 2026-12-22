@@ -25,7 +25,7 @@ public sealed class LoginCommandHandlerTests
         Options.Create(new AppAttestOptions { EnforcementEnabled = _attestEnforced, AppId = "app" }), NullLogger<AppAttestGate>.Instance);
 
     private AuthService CreateHandler() =>
-        new(_users, null!, null!, _jwt, _refreshTokens, null!, NullLogger<AuthService>.Instance, null!, _passwordHasher, Gate(), _limiter, null!, null!);
+        new(_users, null!, null!, _jwt, _refreshTokens, null!, NullLogger<AuthService>.Instance, null!, _passwordHasher, Gate(), _limiter, null!, null!, null!);
 
     private static User ActiveUser(string? hashedPassword = "hashed") => new()
     {

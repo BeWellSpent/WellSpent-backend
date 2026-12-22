@@ -15,6 +15,13 @@ public static class AuthConstants
     /// <summary>Throttles ResendVerificationEmail so a user (or attacker) can't trigger unlimited emails to an address.</summary>
     public static readonly TimeSpan VerificationResendCooldown = TimeSpan.FromSeconds(60);
 
+    /// <summary>How long an emailed password-reset code works.</summary>
+    public static readonly TimeSpan PasswordResetCodeLifetime = TimeSpan.FromMinutes(10);
+
+    /// <summary>Wrong guesses allowed per password-reset code, and the wait before another code can be sent.</summary>
+    public const int PasswordResetMaxAttempts = 5;
+    public static readonly TimeSpan PasswordResetResendCooldown = TimeSpan.FromSeconds(60);
+
     /// <summary>oauth_account.oauth_name values — the table's UNIQUE (oauth_name, account_id) already namespaces providers.</summary>
     public const string OauthProviderGoogle = "google";
     public const string OauthProviderApple = "apple";

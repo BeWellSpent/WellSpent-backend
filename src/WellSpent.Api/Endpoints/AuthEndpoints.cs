@@ -64,6 +64,18 @@ public static class AuthEndpoints
             await authService.ResendVerificationEmail(body.Email, ClientIp(http), ct);
             return Results.Ok();
         });
+
+        group.MapPost("/forgot-password", async (ForgotPasswordRequestBody body, HttpContext http, AuthService authService, CancellationToken ct) =>
+        {
+            await authService.ForgotPassword(body.Email, ClientIp(http), ct);
+            return Results.Ok();
+        });
+
+        group.MapPost("/reset-password", async (ResetPasswordRequestBody body, HttpContext http, AuthService authService, CancellationToken ct) =>
+        {
+            await authService.ResetPassword(body.Email, body.Code, body.NewPassword, ClientIp(http), ct);
+            return Results.Ok();
+        });
     }
 
     // After UseForwardedHeaders, so behind Cloud Run this is the caller, not Google's front end.
@@ -89,6 +101,8 @@ public static class AuthEndpoints
     internal sealed record VerifyEmailRequestBody(string Token);
 
     internal sealed record ResendVerificationEmailRequestBody(string Email);
+    internal sealed record ForgotPasswordRequestBody(string Email);
+    internal sealed record ResetPasswordRequestBody(string Email, string Code, string NewPassword);
 
     internal sealed record TokenResponse(string AccessToken, string TokenType, long ExpiresIn, string RefreshToken);
 

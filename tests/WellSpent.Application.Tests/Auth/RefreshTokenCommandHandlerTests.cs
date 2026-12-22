@@ -16,7 +16,7 @@ public sealed class RefreshTokenCommandHandlerTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
 
     private AuthService CreateHandler() =>
-        new(_users, null!, null!, _jwt, _refreshTokens, null!, NullLogger<AuthService>.Instance, null!, null!, null!, null!, null!, null!);
+        new(_users, null!, null!, _jwt, _refreshTokens, null!, NullLogger<AuthService>.Instance, null!, null!, null!, null!, null!, null!, null!);
 
     private static WellSpent.Domain.Entities.RefreshToken Row(Guid userId, string deviceId, DateTime expiresAt, DateTime? revokedAt = null, int lifetimeSeconds = 86400) => new()
     {

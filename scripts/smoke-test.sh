@@ -51,6 +51,8 @@ check "refresh token" 200 "${json[@]}" -X POST "$base/rest/v1/auth/refresh-token
 has "refresh body" '"accessToken"'
 
 
+check "forgot password for an unknown address" 200 "${json[@]}" -X POST "$base/rest/v1/auth/forgot-password" -d '{"email":"nobody-'"$email"'"}'
+check "reset password with a wrong code" 400 "${json[@]}" -X POST "$base/rest/v1/auth/reset-password" -d '{"email":"'"$email"'","code":"000000","newPassword":"Sm0ke-Other-Passw0rd!"}'
 check "change email with a wrong password" 400 "${json[@]}" "${auth[@]}" -X POST "$base/rest/v1/users/me/change-email" -d '{"newEmail":"other-'"$email"'","currentPassword":"wrong"}'
 has "error body names" '"code"'
 check "delete without proof" 400 "${json[@]}" "${auth[@]}" -X POST "$base/rest/v1/users/me/delete" -d '{}'

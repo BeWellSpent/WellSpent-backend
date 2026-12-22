@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WellSpent.Application.Abstractions;
@@ -23,7 +25,8 @@ public sealed class AuthService(
     AppAttestGate appAttest,
     IAuthRateLimiter rateLimiter,
     ICaptchaVerifier captcha,
-    VerificationMailer mailer)
+    VerificationMailer mailer,
+    PasswordResetMailer resetMailer)
 {
     public async Task<SignInWithAppleResult> SignInWithApple(string identityToken, string authorizationCode, string firstName, // Apple supplies the name ONLY on the very first authorization, never again — written at creation time and never overwritten
     string lastName, string language, string rawCurrency, string deviceId, CancellationToken ct)
@@ -433,6 +436,75 @@ public sealed class AuthService(
 
         await mailer.SendAsync(user, ct);
     }
+
+    /// <summary>Emails a 6-digit reset code. Answers the same for unknown, OAuth-only and inactive accounts so it cannot be used to probe for them.</summary>
+    public async Task ForgotPassword(string rawEmail, string clientIp, CancellationToken ct)
+    {
+        var email = rawEmail.Trim().ToLowerInvariant();
+        AuthRateLimits.ApplyPasswordReset(rateLimiter, "forgot", clientIp, email);
+
+        Domain.Entities.User user;
+        try
+        {
+            user = await users.GetByEmailAsync(email, ct);
+        }
+        catch (NotFoundException)
+        {
+            return;
+        }
+
+        if (user.HashedPassword is null || !user.IsActive)
+        {
+            logger.LogInformation("auth.forgot_password.skipped user_id={UserId} has_password={HasPassword} is_active={IsActive}", user.Id, user.HashedPassword is not null, user.IsActive);
+            return;
+        }
+
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+        var now = DateTime.UtcNow;
+        var stored = await users.SetPasswordResetCodeAsync(
+            user.Id, HashResetCode(user.Id, code), now.Add(AuthConstants.PasswordResetCodeLifetime), now, now - AuthConstants.PasswordResetResendCooldown, ct);
+        if (!stored)
+        {
+            logger.LogInformation("auth.forgot_password.cooldown user_id={UserId}", user.Id);
+            throw new AppValidationException("please wait before requesting another code");
+        }
+
+        await resetMailer.SendAsync(user, code, ct);
+    }
+
+    /// <summary>Replaces the password if the emailed code is right. Every failure looks the same to the caller; success signs out all devices.</summary>
+    public async Task ResetPassword(string rawEmail, string code, string newPassword, string clientIp, CancellationToken ct)
+    {
+        var email = rawEmail.Trim().ToLowerInvariant();
+        AuthRateLimits.ApplyPasswordReset(rateLimiter, "reset", clientIp, email);
+        PasswordValidator.Validate(newPassword);
+
+        Domain.Entities.User user;
+        try
+        {
+            user = await users.GetByEmailAsync(email, ct);
+        }
+        catch (NotFoundException)
+        {
+            throw new AppValidationException("invalid or expired code");
+        }
+
+        var storedHash = await users.TakePasswordResetAttemptAsync(user.Id, DateTime.UtcNow, AuthConstants.PasswordResetMaxAttempts, ct);
+        if (storedHash is null || !CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(storedHash), Encoding.UTF8.GetBytes(HashResetCode(user.Id, code.Trim()))))
+        {
+            logger.LogWarning("auth.reset_password.rejected user_id={UserId} had_live_code={HadLiveCode}", user.Id, storedHash is not null);
+            throw new AppValidationException("invalid or expired code");
+        }
+
+        await users.CompletePasswordResetAsync(user.Id, passwordHasher.Hash(newPassword), ct);
+        await refreshTokens.RevokeAllForUserAsync(user.Id, ct);
+        logger.LogInformation("auth.reset_password.success user_id={UserId}", user.Id);
+    }
+
+    // Salted with the user id so the same code hashes differently per account.
+    private static string HashResetCode(Guid userId, string code) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{userId}:{code}")));
 
     public async Task VerifyEmail(string rawToken, CancellationToken ct)
     {

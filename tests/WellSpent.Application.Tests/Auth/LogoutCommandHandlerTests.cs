@@ -11,7 +11,7 @@ public sealed class LogoutCommandHandlerTests
 {
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
-    private AuthService CreateHandler() => new(null!, null!, null!, null!, _refreshTokens, null!, NullLogger<AuthService>.Instance, null!, null!, null!, null!, null!, null!);
+    private AuthService CreateHandler() => new(null!, null!, null!, null!, _refreshTokens, null!, NullLogger<AuthService>.Instance, null!, null!, null!, null!, null!, null!, null!);
 
     [Fact]
     public async Task KnownToken_RevokesIt()

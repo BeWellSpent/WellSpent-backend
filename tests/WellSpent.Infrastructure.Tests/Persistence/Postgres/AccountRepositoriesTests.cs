@@ -97,6 +97,53 @@ public sealed class UserRepositoryTests(PostgresFixture db)
     }
 
     [Fact]
+    public async Task PasswordReset_CodeIsStored_ThrottledAndCountedPerGuess()
+    {
+        var user = await NewUserAsync();
+        var now = DateTime.UtcNow;
+        var ct = CancellationToken.None;
+
+        Assert.True(await _repo.SetPasswordResetCodeAsync(user.Id, "h1", now.AddMinutes(10), now, now.AddSeconds(-60), ct));
+        // A second code inside the cooldown is refused and leaves the first in place.
+        Assert.False(await _repo.SetPasswordResetCodeAsync(user.Id, "h2", now.AddMinutes(10), now, now.AddSeconds(-60), ct));
+        Assert.Equal("h1", await _repo.TakePasswordResetAttemptAsync(user.Id, now, 2, ct));
+        Assert.Equal("h1", await _repo.TakePasswordResetAttemptAsync(user.Id, now, 2, ct));
+        // The third guess is over the limit, even with the right code.
+        Assert.Null(await _repo.TakePasswordResetAttemptAsync(user.Id, now, 2, ct));
+        // Past the cooldown a fresh code replaces it and resets the count.
+        Assert.True(await _repo.SetPasswordResetCodeAsync(user.Id, "h3", now.AddMinutes(10), now.AddMinutes(2), now.AddMinutes(1), ct));
+        Assert.Equal("h3", await _repo.TakePasswordResetAttemptAsync(user.Id, now, 2, ct));
+    }
+
+    [Fact]
+    public async Task PasswordReset_ExpiredOrAbsentCode_GivesNothing()
+    {
+        var user = await NewUserAsync();
+        var now = DateTime.UtcNow;
+        Assert.Null(await _repo.TakePasswordResetAttemptAsync(user.Id, now, 5, CancellationToken.None));
+
+        await _repo.SetPasswordResetCodeAsync(user.Id, "h", now.AddMinutes(-1), now.AddMinutes(-11), now.AddDays(-1), CancellationToken.None);
+        Assert.Null(await _repo.TakePasswordResetAttemptAsync(user.Id, now, 5, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PasswordReset_Complete_SetsPassword_ClearsCode_MarksVerified()
+    {
+        var user = await NewUserAsync();
+        var now = DateTime.UtcNow;
+        var ct = CancellationToken.None;
+        await _repo.SetPasswordResetCodeAsync(user.Id, "h", now.AddMinutes(10), now, now.AddSeconds(-60), ct);
+
+        await _repo.CompletePasswordResetAsync(user.Id, "new-hash", ct);
+
+        var after = await _repo.GetByIdAsync(user.Id, ct);
+        Assert.Equal("new-hash", after.HashedPassword);
+        Assert.True(after.IsVerified);
+        Assert.Null(await _repo.TakePasswordResetAttemptAsync(user.Id, now, 5, ct));
+        await Assert.ThrowsAsync<NotFoundException>(() => _repo.CompletePasswordResetAsync(Guid.NewGuid(), "x", ct));
+    }
+
+    [Fact]
     public async Task Update_PasswordAndEmail_AndVerification()
     {
         var user = await NewUserAsync();

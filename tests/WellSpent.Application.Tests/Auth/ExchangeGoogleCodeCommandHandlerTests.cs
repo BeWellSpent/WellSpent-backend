@@ -17,7 +17,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
     private AuthService CreateHandler() =>
-        new(_users, null!, null!, _jwt, _refreshTokens, null!, NullLogger<AuthService>.Instance, _google, null!, null!, null!, null!, null!);
+        new(_users, null!, null!, _jwt, _refreshTokens, null!, NullLogger<AuthService>.Instance, _google, null!, null!, null!, null!, null!, null!);
 
     private static ExchangeGoogleCodeCommand Command() => new("code", "redirect", "en", "USD", "device-1");
 
