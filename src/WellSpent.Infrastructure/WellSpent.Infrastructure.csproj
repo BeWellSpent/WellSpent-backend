@@ -4,16 +4,19 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Dapper.AOT</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageReference Include="CorePush" Version="5.0.4" />
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="Dapper.AOT" Version="1.1.0" />
     <PackageReference Include="DotNetEnv" Version="3.2.0" />
     <PackageReference Include="Going.Plaid" Version="6.68.0" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.12" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+    <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference Include="Resend" Version="0.23.0" />
     <!-- Resend still pulls 10.0.12, which has CVE-2026-114149 (ASP.NET Core DoS); pin the patched version. -->
     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="10.0.15" />

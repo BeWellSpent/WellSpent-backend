@@ -1,61 +1,52 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
+using Npgsql;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 
 namespace WellSpent.Infrastructure.Persistence;
 
-public sealed class RefreshTokenRepository(WellSpentDbContext db) : IRefreshTokenRepository
+public sealed class RefreshTokenRepository(NpgsqlDataSource dataSource) : IRefreshTokenRepository
 {
+    // A new token for a (user, device) pair replaces the active one, atomically with the insert.
+    private const string IssueSql =
+        "with revoke as (update refresh_token set revoked_at = @now where user_id = @userId and device_id = @deviceId and revoked_at is null) " +
+        "insert into refresh_token (user_id, device_id, token_hash, lifetime_seconds, created_at, expires_at) " +
+        "values (@userId, @deviceId, @tokenHash, @lifetimeSeconds, @now, @expiresAt) returning " + SqlColumns.RefreshToken;
+    private const string ByHashSql = "select " + SqlColumns.RefreshToken + " from refresh_token where token_hash = @tokenHash";
+    private const string RevokeSql = "update refresh_token set revoked_at = @now where id = @id and revoked_at is null";
+    private const string RevokeDeviceSql = "update refresh_token set revoked_at = @now where user_id = @userId and device_id = @deviceId and revoked_at is null";
+    private const string RevokeUserSql = "update refresh_token set revoked_at = @now where user_id = @userId and revoked_at is null";
+
     public async Task<RefreshToken> IssueAsync(Guid userId, string deviceId, string tokenHash, int lifetimeSeconds, DateTime expiresAt, CancellationToken ct)
     {
-        await RevokeAllForDeviceAsync(userId, deviceId, ct);
-
-        var token = new RefreshToken
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<RefreshToken>(IssueSql, new
         {
-            UserId = userId,
-            DeviceId = deviceId,
-            TokenHash = tokenHash,
-            LifetimeSeconds = lifetimeSeconds,
-            CreatedAt = DateTime.UtcNow,
-            ExpiresAt = expiresAt,
-        };
-        db.RefreshTokens.Add(token);
-        await db.SaveChangesAsync(ct);
-        return token;
+            now = DateTime.UtcNow, userId, deviceId, tokenHash, lifetimeSeconds, expiresAt,
+        });
     }
 
-    public async Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken ct) =>
-        await db.RefreshTokens.FirstOrDefaultAsync(r => r.TokenHash == tokenHash, ct);
+    public async Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<RefreshToken>(ByHashSql, new { tokenHash });
+    }
 
     public async Task RevokeAsync(Guid id, CancellationToken ct)
     {
-        var token = await db.RefreshTokens.FirstOrDefaultAsync(r => r.Id == id, ct);
-        if (token is null || token.RevokedAt is not null)
-        {
-            return;
-        }
-        token.RevokedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(RevokeSql, new { id, now = DateTime.UtcNow });
     }
 
-    public Task RevokeAllForDeviceAsync(Guid userId, string deviceId, CancellationToken ct) =>
-        RevokeAllAsync(db.RefreshTokens.Where(r => r.UserId == userId && r.DeviceId == deviceId && r.RevokedAt == null), ct);
-
-    public Task RevokeAllForUserAsync(Guid userId, CancellationToken ct) =>
-        RevokeAllAsync(db.RefreshTokens.Where(r => r.UserId == userId && r.RevokedAt == null), ct);
-
-    private async Task RevokeAllAsync(IQueryable<RefreshToken> query, CancellationToken ct)
+    public async Task RevokeAllForDeviceAsync(Guid userId, string deviceId, CancellationToken ct)
     {
-        var active = await query.ToListAsync(ct);
-        if (active.Count == 0)
-        {
-            return;
-        }
-        var now = DateTime.UtcNow;
-        foreach (var token in active)
-        {
-            token.RevokedAt = now;
-        }
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(RevokeDeviceSql, new { userId, deviceId, now = DateTime.UtcNow });
+    }
+
+    public async Task RevokeAllForUserAsync(Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(RevokeUserSql, new { userId, now = DateTime.UtcNow });
     }
 }

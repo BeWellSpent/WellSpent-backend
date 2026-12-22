@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WellSpent.Api.Json;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Api.Errors;
@@ -40,7 +41,7 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
 
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new ErrorBody(code, ex.Message)));
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new ErrorBody(code, ex.Message), ApiJsonContext.Default.ErrorBody));
         }
     }
 
@@ -53,7 +54,6 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
         NotFoundException => (StatusCodes.Status404NotFound, "not_found"),
         ForbiddenException => (StatusCodes.Status403Forbidden, "forbidden"),
         DuplicateException => (StatusCodes.Status409Conflict, "already_exists"),
-        ConflictException => (StatusCodes.Status409Conflict, "conflict"),
         AppValidationException => (StatusCodes.Status400BadRequest, "invalid_argument"),
         TooManyRequestsException => (StatusCodes.Status429TooManyRequests, "resource_exhausted"),
         _ => (StatusCodes.Status500InternalServerError, "internal"),

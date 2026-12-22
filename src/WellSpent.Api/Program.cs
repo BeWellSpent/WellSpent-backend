@@ -1,4 +1,5 @@
 using System.Text;
+using Npgsql;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -7,6 +8,7 @@ using Serilog;
 using Serilog.Events;
 using WellSpent.Api.Endpoints;
 using WellSpent.Api.Errors;
+using WellSpent.Api.Json;
 using WellSpent.Application;
 using WellSpent.Application.AppAttest;
 using WellSpent.Application.Configuration;
@@ -22,20 +24,22 @@ var config = AppConfig.Load();
 var configMs = phase.ElapsedMilliseconds;
 
 Log.Logger = new LoggerConfiguration()
-    // EF Core logs every executed SQL command (with parameters) at
-    // Information by default - useful in dev, too noisy/sensitive for prod.
-    .MinimumLevel.Override("Microsoft.EntityFrameworkCore", config.Env == "prod" ? LogEventLevel.Warning : LogEventLevel.Information)
     .Enrich.WithProperty("application", config.ApplicationName)
     .WriteTo.Console()
     .CreateLogger();
 
 try
 {
+    // First thing in the try: a suspended database wakes while the host boots rather than on the first request.
+    var dataSource = DatabaseWarmUp.CreateDataSource(config.DatabaseUrl, config.ApplicationName);
+    _ = DatabaseWarmUp.StartAsync(dataSource, new Serilog.Extensions.Logging.SerilogLoggerFactory(Log.Logger).CreateLogger("DatabaseWarmUp"));
+
     var builder = WebApplication.CreateBuilder(args);
     builder.Host.UseSerilog();
 
     phase.Restart();
-    builder.Services.AddInfrastructure(config);
+    builder.Services.AddInfrastructure(config, dataSource: dataSource);
+    builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonContext.Default));
     builder.Services.AddApplication();
     var servicesMs = phase.ElapsedMilliseconds;
 
@@ -94,7 +98,7 @@ try
             Log.Warning("http.rate_limited ip={Ip} path={Path}", ctx.HttpContext.Connection.RemoteIpAddress, ctx.HttpContext.Request.Path);
             ctx.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             ctx.HttpContext.Response.Headers.RetryAfter = "1";
-            await ctx.HttpContext.Response.WriteAsJsonAsync(new ErrorBody("resource_exhausted", "too many requests"), ct);
+            await ctx.HttpContext.Response.WriteAsJsonAsync(new ErrorBody("resource_exhausted", "too many requests"), ApiJsonContext.Default.ErrorBody, contentType: null, ct);
         };
     });
 
@@ -164,13 +168,22 @@ try
     // Liveness only — no dependencies. Cloud Run's own health probe target.
     app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-    // Proves the Npgsql pool + EF Core wiring actually reach the real schema.
-    app.MapGet("/health/db", async (WellSpentDbContext db) =>
+    // Proves the Npgsql pool actually reaches the real schema.
+    app.MapGet("/health/db", async (NpgsqlDataSource dataSource, ILogger<Program> logger) =>
     {
-        var canConnect = await db.Database.CanConnectAsync();
-        return canConnect
-            ? Results.Ok(new { status = "ok" })
-            : Results.Problem("Database unreachable", statusCode: StatusCodes.Status503ServiceUnavailable);
+        try
+        {
+            await using var conn = await dataSource.OpenConnectionAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "select 1";
+            await cmd.ExecuteScalarAsync();
+            return Results.Ok(new { status = "ok" });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "health.db_unreachable");
+            return Results.Problem("Database unreachable", statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
     });
 
     app.MapAuthEndpoints();

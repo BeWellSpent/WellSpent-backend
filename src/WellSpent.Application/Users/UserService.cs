@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WellSpent.Application.Abstractions;
+using WellSpent.Application.AppAttest;
 using WellSpent.Application.Auth;
 using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
@@ -17,19 +18,27 @@ public sealed class UserService(
     IPasswordHasher passwordHasher,
     IAppleAuthClient apple,
     ICryptoService crypto,
-    IOptions<AuthOptions> options)
+    IOptions<AuthOptions> options,
+    IGoogleOAuthClient google,
+    IAuthRateLimiter rateLimiter)
 {
+    // Sensitive actions re-check the caller per user: a stolen access token must not be able to guess a password.
+    private const int ProofAttemptsPerWindow = 5;
+    private static readonly TimeSpan ProofWindow = TimeSpan.FromMinutes(15);
+
     /// <summary>
     /// Replaces the account's address and re-opens verification for the new one.
-    /// Deliberately does not ask for the current password, unlike
-    /// ChangePasswordCommand: the JWT already proves the session, and the new
-    /// address grants nothing until its own verification link is redeemed.
+    /// Needs the current password: the unverified new address would otherwise let
+    /// a stolen access token hand the account to whoever signs in with it via OAuth (#153).
     /// </summary>
-    public async Task<UserDto> ChangeEmail(Guid userId, string newEmail, CancellationToken ct)
+    public async Task<UserDto> ChangeEmail(Guid userId, string newEmail, string currentPassword, CancellationToken ct)
     {
         var email = EmailValidator.NormalizeAndValidate(newEmail);
 
         var current = await users.GetByIdAsync(userId, ct);
+        // Before the duplicate checks below, so a wrong password never reveals which addresses are taken.
+        await VerifyOwnershipAsync(current, new OwnershipProof(currentPassword, null, null), "change_email", ct);
+
         if (current.Email == email)
         {
             // Silently succeeding here would be worse than it looks: the
@@ -69,7 +78,7 @@ public sealed class UserService(
         await refreshTokens.RevokeAllForUserAsync(userId, ct);
         logger.LogInformation("user.change_email.refresh_tokens_revoked user_id={UserId}", userId);
 
-        return updated.ToDto();
+        return await ToDtoAsync(updated, ct);
     }
 
     public async Task ChangePassword(Guid userId, string currentPassword, string newPassword, CancellationToken ct)
@@ -92,8 +101,11 @@ public sealed class UserService(
         logger.LogInformation("user.change_password.refresh_tokens_revoked user_id={UserId}", userId);
     }
 
-    public async Task DeleteMe(Guid userId, CancellationToken ct)
+    public async Task DeleteMe(Guid userId, OwnershipProof proof, CancellationToken ct)
     {
+        var user = await users.GetByIdAsync(userId, ct);
+        await VerifyOwnershipAsync(user, proof, "delete", ct);
+
         await RevokeAppleTokensAsync(userId, ct);
         await users.SoftDeleteAsync(userId, ct);
 
@@ -105,7 +117,7 @@ public sealed class UserService(
     public async Task<UserDto> GetMe(Guid userId, CancellationToken ct)
     {
         var user = await users.GetByIdAsync(userId, ct);
-        return user.ToDto();
+        return await ToDtoAsync(user, ct);
     }
 
     /// <summary>
@@ -129,10 +141,83 @@ public sealed class UserService(
             currency: currency,
             ct);
 
-        return updated.ToDto();
+        return await ToDtoAsync(updated, ct);
     }
 
-    
+    // The linked providers are only needed by an account with no password (to pick how it confirms a deletion), so password accounts skip the query.
+    private async Task<UserDto> ToDtoAsync(Domain.Entities.User user, CancellationToken ct)
+    {
+        if (user.HashedPassword is not null)
+        {
+            return user.ToDto();
+        }
+        var accounts = await users.ListOAuthAccountsByUserAsync(user.Id, ct) ?? [];
+        return user.ToDto(accounts.Select(a => a.OauthName).Distinct().Order().ToArray());
+    }
+
+    // Proves the caller is the account's owner, not only the holder of an access token: the password,
+    // or a fresh sign-in with the Apple/Google identity already linked to this account.
+    private async Task VerifyOwnershipAsync(Domain.Entities.User user, OwnershipProof proof, string action, CancellationToken ct)
+    {
+        rateLimiter.Hit($"ownership:{action}", user.Id.ToString(), ProofAttemptsPerWindow, ProofWindow);
+
+        string method;
+        bool ok;
+        if (!string.IsNullOrEmpty(proof.CurrentPassword))
+        {
+            method = "password";
+            if (user.HashedPassword is null)
+            {
+                logger.LogWarning("user.ownership.rejected user_id={UserId} action={Action} method={Method} reason=no_password", user.Id, action, method);
+                throw new AppValidationException("account uses OAuth login only");
+            }
+            ok = passwordHasher.Verify(proof.CurrentPassword, user.HashedPassword);
+        }
+        else if (!string.IsNullOrEmpty(proof.AppleIdentityToken))
+        {
+            method = AuthConstants.OauthProviderApple;
+            string sub;
+            try
+            {
+                sub = (await apple.VerifyIdentityTokenAsync(proof.AppleIdentityToken, ct)).Sub;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "user.ownership.apple_verify_failed user_id={UserId} action={Action}", user.Id, action);
+                throw new AppValidationException("invalid Apple identity token");
+            }
+            ok = await IsLinkedAsync(user.Id, method, sub, ct);
+        }
+        else if (!string.IsNullOrEmpty(proof.GoogleCode))
+        {
+            method = AuthConstants.OauthProviderGoogle;
+            string sub;
+            try
+            {
+                sub = (await google.ExchangeCodeAsync(proof.GoogleCode, ct)).Sub;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "user.ownership.google_exchange_failed user_id={UserId} action={Action}", user.Id, action);
+                throw new AppValidationException("invalid Google sign-in");
+            }
+            ok = await IsLinkedAsync(user.Id, method, sub, ct);
+        }
+        else
+        {
+            throw new AppValidationException("proof of ownership is required");
+        }
+
+        if (!ok)
+        {
+            logger.LogWarning("user.ownership.rejected user_id={UserId} action={Action} method={Method} reason=mismatch", user.Id, action, method);
+            throw new AppValidationException(method == "password" ? "current password is incorrect" : "this sign-in does not belong to your account");
+        }
+        logger.LogInformation("user.ownership.verified user_id={UserId} action={Action} method={Method}", user.Id, action, method);
+    }
+
+    private async Task<bool> IsLinkedAsync(Guid userId, string provider, string sub, CancellationToken ct) =>
+        (await users.ListOAuthAccountsByUserAsync(userId, ct)).Any(a => a.OauthName == provider && a.AccountId == sub);
 
     // Tells Apple to invalidate the user's credentials for this app, which
     // App Store Review 5.1.1(v) requires of any app offering Sign in with

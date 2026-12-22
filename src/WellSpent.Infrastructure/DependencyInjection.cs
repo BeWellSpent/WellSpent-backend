@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Resend;
 using WellSpent.Application.Abstractions;
 using WellSpent.Domain.Abstractions;
@@ -17,11 +18,12 @@ public static class DependencyInjection
     /// default — standalone jobs (e.g. plaid-sync) send their own distinct
     /// Postgres application_name, matching Go's db.NewPool call sites, so a
     /// connection is identifiable in pg_stat_activity by which process opened it.
+    /// dataSource lets the API share the one it warmed up at the top of Main.
     /// </summary>
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services, AppConfig config, string? applicationName = null)
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, AppConfig config, string? applicationName = null, NpgsqlDataSource? dataSource = null)
     {
         services.AddSingleton(config);
-        services.AddWellSpentDbContext(config.DatabaseUrl, applicationName ?? config.ApplicationName);
+        services.AddWellSpentDataSource(config.DatabaseUrl, applicationName ?? config.ApplicationName, dataSource);
 
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ICountryRepository, CountryRepository>();

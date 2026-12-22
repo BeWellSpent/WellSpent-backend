@@ -29,24 +29,26 @@ public static class UserEndpoints
 
         group.MapPost("/me/change-email", async (ChangeEmailRequestBody body, HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            var user = await userService.ChangeEmail(CurrentUser.GetId(ctx), body.NewEmail, ct);
+            var user = await userService.ChangeEmail(CurrentUser.GetId(ctx), body.NewEmail, body.CurrentPassword, ct);
             return Results.Ok(new UserResponse(user));
         });
 
-        group.MapDelete("/me", async (HttpContext ctx, UserService userService, CancellationToken ct) =>
+        group.MapPost("/me/delete", async (DeleteAccountRequestBody body, HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            await userService.DeleteMe(CurrentUser.GetId(ctx), ct);
+            await userService.DeleteMe(CurrentUser.GetId(ctx), new OwnershipProof(body.CurrentPassword, body.AppleIdentityToken, body.GoogleCode), ct);
             return Results.Ok();
         });
     }
 
-    private sealed record UpdateMeRequestBody(
+    internal sealed record UpdateMeRequestBody(
         string FirstName, string LastName, string CountryCode, string StateCode,
         int FilingStatus, int TaxPaymentFrequency, string Language, string Currency);
 
-    private sealed record ChangePasswordRequestBody(string CurrentPassword, string NewPassword);
+    internal sealed record ChangePasswordRequestBody(string CurrentPassword, string NewPassword);
 
-    private sealed record ChangeEmailRequestBody(string NewEmail);
+    internal sealed record ChangeEmailRequestBody(string NewEmail, string CurrentPassword);
 
-    private sealed record UserResponse(UserDto User);
+    internal sealed record DeleteAccountRequestBody(string? CurrentPassword, string? AppleIdentityToken, string? GoogleCode);
+
+    internal sealed record UserResponse(UserDto User);
 }

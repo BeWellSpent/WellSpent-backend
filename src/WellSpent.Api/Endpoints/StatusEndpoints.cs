@@ -1,5 +1,6 @@
 using WellSpent.Api.Auth;
 using WellSpent.Application.Status;
+using WellSpent.Api.Json;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -15,7 +16,7 @@ public static class StatusEndpoints
         group.MapGet("/banner", async (StatusBannerService statusBannerService, CancellationToken ct) =>
         {
             var banner = await statusBannerService.GetActiveStatusBanner(ct);
-            return Results.Ok(new { banner });
+            return Results.Ok(new BannerResponse(banner));
         });
 
         // The three below are superuser-only — enforced in the handler, not
@@ -26,22 +27,22 @@ public static class StatusEndpoints
         operatorGroup.MapPost("", async (CreateStatusBannerRequestBody body, HttpContext ctx, StatusBannerService statusBannerService, CancellationToken ct) =>
         {
             var banner = await statusBannerService.CreateStatusBanner(CurrentUser.GetId(ctx), body.Severity, body.Message, body.StartsAt, body.EndsAt, ct);
-            return Results.Ok(new { banner });
+            return Results.Ok(new BannerResponse(banner));
         });
 
         operatorGroup.MapGet("", async (int? limit, HttpContext ctx, StatusBannerService statusBannerService, CancellationToken ct) =>
         {
             var banners = await statusBannerService.ListStatusBanners(CurrentUser.GetId(ctx), limit ?? 0, ct);
-            return Results.Ok(new { banners });
+            return Results.Ok(new BannersResponse(banners));
         });
 
         operatorGroup.MapPost("/{id:guid}/expire", async (Guid id, HttpContext ctx, StatusBannerService statusBannerService, CancellationToken ct) =>
         {
             var banner = await statusBannerService.ExpireStatusBanner(CurrentUser.GetId(ctx), id, ct);
-            return Results.Ok(new { banner });
+            return Results.Ok(new BannerResponse(banner));
         });
     }
 
-    private sealed record CreateStatusBannerRequestBody(
+    internal sealed record CreateStatusBannerRequestBody(
         string Severity, Dictionary<string, string> Message, DateTime? StartsAt, DateTime EndsAt);
 }

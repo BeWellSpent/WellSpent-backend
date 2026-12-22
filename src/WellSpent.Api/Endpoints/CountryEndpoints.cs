@@ -1,4 +1,5 @@
 using WellSpent.Application.Countries;
+using WellSpent.Api.Json;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -11,7 +12,7 @@ public static class CountryEndpoints
         app.MapGet("/rest/v1/countries", async (CountryService countryService, CancellationToken ct) =>
         {
             var countries = await countryService.ListCountries(ct);
-            return Results.Ok(new { countries });
+            return Results.Ok(new CountriesResponse(countries));
         }).WithTags("reference");
     }
 }

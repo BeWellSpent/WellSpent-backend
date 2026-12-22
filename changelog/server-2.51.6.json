@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.51.6",
+  "items": [
+    { "changeType": "fixed", "summaryEn": "Error responses now use the field names the API contract documents, so the app can read why a request failed instead of falling back to a generic message.", "summaryEs": "Las respuestas de error ahora usan los nombres de campo que documenta el contrato de la API, así la app puede leer por qué falló una solicitud en lugar de mostrar un mensaje genérico." }
+  ]
+}

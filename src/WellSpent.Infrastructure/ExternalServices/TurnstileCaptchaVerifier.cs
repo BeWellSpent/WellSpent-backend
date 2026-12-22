@@ -33,10 +33,10 @@ public sealed class TurnstileCaptchaVerifier(HttpClient http, AppConfig config) 
 
         var response = await http.PostAsync(VerifyEndpoint, new FormUrlEncodedContent(form), ct);
         response.EnsureSuccessStatusCode();
-        var result = await response.Content.ReadFromJsonAsync<TurnstileResponse>(cancellationToken: ct)
+        var result = await response.Content.ReadFromJsonAsync(ExternalJsonContext.Default.TurnstileResponse, ct)
             ?? throw new InvalidOperationException("captcha: empty verify response");
         return result.Success;
     }
 
-    private sealed record TurnstileResponse(bool Success);
+    internal sealed record TurnstileResponse(bool Success);
 }

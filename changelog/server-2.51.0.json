@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.51.0",
+  "items": [
+    { "changeType": "changed", "summaryEn": "Adding or editing a savings amount now only sets what you plan to save each period. It no longer creates a transaction, so you can save in as many batches as you like and only what you really transfer counts as saved.", "summaryEs": "Agregar o editar un monto de ahorro ahora solo define lo que planeas ahorrar en cada período. Ya no crea una transacción, así puedes ahorrar en los lotes que quieras y solo cuenta como ahorrado lo que realmente transfieres." }
+  ]
+}

@@ -1,5 +1,6 @@
 using WellSpent.Api.Auth;
 using WellSpent.Application.Invites;
+using WellSpent.Api.Json;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -12,13 +13,13 @@ public static class InviteEndpoints
         group.MapPost("", async (SendInviteRequestBody body, HttpContext ctx, InviteService inviteService, CancellationToken ct) =>
         {
             var invite = await inviteService.SendBudgetInvite(CurrentUser.GetId(ctx), body.BudgetProfileId, body.Email, body.Role, body.BudgetPersonId, ct);
-            return Results.Ok(new { invite });
+            return Results.Ok(new InviteResponse(invite));
         }).RequireAuthorization();
 
         group.MapGet("", async (Guid budgetProfileId, HttpContext ctx, InviteService inviteService, CancellationToken ct) =>
         {
             var invites = await inviteService.ListBudgetInvites(CurrentUser.GetId(ctx), budgetProfileId, ct);
-            return Results.Ok(new { invites });
+            return Results.Ok(new InvitesResponse(invites));
         }).RequireAuthorization();
 
         group.MapPost("/{id:guid}/cancel", async (Guid id, HttpContext ctx, InviteService inviteService, CancellationToken ct) =>
@@ -38,15 +39,15 @@ public static class InviteEndpoints
         tokenGroup.MapGet("/{token:guid}", async (Guid token, InviteService inviteService, CancellationToken ct) =>
         {
             var invite = await inviteService.GetBudgetInvite(token, ct);
-            return Results.Ok(new { invite });
+            return Results.Ok(new InviteResponse(invite));
         });
 
         tokenGroup.MapPost("/{token:guid}/accept", async (Guid token, HttpContext ctx, InviteService inviteService, CancellationToken ct) =>
         {
             var budgetProfileId = await inviteService.AcceptBudgetInvite(CurrentUser.GetId(ctx), token, ct);
-            return Results.Ok(new { budgetProfileId });
+            return Results.Ok(new BudgetProfileIdResponse(budgetProfileId));
         }).RequireAuthorization();
     }
 
-    private sealed record SendInviteRequestBody(Guid BudgetProfileId, string Email, string Role, int? BudgetPersonId);
+    internal sealed record SendInviteRequestBody(Guid BudgetProfileId, string Email, string Role, int? BudgetPersonId);
 }
