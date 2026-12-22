@@ -40,13 +40,13 @@ public static class UserEndpoints
         });
     }
 
-    private sealed record UpdateMeRequestBody(
+    internal sealed record UpdateMeRequestBody(
         string FirstName, string LastName, string CountryCode, string StateCode,
         int FilingStatus, int TaxPaymentFrequency, string Language, string Currency);
 
-    private sealed record ChangePasswordRequestBody(string CurrentPassword, string NewPassword);
+    internal sealed record ChangePasswordRequestBody(string CurrentPassword, string NewPassword);
 
-    private sealed record ChangeEmailRequestBody(string NewEmail);
+    internal sealed record ChangeEmailRequestBody(string NewEmail);
 
-    private sealed record UserResponse(UserDto User);
+    internal sealed record UserResponse(UserDto User);
 }

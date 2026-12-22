@@ -1,6 +1,7 @@
 using WellSpent.Application.Common;
 using WellSpent.Api.Auth;
 using WellSpent.Application.PaymentMethods;
+using WellSpent.Api.Json;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -18,19 +19,19 @@ public static class PaymentMethodEndpoints
         group.MapPost("", async (CreatePaymentMethodRequestBody body, HttpContext ctx, PaymentMethodService paymentMethodService, CancellationToken ct) =>
         {
             var method = await paymentMethodService.CreatePaymentMethod(CurrentUser.GetId(ctx), body.Name, body.Type, body.BudgetPersonId, body.Color, body.OpeningBalance?.ToDecimal(), body.OpeningBalanceDate, ct);
-            return Results.Ok(new { method });
+            return Results.Ok(new MethodResponse(method));
         });
 
         group.MapPut("/{id:guid}", async (Guid id, UpdatePaymentMethodRequestBody body, HttpContext ctx, PaymentMethodService paymentMethodService, CancellationToken ct) =>
         {
             var method = await paymentMethodService.UpdatePaymentMethod(CurrentUser.GetId(ctx), id, body.Name, body.Color, body.Alias ?? "", ct);
-            return Results.Ok(new { method });
+            return Results.Ok(new MethodResponse(method));
         });
 
         group.MapPut("/{id:guid}/opening-balance", async (Guid id, SetOpeningBalanceRequestBody body, HttpContext ctx, PaymentMethodService paymentMethodService, CancellationToken ct) =>
         {
             var method = await paymentMethodService.SetPaymentMethodOpeningBalance(CurrentUser.GetId(ctx), id, body.OpeningBalance.ToDecimal(), body.OpeningBalanceDate, ct);
-            return Results.Ok(new { method });
+            return Results.Ok(new MethodResponse(method));
         });
 
         group.MapDelete("/{id:guid}", async (Guid id, Guid replacementId, Guid budgetProfileId, HttpContext ctx, PaymentMethodService paymentMethodService, CancellationToken ct) =>
@@ -40,7 +41,7 @@ public static class PaymentMethodEndpoints
         });
     }
 
-    private sealed record CreatePaymentMethodRequestBody(string Name, string Type, int BudgetPersonId, string Color, Money? OpeningBalance = null, DateOnly? OpeningBalanceDate = null);
-    private sealed record SetOpeningBalanceRequestBody(Money OpeningBalance, DateOnly OpeningBalanceDate);
-    private sealed record UpdatePaymentMethodRequestBody(string Name, string Color, string? Alias);
+    internal sealed record CreatePaymentMethodRequestBody(string Name, string Type, int BudgetPersonId, string Color, Money? OpeningBalance = null, DateOnly? OpeningBalanceDate = null);
+    internal sealed record SetOpeningBalanceRequestBody(Money OpeningBalance, DateOnly OpeningBalanceDate);
+    internal sealed record UpdatePaymentMethodRequestBody(string Name, string Color, string? Alias);
 }

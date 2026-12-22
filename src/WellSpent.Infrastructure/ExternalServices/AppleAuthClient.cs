@@ -92,7 +92,7 @@ public sealed class AppleAuthClient(HttpClient http, AppConfig config) : IAppleA
             ["grant_type"] = "authorization_code",
         }, ct);
 
-        var payload = System.Text.Json.JsonSerializer.Deserialize<AppleTokenResponse>(body)
+        var payload = System.Text.Json.JsonSerializer.Deserialize(body, ExternalJsonContext.Default.AppleTokenResponse)
             ?? throw new InvalidOperationException("apple: decode token response");
         if (string.IsNullOrEmpty(payload.RefreshToken))
         {
@@ -183,7 +183,7 @@ public sealed class AppleAuthClient(HttpClient http, AppConfig config) : IAppleA
     {
         var response = await http.GetAsync(JwksUrl, ct);
         response.EnsureSuccessStatusCode();
-        var payload = await response.Content.ReadFromJsonAsync<JwksResponse>(cancellationToken: ct)
+        var payload = await response.Content.ReadFromJsonAsync(ExternalJsonContext.Default.JwksResponse, ct)
             ?? throw new InvalidOperationException("apple: decode jwks");
 
         var parsed = new Dictionary<string, RsaSecurityKey>();
@@ -236,9 +236,9 @@ public sealed class AppleAuthClient(HttpClient http, AppConfig config) : IAppleA
         return body;
     }
 
-    private sealed record AppleTokenResponse([property: JsonPropertyName("refresh_token")] string RefreshToken);
+    internal sealed record AppleTokenResponse([property: JsonPropertyName("refresh_token")] string RefreshToken);
 
-    private sealed record JwksResponse(List<AppleJwk> Keys);
+    internal sealed record JwksResponse(List<AppleJwk> Keys);
 
-    private sealed record AppleJwk(string Kty, string Kid, string N, string E);
+    internal sealed record AppleJwk(string Kty, string Kid, string N, string E);
 }

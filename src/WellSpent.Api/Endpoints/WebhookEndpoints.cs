@@ -23,7 +23,7 @@ public static class WebhookEndpoints
         group.MapPost("/plaid", HandlePlaidWebhookAsync);
     }
 
-    private static async Task<IResult> HandlePlaidWebhookAsync(
+    internal static async Task<IResult> HandlePlaidWebhookAsync(
         HttpContext ctx, IPlaidWebhookVerifier verifier, PlaidService plaidService, ILogger<WebhookLogCategory> logger, CancellationToken ct)
     {
         var rawBody = await ReadBodyCappedAsync(ctx.Request.Body, MaxBodyBytes, ct);
@@ -39,12 +39,7 @@ public static class WebhookEndpoints
             throw new UnauthorizedException("plaid webhook signature verification failed");
         }
 
-        // WebhookBase's WebhookType/WebhookCode/Environment are all enums with no
-        // [JsonConverter] of their own, and Plaid sends them as lowercase strings
-        // ("production", not "Production") — without JsonStringEnumConverter here,
-        // every delivery 500s before WebhookBaseConverter can even pick a subtype.
-        var options = new JsonSerializerOptions { Converters = { new JsonStringEnumConverter(), new WebhookBaseConverter() } };
-        var payload = JsonSerializer.Deserialize<WebhookBase>(rawBody, options);
+        var payload = ParsePlaidWebhook(rawBody);
         if (payload is null)
         {
             logger.LogWarning("plaid.webhook.empty_payload");
@@ -54,6 +49,16 @@ public static class WebhookEndpoints
         // Always 200 regardless of what the command did internally — only a transport-level failure (bad signature, above) should make Plaid retry.
         await plaidService.HandlePlaidWebhook(payload, ct);
         return Results.Ok();
+    }
+
+    /// <summary>
+    /// WebhookBase's WebhookType/WebhookCode/Environment are enums with no [JsonConverter] of their own, and Plaid sends them as lowercase strings
+    /// ("production", not "Production"), so every delivery needs JsonStringEnumConverter before WebhookBaseConverter can pick a subtype.
+    /// </summary>
+    internal static WebhookBase? ParsePlaidWebhook(byte[] rawBody)
+    {
+        var options = new JsonSerializerOptions { Converters = { new JsonStringEnumConverter(), new WebhookBaseConverter() } };
+        return JsonSerializer.Deserialize<WebhookBase>(rawBody, options);
     }
 
     private static async Task<byte[]?> ReadBodyCappedAsync(Stream body, int maxBytes, CancellationToken ct)
@@ -74,5 +79,5 @@ public static class WebhookEndpoints
     }
 
     // Marker type for a logger category — WebhookEndpoints itself is static and can't be used as a generic type argument.
-    private sealed class WebhookLogCategory;
+    internal sealed class WebhookLogCategory;
 }

@@ -1,5 +1,6 @@
 using WellSpent.Application.AppAttest;
 using WellSpent.Application.Auth;
+using WellSpent.Api.Json;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -37,7 +38,7 @@ public static class AuthEndpoints
         group.MapGet("/google/url", async (string state, AuthService authService, CancellationToken ct) =>
         {
             var url = await authService.GetGoogleAuthUrl(state, ct);
-            return Results.Ok(new { url });
+            return Results.Ok(new UrlResponse(url));
         });
 
         group.MapPost("/google/exchange", async (GoogleExchangeRequestBody body, AuthService authService, CancellationToken ct) =>
@@ -55,7 +56,7 @@ public static class AuthEndpoints
         group.MapPost("/verify-email", async (VerifyEmailRequestBody body, AuthService authService, CancellationToken ct) =>
         {
             await authService.VerifyEmail(body.Token, ct);
-            return Results.Ok(new { success = true });
+            return Results.Ok(new SuccessResponse(true));
         });
 
         group.MapPost("/resend-verification-email", async (ResendVerificationEmailRequestBody body, HttpContext http, AuthService authService, CancellationToken ct) =>
@@ -68,30 +69,30 @@ public static class AuthEndpoints
     // After UseForwardedHeaders, so behind Cloud Run this is the caller, not Google's front end.
     private static string ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
-    private sealed record RegisterRequestBody(
+    internal sealed record RegisterRequestBody(
         string Email, string Password, string FirstName, string LastName,
         string CountryCode, string StateCode, string Language, string Currency, string CaptchaToken, string DeviceId,
         AppAttestProof? AppAttest, string? AppAttestUnavailable);
 
-    private sealed record LoginRequestBody(
+    internal sealed record LoginRequestBody(
         string Email, string Password, bool RememberMe, string DeviceId, AppAttestProof? AppAttest, string? AppAttestUnavailable);
 
-    private sealed record LogoutRequestBody(string RefreshToken);
+    internal sealed record LogoutRequestBody(string RefreshToken);
 
-    private sealed record RefreshTokenRequestBody(string RefreshToken, string DeviceId);
+    internal sealed record RefreshTokenRequestBody(string RefreshToken, string DeviceId);
 
-    private sealed record GoogleExchangeRequestBody(string Code, string RedirectUri, string Language, string Currency, string DeviceId);
+    internal sealed record GoogleExchangeRequestBody(string Code, string RedirectUri, string Language, string Currency, string DeviceId);
 
-    private sealed record AppleSignInRequestBody(
+    internal sealed record AppleSignInRequestBody(
         string IdentityToken, string AuthorizationCode, string FirstName, string LastName, string Language, string Currency, string DeviceId);
 
-    private sealed record VerifyEmailRequestBody(string Token);
+    internal sealed record VerifyEmailRequestBody(string Token);
 
-    private sealed record ResendVerificationEmailRequestBody(string Email);
+    internal sealed record ResendVerificationEmailRequestBody(string Email);
 
-    private sealed record TokenResponse(string AccessToken, string TokenType, long ExpiresIn, string RefreshToken);
+    internal sealed record TokenResponse(string AccessToken, string TokenType, long ExpiresIn, string RefreshToken);
 
-    private sealed record LoginResponse(string AccessToken, string TokenType, long ExpiresIn, string Language, string Currency, string RefreshToken);
+    internal sealed record LoginResponse(string AccessToken, string TokenType, long ExpiresIn, string Language, string Currency, string RefreshToken);
 
-    private sealed record OAuthSignInResponse(string AccessToken, long ExpiresIn, bool IsNewUser, string Language, string Currency, string RefreshToken);
+    internal sealed record OAuthSignInResponse(string AccessToken, long ExpiresIn, bool IsNewUser, string Language, string Currency, string RefreshToken);
 }

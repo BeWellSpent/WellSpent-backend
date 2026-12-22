@@ -8,6 +8,7 @@ using Serilog;
 using Serilog.Events;
 using WellSpent.Api.Endpoints;
 using WellSpent.Api.Errors;
+using WellSpent.Api.Json;
 using WellSpent.Application;
 using WellSpent.Application.AppAttest;
 using WellSpent.Application.Configuration;
@@ -38,6 +39,7 @@ try
 
     phase.Restart();
     builder.Services.AddInfrastructure(config, dataSource: dataSource);
+    builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonContext.Default));
     builder.Services.AddApplication();
     var servicesMs = phase.ElapsedMilliseconds;
 
@@ -96,7 +98,7 @@ try
             Log.Warning("http.rate_limited ip={Ip} path={Path}", ctx.HttpContext.Connection.RemoteIpAddress, ctx.HttpContext.Request.Path);
             ctx.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             ctx.HttpContext.Response.Headers.RetryAfter = "1";
-            await ctx.HttpContext.Response.WriteAsJsonAsync(new ErrorBody("resource_exhausted", "too many requests"), ct);
+            await ctx.HttpContext.Response.WriteAsJsonAsync(new ErrorBody("resource_exhausted", "too many requests"), ApiJsonContext.Default.ErrorBody, contentType: null, ct);
         };
     });
 

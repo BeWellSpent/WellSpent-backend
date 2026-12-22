@@ -1,18 +1,25 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using WellSpent.Api.Endpoints;
+using WellSpent.Api.Json;
+using WellSpent.Application.AppVersion;
 using Xunit;
 
 namespace WellSpent.Api.Tests;
 
 public sealed class AppVersionEndpointsTests
 {
+    private static AppVersionPolicyResponse Body(int build) => new(new AppVersionPolicyDto("ios", build, "https://example.com/app"));
+
+    private static IResult Cache(HttpContext ctx, AppVersionPolicyResponse body) =>
+        AppVersionEndpoints.CacheableJson(ctx, body, ApiJsonContext.Default.AppVersionPolicyResponse);
+
     [Fact]
     public void SetsPublicCacheHeadersAndAnETag()
     {
         var ctx = new DefaultHttpContext();
 
-        var result = AppVersionEndpoints.CacheableJson(ctx, new { policy = new { minimumBuild = 154 } });
+        var result = Cache(ctx, Body(154));
 
         Assert.IsType<ContentHttpResult>(result);
         Assert.Equal("public, max-age=60", ctx.Response.Headers.CacheControl.ToString());
@@ -23,11 +30,11 @@ public sealed class AppVersionEndpointsTests
     public void AMatchingIfNoneMatch_Gets304()
     {
         var first = new DefaultHttpContext();
-        AppVersionEndpoints.CacheableJson(first, new { policy = new { minimumBuild = 154 } });
+        Cache(first, Body(154));
         var again = new DefaultHttpContext();
         again.Request.Headers.IfNoneMatch = first.Response.Headers.ETag;
 
-        var result = AppVersionEndpoints.CacheableJson(again, new { policy = new { minimumBuild = 154 } });
+        var result = Cache(again, Body(154));
 
         Assert.Equal(304, Assert.IsType<StatusCodeHttpResult>(result).StatusCode);
     }
@@ -38,8 +45,8 @@ public sealed class AppVersionEndpointsTests
         var a = new DefaultHttpContext();
         var b = new DefaultHttpContext();
 
-        AppVersionEndpoints.CacheableJson(a, new { policy = new { minimumBuild = 154 } });
-        AppVersionEndpoints.CacheableJson(b, new { policy = new { minimumBuild = 155 } });
+        Cache(a, Body(154));
+        Cache(b, Body(155));
 
         Assert.NotEqual(a.Response.Headers.ETag.ToString(), b.Response.Headers.ETag.ToString());
     }

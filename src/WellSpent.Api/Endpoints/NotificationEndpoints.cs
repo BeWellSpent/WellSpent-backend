@@ -1,5 +1,6 @@
 using WellSpent.Api.Auth;
 using WellSpent.Application.Notifications;
+using WellSpent.Api.Json;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -12,7 +13,7 @@ public static class NotificationEndpoints
         group.MapGet("", async (Guid? budgetProfileId, int? limit, HttpContext ctx, NotificationService notificationService, CancellationToken ct) =>
         {
             var result = await notificationService.ListNotifications(CurrentUser.GetId(ctx), budgetProfileId, limit ?? 0, ct);
-            return Results.Ok(new { notifications = result.Notifications, unreadCount = result.UnreadCount });
+            return Results.Ok(new NotificationsUnreadCountResponse(result.Notifications, result.UnreadCount));
         });
 
         group.MapPost("/mark-read", async (MarkReadRequestBody body, HttpContext ctx, NotificationService notificationService, CancellationToken ct) =>
@@ -24,19 +25,19 @@ public static class NotificationEndpoints
         group.MapGet("/unread-count", async (HttpContext ctx, NotificationService notificationService, CancellationToken ct) =>
         {
             var count = await notificationService.GetUnreadCount(CurrentUser.GetId(ctx), ct);
-            return Results.Ok(new { count });
+            return Results.Ok(new CountResponse(count));
         });
 
         group.MapGet("/alert-subscriptions", async (Guid budgetProfileId, HttpContext ctx, NotificationService notificationService, CancellationToken ct) =>
         {
             var subscriptions = await notificationService.ListAlertSubscriptions(CurrentUser.GetId(ctx), budgetProfileId, ct);
-            return Results.Ok(new { subscriptions });
+            return Results.Ok(new SubscriptionsResponse(subscriptions));
         });
 
         group.MapPut("/alert-subscriptions", async (UpsertSubscriptionRequestBody body, HttpContext ctx, NotificationService notificationService, CancellationToken ct) =>
         {
             var subscription = await notificationService.UpsertAlertSubscription(CurrentUser.GetId(ctx), body.BudgetProfileId, body.AlertType, body.Channel, body.ThresholdPct, body.ThresholdScope ?? "", body.CategoryId, body.NotifyAllMembers, ct);
-            return Results.Ok(new { subscription });
+            return Results.Ok(new SubscriptionResponse(subscription));
         });
 
         group.MapDelete("/alert-subscriptions/{id:guid}", async (Guid id, HttpContext ctx, NotificationService notificationService, CancellationToken ct) =>
@@ -52,11 +53,11 @@ public static class NotificationEndpoints
         });
     }
 
-    private sealed record MarkReadRequestBody(List<Guid>? Ids);
+    internal sealed record MarkReadRequestBody(List<Guid>? Ids);
 
-    private sealed record UpsertSubscriptionRequestBody(
+    internal sealed record UpsertSubscriptionRequestBody(
         Guid BudgetProfileId, string AlertType, string Channel, decimal ThresholdPct,
         string? ThresholdScope, int? CategoryId, bool NotifyAllMembers);
 
-    private sealed record RegisterDeviceTokenRequestBody(string Token, string Platform);
+    internal sealed record RegisterDeviceTokenRequestBody(string Token, string Platform);
 }
