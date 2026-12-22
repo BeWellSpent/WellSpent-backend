@@ -98,7 +98,7 @@ Four layers, in dependency order for new features:
 
 1. **Contract** — add/update the endpoint in `WellSpent-proto/openapi/v1/`
 2. **Domain + Infrastructure** — entity in `src/WellSpent.Domain/Entities/`, repository
-   interface in `src/WellSpent.Domain/Abstractions/`, EF Core implementation + Fluent API
+   interface in `src/WellSpent.Domain/Abstractions/`, Dapper.AOT repository (constant SQL)
    mapping in `src/WellSpent.Infrastructure/Persistence/`
 3. **Application** — a method on the domain's service in `src/WellSpent.Application/<Domain>/`,
    business logic + unit tests (mock repo via NSubstitute, no DB)
@@ -142,7 +142,7 @@ None. Nothing in this repo is code-generated. `obj/`/`bin/` are build output (gi
   pooler in front of it.
 - Every connection sends a distinct `application_name` — see `NewPool`/connection setup in
   `src/WellSpent.Infrastructure/`. Useful for telling connections apart in `pg_stat_activity`.
-- Migrations: `src/WellSpent.Migrator` (DbUp), not EF Core Migrations — `db/migrations/*.sql`
+- Migrations: `src/WellSpent.Migrator` (DbUp), not an ORM migration tool — `db/migrations/*.sql`
   stays the schema source of truth, written by hand, applied forward-only. There is no
   automated rollback; write a new forward migration or apply the reversal by hand.
 - Schema source of truth: `db/migrations/000001_init_schema.sql` onward
