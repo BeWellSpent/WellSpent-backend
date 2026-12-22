@@ -43,7 +43,7 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         var callerId = Guid.NewGuid();
         var invite = PendingInvite(token, profileId);
         _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
-        _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>()).Returns(new User { Id = callerId, Email = "x@example.com" });
+        _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>()).Returns(new User { Id = callerId, Email = "a@example.com", IsVerified = true });
         _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(true);
 
         var result = await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
@@ -62,8 +62,9 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         var callerId = Guid.NewGuid();
         var invite = PendingInvite(token, profileId, budgetPersonId: 7);
         _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
-        _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>()).Returns(new User { Id = callerId, Email = "x@example.com" });
+        _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>()).Returns(new User { Id = callerId, Email = "a@example.com", IsVerified = true });
         _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(false);
+        _profiles.GetPersonAsync(7, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 7, BudgetProfileId = profileId, Role = "unspecified" });
 
         var result = await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
 
@@ -81,7 +82,7 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         var invite = PendingInvite(token, profileId);
         _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
         _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>())
-            .Returns(new User { Id = callerId, Email = "x@example.com", FirstName = "Ada", LastName = "Lovelace" });
+            .Returns(new User { Id = callerId, Email = "a@example.com", IsVerified = true, FirstName = "Ada", LastName = "Lovelace" });
         _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(false);
 
         await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
@@ -100,7 +101,7 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         var callerId = Guid.NewGuid();
         var invite = PendingInvite(token, profileId);
         _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
-        _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>()).Returns(new User { Id = callerId, Email = "x@example.com" });
+        _users.GetByIdAsync(callerId, Arg.Any<CancellationToken>()).Returns(new User { Id = callerId, Email = "a@example.com", IsVerified = true });
         _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(true);
         _invites.UpdateStatusAsync(invite.Id, "accepted", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<BudgetInvite>(new InvalidOperationException("db hiccup")));
@@ -108,5 +109,78 @@ public sealed class AcceptBudgetInviteCommandHandlerTests
         var result = await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
 
         Assert.Equal(profileId, result);
+    }
+
+    private (Guid Token, Guid ProfileId, Guid CallerId, BudgetInvite Invite) SetUpInvite(User caller, long? budgetPersonId = null)
+    {
+        var token = Guid.NewGuid();
+        var profileId = Guid.NewGuid();
+        var invite = PendingInvite(token, profileId, budgetPersonId);
+        _invites.GetByTokenAsync(token, Arg.Any<CancellationToken>()).Returns(invite);
+        _users.GetByIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns(caller);
+        return (token, profileId, caller.Id, invite);
+    }
+
+    [Fact]
+    public async Task CallerWithAnotherEmail_IsForbidden_AndNothingIsLinked()
+    {
+        var (token, _, callerId, invite) = SetUpInvite(new User { Id = Guid.NewGuid(), Email = "someone-else@example.com", IsVerified = true });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None));
+
+        await _profiles.DidNotReceive().AddPersonAsync(Arg.Any<BudgetPerson>(), Arg.Any<CancellationToken>());
+        await _profiles.DidNotReceive().LinkPersonToUserAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _invites.DidNotReceive().UpdateStatusAsync(invite.Id, "accepted", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task MatchingEmailButUnverifiedCaller_IsForbidden()
+    {
+        var (token, _, callerId, _) = SetUpInvite(new User { Id = Guid.NewGuid(), Email = "a@example.com", IsVerified = false });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None));
+
+        await _profiles.DidNotReceive().AddPersonAsync(Arg.Any<BudgetPerson>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AppleRelayAddress_CannotRedeemAnInviteSentElsewhere()
+    {
+        var (token, _, callerId, _) = SetUpInvite(new User { Id = Guid.NewGuid(), Email = "abc123@privaterelay.appleid.com", IsVerified = true });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task EmailMatch_IgnoresCaseAndSurroundingSpace()
+    {
+        var (token, profileId, callerId, _) = SetUpInvite(new User { Id = Guid.NewGuid(), Email = " A@Example.com ", IsVerified = true });
+        _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(true);
+
+        var result = await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None);
+
+        Assert.Equal(profileId, result);
+    }
+
+    [Fact]
+    public async Task TestAccount_CountsAsVerified()
+    {
+        var (token, profileId, callerId, _) = SetUpInvite(new User { Id = Guid.NewGuid(), Email = "a@example.com", IsVerified = false, AccountType = "test" });
+        _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(true);
+
+        Assert.Equal(profileId, await CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task InviteAimedAtAnAlreadyLinkedPerson_IsRefused_AndNeverOverwritesIt()
+    {
+        var (token, profileId, callerId, _) = SetUpInvite(new User { Id = Guid.NewGuid(), Email = "a@example.com", IsVerified = true }, budgetPersonId: 7);
+        _profiles.ExistsPersonForUserAsync(profileId, callerId, Arg.Any<CancellationToken>()).Returns(false);
+        _profiles.GetPersonAsync(7, profileId, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 7, BudgetProfileId = profileId, UserId = Guid.NewGuid(), Role = "admin" });
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().AcceptBudgetInvite(callerId, token, CancellationToken.None));
+
+        await _profiles.DidNotReceive().LinkPersonToUserAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 }

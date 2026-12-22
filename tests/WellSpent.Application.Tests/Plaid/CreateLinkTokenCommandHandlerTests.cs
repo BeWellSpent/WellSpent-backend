@@ -147,4 +147,19 @@ public sealed class CreateLinkTokenCommandHandlerTests
 
         await _plaid.Received(1).CreateLinkTokenAsync(user.Id.ToString(), "", "", expectedDays, Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Viewer_IsForbidden_AndNoLinkTokenIsMinted()
+    {
+        var user = UsUser();
+        var profileId = Guid.NewGuid();
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = Guid.NewGuid(), Name = "x", Cycle = "monthly" });
+        _profiles.GetPersonByUserIdAsync(profileId, user.Id, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 4, BudgetProfileId = profileId, UserId = user.Id, Role = "viewer" });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().CreateLinkToken(user.Id, profileId, null, "", CancellationToken.None));
+
+        await _plaid.DidNotReceiveWithAnyArgs().CreateLinkTokenAsync(default!, default!, default!, default, default);
+    }
 }

@@ -94,6 +94,19 @@ public sealed class BudgetProfileCrudTests
     }
 
     [Fact]
+    public async Task Delete_AdminWhoIsNotTheOwner_IsForbidden_NeverCallsDelete()
+    {
+        var (_, profileId) = SetUpOwner();
+        var adminId = Guid.NewGuid();
+        _profiles.GetPersonByUserIdAsync(profileId, adminId, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 2, BudgetProfileId = profileId, UserId = adminId, Role = "admin" });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new BudgetProfileService(_profiles, null!, null!, null!, null!, null!, null!, Access).DeleteBudgetProfile(adminId, profileId, CancellationToken.None));
+
+        await _profiles.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Delete_ReadsPaymentMethodIdsBeforeDelete_RemovesThemAfter()
     {
         var (adminId, profileId) = SetUpOwner();

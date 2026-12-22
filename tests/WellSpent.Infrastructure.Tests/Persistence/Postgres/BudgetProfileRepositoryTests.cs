@@ -223,6 +223,19 @@ public sealed class BudgetProfileRepositoryTests(PostgresFixture db)
     }
 
     [Fact]
+    public async Task LinkPersonToUser_NeverOverwritesAPersonWhoIsAlreadyLinked()
+    {
+        var (owner, profile) = await NewProfileAsync();
+        var linked = await PersonAsync(profile.Id, owner, "Owner", "admin");
+        var attacker = await db.SeedUserAsync();
+
+        await Assert.ThrowsAsync<NotFoundException>(() => _repo.LinkPersonToUserAsync(linked.Id, attacker, "viewer", Ct));
+
+        var after = await _repo.GetPersonAsync(linked.Id, profile.Id, Ct);
+        Assert.Equal((owner, "admin"), (after.UserId!.Value, after.Role));
+    }
+
+    [Fact]
     public async Task People_SoftRemoveAndReassign_MovesTransactionsAndIncome()
     {
         var (user, profile) = await NewProfileAsync();

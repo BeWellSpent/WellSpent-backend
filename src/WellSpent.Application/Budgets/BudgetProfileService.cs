@@ -76,9 +76,10 @@ public sealed class BudgetProfileService(
         return new CreateBudgetProfileResult(profile.ToDto(), period is null ? null : period.ToDto());
     }
 
+    /// <summary>Owner only (#157): an admin can run the budget but not destroy it for everyone.</summary>
     public async Task DeleteBudgetProfile(Guid userId, Guid id, CancellationToken ct)
     {
-        await access.EnsureAdminAsync(id, userId, ct);
+        await access.EnsureOwnerAsync(id, userId, ct);
 
         // Best-effort: a failure here must not block the delete the user
         // asked for. The worst case is an unreachable row, not a budget that
