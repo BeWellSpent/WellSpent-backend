@@ -76,7 +76,7 @@ public sealed class TransactionRepository(NpgsqlDataSource dataSource) : ITransa
     private const string SetFlowSql = "update transaction set flow = @flow where id = @id";
     private const string ReassignSql = "update transaction set budget_period_id = @budgetPeriodId where id = @id";
     private const string PeriodOverrideSql =
-        "update transaction set budget_period_id = @newBudgetPeriodId, period_overridden = true where id = @id returning " + TxCols;
+        "update transaction set budget_period_id = @newBudgetPeriodId, period_overridden = true where id = @id and budget_period_id = @fromBudgetPeriodId returning " + TxCols;
 
     private const string CategoryByIdSql = "select " + CatCols + " from category where id = @id";
     private const string ListCategoriesSql = "select " + CatCols + " from category where is_active and (user_id = @userId or user_id is null) order by name";
@@ -305,10 +305,10 @@ public sealed class TransactionRepository(NpgsqlDataSource dataSource) : ITransa
         await conn.ExecuteAsync(ReassignSql, new { id = transactionId, budgetPeriodId });
     }
 
-    public async Task<Transaction> SetTransactionPeriodOverrideAsync(Guid transactionId, Guid newBudgetPeriodId, CancellationToken ct)
+    public async Task<Transaction> SetTransactionPeriodOverrideAsync(Guid transactionId, Guid fromBudgetPeriodId, Guid newBudgetPeriodId, CancellationToken ct)
     {
         await using var conn = await dataSource.OpenConnectionAsync(ct);
-        return await conn.QueryFirstOrDefaultAsync<Transaction>(PeriodOverrideSql, new { id = transactionId, newBudgetPeriodId })
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(PeriodOverrideSql, new { id = transactionId, fromBudgetPeriodId, newBudgetPeriodId })
             ?? throw new NotFoundException("transaction", transactionId.ToString());
     }
 

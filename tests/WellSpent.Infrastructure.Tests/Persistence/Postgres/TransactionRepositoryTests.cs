@@ -125,7 +125,7 @@ public sealed class TransactionRepositoryTests(PostgresFixture db)
         var cleared = await _repo.ClearInstallmentPlanAsync(tx.Id, period, Ct);
         Assert.Equal((false, (Guid?)null), (cleared.IsExcluded, cleared.InstallmentFixedExpenseId));
 
-        var moved = await _repo.SetTransactionPeriodOverrideAsync(tx.Id, other, Ct);
+        var moved = await _repo.SetTransactionPeriodOverrideAsync(tx.Id, period, other, Ct);
         Assert.Equal((other, true), (moved.BudgetPeriodId!.Value, moved.PeriodOverridden));
         await _repo.ReassignPeriodAsync(tx.Id, period, Ct);
         Assert.Equal(period, (await _repo.GetTransactionAsync(tx.Id, Ct)).BudgetPeriodId);
@@ -134,6 +134,21 @@ public sealed class TransactionRepositoryTests(PostgresFixture db)
         Assert.True((await _repo.GetTransactionAsync(tx.Id, Ct)).FixedExpensePaidOffEarly);
         await _repo.SetFlowAsync(tx.Id, TransactionFlow.OwnTransfer, Ct);
         Assert.Equal(TransactionFlow.OwnTransfer, (await _repo.GetTransactionAsync(tx.Id, Ct)).Flow);
+    }
+
+    [Fact]
+    public async Task PeriodOverride_OnlyMovesATransactionThatIsInTheNamedSourcePeriod()
+    {
+        var (_, victimPeriod) = await NewPeriodAsync();
+        var (_, attackerPeriod) = await NewPeriodAsync();
+        var (_, attackerOther) = await NewPeriodAsync();
+        var victimTx = await AddAsync(victimPeriod, 75m);
+
+        // The caller names their own period as the source, but the transaction lives in someone else's budget.
+        await Assert.ThrowsAsync<NotFoundException>(() => _repo.SetTransactionPeriodOverrideAsync(victimTx.Id, attackerPeriod, attackerOther, Ct));
+
+        var after = await _repo.GetTransactionAsync(victimTx.Id, Ct);
+        Assert.Equal((victimPeriod, false), (after.BudgetPeriodId!.Value, after.PeriodOverridden));
     }
 
     [Fact]

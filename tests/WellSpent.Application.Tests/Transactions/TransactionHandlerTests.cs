@@ -549,7 +549,7 @@ public sealed class TransactionHandlerTests
         var txId = Guid.NewGuid();
         _profiles.GetPeriodByIdAsync(newPeriodId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPeriod { Id = newPeriodId, BudgetProfileId = profileId, IsArchived = false, StartDate = new DateOnly(2026, 3, 1), EndDate = new DateOnly(2026, 3, 31) });
-        _transactions.SetTransactionPeriodOverrideAsync(txId, newPeriodId, Arg.Any<CancellationToken>())
+        _transactions.SetTransactionPeriodOverrideAsync(txId, periodId, newPeriodId, Arg.Any<CancellationToken>())
             .Returns(new Transaction { Id = txId, BudgetPeriodId = newPeriodId, PeriodOverridden = true });
 
         var result = await new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
@@ -557,7 +557,24 @@ public sealed class TransactionHandlerTests
 
         Assert.Equal(newPeriodId, result.BudgetPeriodId);
         Assert.True(result.PeriodOverridden);
-        await _transactions.Received(1).SetTransactionPeriodOverrideAsync(txId, newPeriodId, Arg.Any<CancellationToken>());
+        await _transactions.Received(1).SetTransactionPeriodOverrideAsync(txId, periodId, newPeriodId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SetPeriod_TransactionNotInTheAuthorizedPeriod_PropagatesNotFound_AndMovesNothing()
+    {
+        var (adminId, profileId, periodId) = SetUpOpenPeriod();
+        var newPeriodId = Guid.NewGuid();
+        var foreignTxId = Guid.NewGuid();
+        _profiles.GetPeriodByIdAsync(newPeriodId, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPeriod { Id = newPeriodId, BudgetProfileId = profileId, IsArchived = false, StartDate = new DateOnly(2026, 3, 1), EndDate = new DateOnly(2026, 3, 31) });
+        // The repository only matches a transaction that is in the period the caller was authorized on.
+        _transactions.SetTransactionPeriodOverrideAsync(foreignTxId, periodId, newPeriodId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<Transaction>(new NotFoundException("transaction", foreignTxId.ToString())));
+
+        await Assert.ThrowsAsync<NotFoundException>(() => new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
+            .SetTransactionPeriod(adminId, foreignTxId, periodId, newPeriodId, CancellationToken.None));
+        await _transactions.Received(1).SetTransactionPeriodOverrideAsync(foreignTxId, periodId, newPeriodId, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -570,7 +587,7 @@ public sealed class TransactionHandlerTests
 
         await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
             .SetTransactionPeriod(viewerId, Guid.NewGuid(), periodId, Guid.NewGuid(), CancellationToken.None));
-        await _transactions.DidNotReceive().SetTransactionPeriodOverrideAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _transactions.DidNotReceive().SetTransactionPeriodOverrideAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -588,7 +605,7 @@ public sealed class TransactionHandlerTests
 
         await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionService(Access, _transactions, null!, null!, null!, null!, null!, null!, null!, null!)
             .SetTransactionPeriod(adminId, Guid.NewGuid(), periodId, newPeriodId, CancellationToken.None));
-        await _transactions.DidNotReceive().SetTransactionPeriodOverrideAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _transactions.DidNotReceive().SetTransactionPeriodOverrideAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
