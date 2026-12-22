@@ -21,6 +21,18 @@ public sealed class ErrorHandlingMiddlewareTests
     }
 
     [Fact]
+    public async Task ErrorBody_UsesTheContractsCamelCaseNames()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        await new ErrorHandlingMiddleware(_ => throw new WellSpent.Domain.Exceptions.ForbiddenException("nope"), NullLogger<ErrorHandlingMiddleware>.Instance).InvokeAsync(context);
+
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        Assert.Equal("""{"code":"forbidden","message":"nope"}""", body);
+    }
+
+    [Fact]
     public async Task CancelledByClient_Is499_NotA500() =>
         Assert.Equal(499, await Run(new TaskCanceledException(), clientAborted: true));
 
