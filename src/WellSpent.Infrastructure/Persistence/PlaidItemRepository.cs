@@ -1,129 +1,183 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
+using Npgsql;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Infrastructure.Persistence;
 
-public sealed class PlaidItemRepository(WellSpentDbContext db) : IPlaidItemRepository
+public sealed class PlaidItemRepository(NpgsqlDataSource dataSource) : IPlaidItemRepository
 {
-    public async Task<PlaidItem> CreateAsync(PlaidItem item, CancellationToken ct)
+    private const string Cols = SqlColumns.PlaidItem;
+    private const string CreateSql =
+        "insert into plaid_item (user_id, budget_profile_id, access_token, item_id, institution_id, institution_name, status, cursor, last_synced_at) " +
+        "values (@userId, @budgetProfileId, @accessToken, @itemId, @institutionId, @institutionName, @status, @cursor, @lastSyncedAt) returning " + Cols;
+    private const string ByIdSql = "select " + Cols + " from plaid_item where id = @id";
+    private const string ByItemIdSql = "select " + Cols + " from plaid_item where item_id = @itemId";
+    private const string ByUserSql = "select " + Cols + " from plaid_item where user_id = @userId order by created_at desc";
+    private const string NonDisconnectedSql = "select " + Cols + " from plaid_item where status <> 'disconnected'";
+
+    // The owner's display name, plan and activity come through a lateral subquery so the plaid_item columns stay unqualified.
+    private const string WithOwnerSql =
+        "select " + Cols + ", o.owner_name as OwnerName, o.owner_plan as OwnerPlan, o.owner_last_active_at as OwnerLastActiveAt " +
+        "from plaid_item pi join lateral (select case when length(trim(coalesce(first_name, '') || ' ' || coalesce(last_name, ''))) > 0 " +
+        "then trim(coalesce(first_name, '') || ' ' || coalesce(last_name, '')) else email end as owner_name, plan as owner_plan, last_active_at as owner_last_active_at " +
+        "from users where users.id = pi.user_id) o on true " +
+        "where pi.budget_profile_id = @profileId and (pi.status <> 'disconnected' or (@recentSince::timestamptz is not null " +
+        "and pi.disconnect_reason = 'inactivity' and pi.disconnected_at >= @recentSince " +
+        "and not exists (select 1 from plaid_item newer where newer.budget_profile_id = pi.budget_profile_id and newer.user_id = pi.user_id " +
+        "and newer.institution_id = pi.institution_id and newer.created_at > pi.created_at))) " +
+        "order by o.owner_name, pi.created_at desc";
+    private const string UsersByIdSql = "select " + SqlColumns.User + " from users where id = any(@ids)";
+    private const string SetInactivitySql = "update plaid_item set inactivity_notice_stage = @stage, inactivity_notice_at = @at where id = @id";
+    private const string MarkDisconnectedSql =
+        "update plaid_item set status = 'disconnected', disconnect_reason = @reason, disconnected_at = @at where id = @id";
+    private const string UnsyncableSql =
+        "select pi.budget_profile_id as BudgetProfileId, bp.name as BudgetName, owner.id as MemberUserId, " +
+        "case when length(trim(coalesce(owner.first_name, '') || ' ' || coalesce(owner.last_name, ''))) > 0 " +
+        "then trim(coalesce(owner.first_name, '') || ' ' || coalesce(owner.last_name, '')) else owner.email end as MemberName, " +
+        "count(*)::int as ConnectionCount " +
+        "from plaid_item pi join budget_profile bp on bp.id = pi.budget_profile_id join users owner on owner.id = pi.user_id " +
+        "where owner.plan = 'free' and pi.status <> 'disconnected' and (bp.user_id = @userId or exists " +
+        "(select 1 from budget_to_profile_mapping m where m.budget_profile_id = bp.id and m.user_id = @userId and m.is_active)) " +
+        "group by pi.budget_profile_id, bp.name, owner.id, owner.first_name, owner.last_name, owner.email order by bp.name, MemberName";
+    // Disconnected is final: a late sync failure or error webhook must not bring the link back as "error".
+    private const string UpdateStatusSql =
+        "update plaid_item set status = case when status = 'disconnected' and @status <> 'disconnected' then status else @status end " +
+        "where id = @id returning " + Cols;
+    private const string ResetCursorSql =
+        "update plaid_item set cursor = null, last_synced_at = null, last_manual_resync_at = now(), status = 'active' where id = @id returning " + Cols;
+    private const string ActiveForSyncSql =
+        "select " + Cols + " from plaid_item pi where (status = 'active' or status = 'error') " +
+        "and (last_synced_at is null or last_synced_at < now() - interval '1 day') " +
+        "and exists (select 1 from budget_period bp where bp.budget_profile_id = pi.budget_profile_id and not bp.is_archived) " +
+        "order by budget_profile_id, last_synced_at";
+    private const string ActiveForProfileSql =
+        "select " + Cols + " from plaid_item pi where budget_profile_id = @profileId and (status = 'active' or status = 'error') " +
+        "and exists (select 1 from budget_period bp where bp.budget_profile_id = pi.budget_profile_id and not bp.is_archived) " +
+        "order by last_synced_at";
+    private const string UpdateSyncSql =
+        "update plaid_item set cursor = @cursor, last_synced_at = now(), status = 'active' where id = @id returning " + Cols;
+
+    internal sealed class OwnerRow : PlaidItemRow
     {
-        db.PlaidItems.Add(item);
-        await db.SaveChangesAsync(ct);
-        return item;
+        public string OwnerName { get; set; } = "";
+        public string OwnerPlan { get; set; } = "";
+        public DateTime? OwnerLastActiveAt { get; set; }
+
+        public PlaidItemWithOwnerRow ToOwnerRow() => new(ToEntity(), OwnerName, OwnerPlan, UtcTime.Offset(OwnerLastActiveAt));
     }
 
-    public async Task<PlaidItem> GetByIdAsync(Guid id, CancellationToken ct) =>
-        await db.PlaidItems.FirstOrDefaultAsync(i => i.Id == id, ct)
-            ?? throw new NotFoundException("plaid_item", id.ToString());
+    internal sealed class UnsyncableRow
+    {
+        public Guid BudgetProfileId { get; set; }
+        public string BudgetName { get; set; } = "";
+        public Guid MemberUserId { get; set; }
+        public string MemberName { get; set; } = "";
+        public int ConnectionCount { get; set; }
+    }
 
-    public async Task<PlaidItem?> GetByItemIdAsync(string itemId, CancellationToken ct) =>
-        await db.PlaidItems.FirstOrDefaultAsync(i => i.ItemId == itemId, ct);
+    public async Task<PlaidItem> CreateAsync(PlaidItem item, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleAsync<PlaidItemRow>(CreateSql, new
+        {
+            userId = item.UserId, budgetProfileId = item.BudgetProfileId, accessToken = item.AccessToken, itemId = item.ItemId,
+            institutionId = item.InstitutionId, institutionName = item.InstitutionName, status = item.Status,
+            cursor = item.Cursor, lastSyncedAt = item.LastSyncedAt,
+        });
+        return row.ToEntity();
+    }
 
-    public async Task<List<PlaidItem>> ListByUserIdAsync(Guid userId, CancellationToken ct) =>
-        await db.PlaidItems.Where(i => i.UserId == userId)
-            .OrderByDescending(i => i.CreatedAt)
-            .ToListAsync(ct);
+    public async Task<PlaidItem> GetByIdAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PlaidItemRow>(ByIdSql, new { id }))?.ToEntity() ?? throw new NotFoundException("plaid_item", id.ToString());
+    }
 
-    public async Task<List<PlaidItem>> ListNonDisconnectedAsync(CancellationToken ct) =>
-        await db.PlaidItems.Where(i => i.Status != "disconnected").ToListAsync(ct);
+    public async Task<PlaidItem?> GetByItemIdAsync(string itemId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PlaidItemRow>(ByItemIdSql, new { itemId }))?.ToEntity();
+    }
 
-    public async Task<List<PlaidItemWithOwnerRow>> ListActiveWithOwnerByBudgetProfileAsync(Guid profileId, CancellationToken ct, DateTimeOffset? recentSince = null) =>
-        await (
-            from pi in db.PlaidItems
-            join owner in db.Users on pi.UserId equals owner.Id
-            where pi.BudgetProfileId == profileId
-                  && (pi.Status != "disconnected"
-                      || (recentSince != null && pi.DisconnectReason == "inactivity" && pi.DisconnectedAt >= recentSince
-                          && !db.PlaidItems.Any(newer => newer.BudgetProfileId == pi.BudgetProfileId && newer.UserId == pi.UserId
-                              && newer.InstitutionId == pi.InstitutionId && newer.CreatedAt > pi.CreatedAt)))
-            let ownerName = ((owner.FirstName ?? "") + " " + (owner.LastName ?? "")).Trim()
-            let resolvedOwnerName = ownerName.Length > 0 ? ownerName : owner.Email
-            orderby resolvedOwnerName, pi.CreatedAt descending
-            select new PlaidItemWithOwnerRow(pi, resolvedOwnerName, owner.Plan, owner.LastActiveAt)
-        ).ToListAsync(ct);
+    public async Task<List<PlaidItem>> ListByUserIdAsync(Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<PlaidItemRow>(ByUserSql, new { userId })).Select(r => r.ToEntity()).ToList();
+    }
 
-    public async Task<List<InactivityCandidateRow>> ListForInactivityCheckAsync(CancellationToken ct) =>
-        await (
-            from pi in db.PlaidItems
-            join owner in db.Users on pi.UserId equals owner.Id
-            where pi.Status != "disconnected"
-            select new InactivityCandidateRow(pi, owner)
-        ).ToListAsync(ct);
+    public async Task<List<PlaidItem>> ListNonDisconnectedAsync(CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<PlaidItemRow>(NonDisconnectedSql)).Select(r => r.ToEntity()).ToList();
+    }
 
-    public async Task SetInactivityNoticeAsync(Guid id, int stage, DateTimeOffset? at, CancellationToken ct) =>
-        await db.PlaidItems.Where(i => i.Id == id)
-            .ExecuteUpdateAsync(set => set.SetProperty(i => i.InactivityNoticeStage, stage).SetProperty(i => i.InactivityNoticeAt, at), ct);
+    public async Task<List<PlaidItemWithOwnerRow>> ListActiveWithOwnerByBudgetProfileAsync(Guid profileId, CancellationToken ct, DateTimeOffset? recentSince = null)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<OwnerRow>(WithOwnerSql, new { profileId, recentSince });
+        return rows.Select(r => r.ToOwnerRow()).ToList();
+    }
 
-    public async Task MarkDisconnectedAsync(Guid id, string reason, DateTimeOffset at, CancellationToken ct) =>
-        await db.PlaidItems.Where(i => i.Id == id)
-            .ExecuteUpdateAsync(set => set.SetProperty(i => i.Status, "disconnected")
-                .SetProperty(i => i.DisconnectReason, reason).SetProperty(i => i.DisconnectedAt, at), ct);
+    public async Task<List<InactivityCandidateRow>> ListForInactivityCheckAsync(CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var items = (await conn.QueryAsync<PlaidItemRow>(NonDisconnectedSql)).Select(r => r.ToEntity()).ToList();
+        if (items.Count == 0)
+        {
+            return [];
+        }
+        var owners = (await conn.QueryAsync<UserRow>(UsersByIdSql, new { ids = items.Select(i => i.UserId).Distinct().ToArray() })).Select(r => r.ToEntity()).ToDictionary(u => u.Id);
+        return items.Where(i => owners.ContainsKey(i.UserId)).Select(i => new InactivityCandidateRow(i, owners[i.UserId])).ToList();
+    }
 
-    public async Task<List<UnsyncableConnectionRow>> ListUnsyncableForUserAsync(Guid userId, CancellationToken ct) =>
-        await (
-            from pi in db.PlaidItems
-            join bp in db.BudgetProfiles on pi.BudgetProfileId equals bp.Id
-            join owner in db.Users on pi.UserId equals owner.Id
-            where owner.Plan == "free" && pi.Status != "disconnected"
-                  && (bp.UserId == userId
-                      || db.BudgetPeople.Any(m => m.BudgetProfileId == bp.Id && m.UserId == userId && m.IsActive))
-            group new { owner } by new { pi.BudgetProfileId, bp.Name, owner.Id, owner.FirstName, owner.LastName, owner.Email } into g
-            let ownerName = ((g.Key.FirstName ?? "") + " " + (g.Key.LastName ?? "")).Trim()
-            let resolvedOwnerName = ownerName.Length > 0 ? ownerName : g.Key.Email
-            orderby g.Key.Name, resolvedOwnerName
-            select new UnsyncableConnectionRow(g.Key.BudgetProfileId, g.Key.Name, g.Key.Id, resolvedOwnerName, g.Count())
-        ).ToListAsync(ct);
+    public async Task SetInactivityNoticeAsync(Guid id, int stage, DateTimeOffset? at, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(SetInactivitySql, new { id, stage, at });
+    }
+
+    public async Task MarkDisconnectedAsync(Guid id, string reason, DateTimeOffset at, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(MarkDisconnectedSql, new { id, reason, at });
+    }
+
+    public async Task<List<UnsyncableConnectionRow>> ListUnsyncableForUserAsync(Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<UnsyncableRow>(UnsyncableSql, new { userId });
+        return rows.Select(r => new UnsyncableConnectionRow(r.BudgetProfileId, r.BudgetName, r.MemberUserId, r.MemberName, r.ConnectionCount)).ToList();
+    }
 
     public async Task<PlaidItem> UpdateStatusAsync(Guid id, string status, CancellationToken ct)
     {
-        var item = await db.PlaidItems.FirstOrDefaultAsync(i => i.Id == id, ct)
-            ?? throw new NotFoundException("plaid_item", id.ToString());
-        // Disconnected is final: a late sync failure or error webhook must not bring the link back as "error".
-        if (item.Status == "disconnected" && status != "disconnected") return item;
-        item.Status = status;
-        await db.SaveChangesAsync(ct);
-        return item;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PlaidItemRow>(UpdateStatusSql, new { id, status }))?.ToEntity() ?? throw new NotFoundException("plaid_item", id.ToString());
     }
 
     public async Task<PlaidItem> ResetCursorAsync(Guid id, CancellationToken ct)
     {
-        var item = await db.PlaidItems.FirstOrDefaultAsync(i => i.Id == id, ct)
-            ?? throw new NotFoundException("plaid_item", id.ToString());
-        item.Cursor = null;
-        item.LastSyncedAt = null;
-        item.LastManualResyncAt = DateTime.UtcNow;
-        item.Status = "active";
-        await db.SaveChangesAsync(ct);
-        return item;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PlaidItemRow>(ResetCursorSql, new { id }))?.ToEntity() ?? throw new NotFoundException("plaid_item", id.ToString());
     }
 
-    public async Task<List<PlaidItem>> ListActiveForSyncAsync(CancellationToken ct) =>
-        await db.PlaidItems
-            .Where(pi => (pi.Status == "active" || pi.Status == "error")
-                && (pi.LastSyncedAt == null || pi.LastSyncedAt < DateTime.UtcNow.AddDays(-1))
-                && db.BudgetPeriods.Any(bp => bp.BudgetProfileId == pi.BudgetProfileId && !bp.IsArchived))
-            .OrderBy(pi => pi.BudgetProfileId)
-            .ThenBy(pi => pi.LastSyncedAt)
-            .ToListAsync(ct);
+    public async Task<List<PlaidItem>> ListActiveForSyncAsync(CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<PlaidItemRow>(ActiveForSyncSql)).Select(r => r.ToEntity()).ToList();
+    }
 
-    public async Task<List<PlaidItem>> ListActiveForProfileSyncAsync(Guid profileId, CancellationToken ct) =>
-        await db.PlaidItems
-            .Where(pi => pi.BudgetProfileId == profileId
-                && (pi.Status == "active" || pi.Status == "error")
-                && db.BudgetPeriods.Any(bp => bp.BudgetProfileId == pi.BudgetProfileId && !bp.IsArchived))
-            .OrderBy(pi => pi.LastSyncedAt)
-            .ToListAsync(ct);
+    public async Task<List<PlaidItem>> ListActiveForProfileSyncAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<PlaidItemRow>(ActiveForProfileSql, new { profileId })).Select(r => r.ToEntity()).ToList();
+    }
 
     public async Task<PlaidItem> UpdateSyncAsync(Guid id, string cursor, CancellationToken ct)
     {
-        var item = await db.PlaidItems.FirstOrDefaultAsync(i => i.Id == id, ct)
-            ?? throw new NotFoundException("plaid_item", id.ToString());
-        item.Cursor = cursor;
-        item.LastSyncedAt = DateTime.UtcNow;
-        item.Status = "active";
-        await db.SaveChangesAsync(ct);
-        return item;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PlaidItemRow>(UpdateSyncSql, new { id, cursor }))?.ToEntity() ?? throw new NotFoundException("plaid_item", id.ToString());
     }
 }

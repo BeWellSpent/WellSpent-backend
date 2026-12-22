@@ -1,127 +1,173 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
+using Npgsql;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Infrastructure.Persistence;
 
-public sealed class UserRepository(WellSpentDbContext db) : IUserRepository
+public sealed class UserRepository(NpgsqlDataSource dataSource) : IUserRepository
 {
-    public async Task<User> GetByIdAsync(Guid id, CancellationToken ct) =>
-        await db.Users.FirstOrDefaultAsync(u => u.Id == id, ct)
-            ?? throw new NotFoundException("user", id.ToString());
+    private const string ByIdSql = "select " + SqlColumns.User + " from users where id = @id";
+    private const string ByEmailSql = "select " + SqlColumns.User + " from users where email = @email";
+    private const string ByVerificationTokenSql = "select " + SqlColumns.User + " from users where email_verification_token = @token";
+    private const string CreateSql =
+        "insert into users (email, hashed_password, first_name, last_name, is_active, is_superuser, is_verified, country_code, state_code, " +
+        "filing_status, tax_payment_frequency, language, currency, status, plan, account_type, attested) " +
+        "values (@email, @hashedPassword, @firstName, @lastName, @isActive, @isSuperuser, @isVerified, @countryCode, @stateCode, " +
+        "@filingStatus, @taxPaymentFrequency, @language, @currency, @status, @plan, @accountType, @attested) returning " + SqlColumns.User;
+    private const string UpdateSql =
+        "update users set first_name = @firstName, last_name = @lastName, country_code = @countryCode, state_code = @stateCode, " +
+        "filing_status = @filingStatus, tax_payment_frequency = @taxPaymentFrequency, language = @language, currency = @currency " +
+        "where id = @id returning " + SqlColumns.User;
+    private const string UpdatePasswordSql = "update users set hashed_password = @hashedPassword where id = @id";
+    private const string ClearPasswordSql = "update users set hashed_password = null where id = @id";
+    private const string RecordLoginSql = "update users set last_logged_in_at = @at, last_active_at = @at where id = @id";
+    private const string RecordActivitySql = "update users set last_active_at = @at where id = @id and (last_active_at is null or last_active_at < @staleBefore)";
+    // Clearing is_verified is the point: the new address is unproven until its own link is redeemed.
+    private const string UpdateEmailSql = "update users set email = @email, is_verified = false where id = @id returning " + SqlColumns.User;
+    private const string SoftDeleteSql = "update users set status = 'disabled', is_active = false, active_until = @activeUntil where id = @id";
+    private const string SetVerificationTokenSql =
+        "update users set email_verification_token = @token, email_verification_expires_at = @expiresAt, email_verification_last_sent_at = @lastSentAt " +
+        "where id = @id returning " + SqlColumns.User;
+    private const string MarkVerifiedSql =
+        "update users set is_verified = true, email_verification_token = null, email_verification_expires_at = null where id = @id";
+    private const string OAuthByAccountSql = "select " + SqlColumns.OAuthAccount + " from oauth_account where oauth_name = @oauthName and account_id = @accountId";
+    private const string CreateOAuthSql =
+        "insert into oauth_account (user_id, oauth_name, account_id, account_email, refresh_token) " +
+        "values (@userId, @oauthName, @accountId, @accountEmail, @refreshToken) returning " + SqlColumns.OAuthAccount;
+    private const string UpdateOAuthRefreshSql = "update oauth_account set refresh_token = @refreshToken where id = @id";
+    private const string OAuthByUserSql = "select " + SqlColumns.OAuthAccount + " from oauth_account where user_id = @userId order by oauth_name";
 
-    public async Task<User> GetByEmailAsync(string email, CancellationToken ct) =>
-        await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct)
-            ?? throw new NotFoundException("user", email);
+    public async Task<User> GetByIdAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<UserRow>(ByIdSql, new { id }))?.ToEntity() ?? throw new NotFoundException("user", id.ToString());
+    }
+
+    public async Task<User> GetByEmailAsync(string email, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<UserRow>(ByEmailSql, new { email }))?.ToEntity() ?? throw new NotFoundException("user", email);
+    }
 
     public async Task<User> CreateAsync(User user, CancellationToken ct)
     {
-        db.Users.Add(user);
-        await db.SaveChangesAsync(ct);
-        return user;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleAsync<UserRow>(CreateSql, new
+        {
+            email = user.Email, hashedPassword = user.HashedPassword, firstName = user.FirstName, lastName = user.LastName,
+            isActive = user.IsActive, isSuperuser = user.IsSuperuser, isVerified = user.IsVerified,
+            countryCode = user.CountryCode, stateCode = user.StateCode, filingStatus = user.FilingStatus,
+            taxPaymentFrequency = user.TaxPaymentFrequency, language = user.Language, currency = user.Currency,
+            status = user.Status, plan = user.Plan, accountType = user.AccountType, attested = user.Attested,
+        });
+        return row.ToEntity();
     }
 
     public async Task<User> UpdateAsync(
         Guid id, string? firstName, string? lastName, string? countryCode, string? stateCode,
         string filingStatus, int taxPaymentFrequency, string language, string currency, CancellationToken ct)
     {
-        var user = await GetByIdAsync(id, ct);
-        user.FirstName = firstName;
-        user.LastName = lastName;
-        user.CountryCode = countryCode;
-        user.StateCode = stateCode;
-        user.FilingStatus = filingStatus;
-        user.TaxPaymentFrequency = taxPaymentFrequency;
-        user.Language = language;
-        user.Currency = currency;
-        await db.SaveChangesAsync(ct);
-        return user;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<UserRow>(UpdateSql, new
+        {
+            id, firstName, lastName, countryCode, stateCode, filingStatus, taxPaymentFrequency, language, currency,
+        }))?.ToEntity() ?? throw new NotFoundException("user", id.ToString());
     }
 
     public async Task UpdatePasswordAsync(Guid id, string hashedPassword, CancellationToken ct)
     {
-        var user = await GetByIdAsync(id, ct);
-        user.HashedPassword = hashedPassword;
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        if (await conn.ExecuteAsync(UpdatePasswordSql, new { id, hashedPassword }) == 0)
+        {
+            throw new NotFoundException("user", id.ToString());
+        }
     }
 
-    public async Task ClearPasswordAsync(Guid id, CancellationToken ct) =>
-        await db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(s => s.SetProperty(u => u.HashedPassword, (string?)null), ct);
+    public async Task ClearPasswordAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(ClearPasswordSql, new { id });
+    }
 
-    public async Task RecordLoginAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
-        await db.Users.Where(u => u.Id == id)
-            .ExecuteUpdateAsync(set => set.SetProperty(u => u.LastLoggedInAt, at).SetProperty(u => u.LastActiveAt, at), ct);
+    public async Task RecordLoginAsync(Guid id, DateTimeOffset at, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(RecordLoginSql, new { id, at });
+    }
 
     public async Task RecordActivityAsync(Guid id, DateTimeOffset at, TimeSpan throttle, CancellationToken ct)
     {
-        var staleBefore = at - throttle;
-        await db.Users.Where(u => u.Id == id && (u.LastActiveAt == null || u.LastActiveAt < staleBefore))
-            .ExecuteUpdateAsync(set => set.SetProperty(u => u.LastActiveAt, at), ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(RecordActivitySql, new { id, at, staleBefore = at - throttle });
     }
 
     public async Task<User> UpdateEmailAsync(Guid id, string email, CancellationToken ct)
     {
-        var user = await GetByIdAsync(id, ct);
-        user.Email = email;
-        // Clearing is_verified is the point, not a side effect — the new
-        // address is unproven until its own verification link is redeemed.
-        user.IsVerified = false;
-        await db.SaveChangesAsync(ct);
-        return user;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<UserRow>(UpdateEmailSql, new { id, email }))?.ToEntity() ?? throw new NotFoundException("user", id.ToString());
     }
 
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct)
     {
-        var user = await GetByIdAsync(id, ct);
-        user.Status = "disabled";
-        user.IsActive = false;
-        user.ActiveUntil = DateTime.UtcNow.AddDays(30);
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        if (await conn.ExecuteAsync(SoftDeleteSql, new { id, activeUntil = DateTime.UtcNow.AddDays(30) }) == 0)
+        {
+            throw new NotFoundException("user", id.ToString());
+        }
     }
 
     public async Task<User> SetEmailVerificationTokenAsync(Guid id, Guid token, DateTime expiresAt, DateTime lastSentAt, CancellationToken ct)
     {
-        var user = await GetByIdAsync(id, ct);
-        user.EmailVerificationToken = token;
-        user.EmailVerificationExpiresAt = expiresAt;
-        user.EmailVerificationLastSentAt = lastSentAt;
-        await db.SaveChangesAsync(ct);
-        return user;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<UserRow>(SetVerificationTokenSql, new { id, token, expiresAt, lastSentAt }))?.ToEntity() ?? throw new NotFoundException("user", id.ToString());
     }
 
-    public async Task<User> GetByVerificationTokenAsync(Guid token, CancellationToken ct) =>
-        await db.Users.FirstOrDefaultAsync(u => u.EmailVerificationToken == token, ct)
-            ?? throw new NotFoundException("user", token.ToString());
+    public async Task<User> GetByVerificationTokenAsync(Guid token, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<UserRow>(ByVerificationTokenSql, new { token }))?.ToEntity() ?? throw new NotFoundException("user", token.ToString());
+    }
 
     public async Task MarkVerifiedAsync(Guid id, CancellationToken ct)
     {
-        var user = await GetByIdAsync(id, ct);
-        user.IsVerified = true;
-        user.EmailVerificationToken = null;
-        user.EmailVerificationExpiresAt = null;
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        if (await conn.ExecuteAsync(MarkVerifiedSql, new { id }) == 0)
+        {
+            throw new NotFoundException("user", id.ToString());
+        }
     }
 
-    public async Task<OAuthAccount> GetOAuthAccountAsync(string oauthName, string accountId, CancellationToken ct) =>
-        await db.OAuthAccounts.FirstOrDefaultAsync(o => o.OauthName == oauthName && o.AccountId == accountId, ct)
+    public async Task<OAuthAccount> GetOAuthAccountAsync(string oauthName, string accountId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<OAuthAccount>(OAuthByAccountSql, new { oauthName, accountId })
             ?? throw new NotFoundException("oauth_account", $"{oauthName}:{accountId}");
+    }
 
     public async Task<OAuthAccount> CreateOAuthAccountAsync(OAuthAccount account, CancellationToken ct)
     {
-        db.OAuthAccounts.Add(account);
-        await db.SaveChangesAsync(ct);
-        return account;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<OAuthAccount>(CreateOAuthSql, new
+        {
+            userId = account.UserId, oauthName = account.OauthName, accountId = account.AccountId,
+            accountEmail = account.AccountEmail, refreshToken = account.RefreshToken,
+        });
     }
 
     public async Task UpdateOAuthAccountRefreshTokenAsync(Guid oauthAccountId, string? refreshToken, CancellationToken ct)
     {
-        var account = await db.OAuthAccounts.FirstOrDefaultAsync(o => o.Id == oauthAccountId, ct)
-            ?? throw new NotFoundException("oauth_account", oauthAccountId.ToString());
-        account.RefreshToken = refreshToken;
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        if (await conn.ExecuteAsync(UpdateOAuthRefreshSql, new { id = oauthAccountId, refreshToken }) == 0)
+        {
+            throw new NotFoundException("oauth_account", oauthAccountId.ToString());
+        }
     }
 
-    public async Task<List<OAuthAccount>> ListOAuthAccountsByUserAsync(Guid userId, CancellationToken ct) =>
-        await db.OAuthAccounts.Where(o => o.UserId == userId).OrderBy(o => o.OauthName).ToListAsync(ct);
+    public async Task<List<OAuthAccount>> ListOAuthAccountsByUserAsync(Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<OAuthAccount>(OAuthByUserSql, new { userId })).AsList();
+    }
 }
