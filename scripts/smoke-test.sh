@@ -40,7 +40,7 @@ check "login" 200 "${json[@]}" -X POST "$base/rest/v1/auth/login" \
 token=$(field "['accessToken']"); refresh=$(field "['refreshToken']")
 auth=(-H "Authorization: Bearer $token")
 
-check "current user" 200 "${auth[@]}" "$base/rest/v1/users/me"; has "user body" "$email"
+check "current user" 200 "${auth[@]}" "$base/rest/v1/users/me"; has "user body" "$email"; has "sign-in fields" '"hasPassword":true'
 check "create budget" 200 "${json[@]}" "${auth[@]}" -X POST "$base/rest/v1/budgets" -d '{"name":"Smoke budget","cycle":"monthly"}'
 has "profile body" '"profile"'; has "period body" '"period"'
 budget=$(field "['profile']['id']")

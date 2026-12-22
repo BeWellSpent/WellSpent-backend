@@ -78,7 +78,7 @@ public sealed class UserService(
         await refreshTokens.RevokeAllForUserAsync(userId, ct);
         logger.LogInformation("user.change_email.refresh_tokens_revoked user_id={UserId}", userId);
 
-        return updated.ToDto();
+        return await ToDtoAsync(updated, ct);
     }
 
     public async Task ChangePassword(Guid userId, string currentPassword, string newPassword, CancellationToken ct)
@@ -117,7 +117,7 @@ public sealed class UserService(
     public async Task<UserDto> GetMe(Guid userId, CancellationToken ct)
     {
         var user = await users.GetByIdAsync(userId, ct);
-        return user.ToDto();
+        return await ToDtoAsync(user, ct);
     }
 
     /// <summary>
@@ -141,7 +141,18 @@ public sealed class UserService(
             currency: currency,
             ct);
 
-        return updated.ToDto();
+        return await ToDtoAsync(updated, ct);
+    }
+
+    // The linked providers are only needed by an account with no password (to pick how it confirms a deletion), so password accounts skip the query.
+    private async Task<UserDto> ToDtoAsync(Domain.Entities.User user, CancellationToken ct)
+    {
+        if (user.HashedPassword is not null)
+        {
+            return user.ToDto();
+        }
+        var accounts = await users.ListOAuthAccountsByUserAsync(user.Id, ct) ?? [];
+        return user.ToDto(accounts.Select(a => a.OauthName).Distinct().Order().ToArray());
     }
 
     // Proves the caller is the account's owner, not only the holder of an access token: the password,

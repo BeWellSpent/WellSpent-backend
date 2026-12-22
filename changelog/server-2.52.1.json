@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.52.1",
+  "items": [
+    { "changeType": "changed", "summaryEn": "The app can now tell whether your account signs in with a password, Apple or Google, so deleting your account asks for the right confirmation.", "summaryEs": "La app ahora sabe si tu cuenta inicia sesión con contraseña, Apple o Google, así que al eliminar tu cuenta te pide la confirmación correcta." }
+  ]
+}
