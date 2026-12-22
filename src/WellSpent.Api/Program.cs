@@ -31,11 +31,15 @@ Log.Logger = new LoggerConfiguration()
 
 try
 {
+    // First thing in the try: a suspended database wakes while the host boots rather than on the first request.
+    var dataSource = DatabaseWarmUp.CreateDataSource(config.DatabaseUrl, config.ApplicationName);
+    _ = DatabaseWarmUp.StartAsync(dataSource, new Serilog.Extensions.Logging.SerilogLoggerFactory(Log.Logger).CreateLogger("DatabaseWarmUp"));
+
     var builder = WebApplication.CreateBuilder(args);
     builder.Host.UseSerilog();
 
     phase.Restart();
-    builder.Services.AddInfrastructure(config);
+    builder.Services.AddInfrastructure(config, dataSource: dataSource);
     builder.Services.AddApplication();
     var servicesMs = phase.ElapsedMilliseconds;
 
