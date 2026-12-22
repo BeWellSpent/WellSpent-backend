@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.52.0",
+  "items": [
+    { "changeType": "changed", "summaryEn": "Deleting your account now asks you to confirm it's you: your password, or signing in again with Apple or Google. Changing your email address also needs your current password.", "summaryEs": "Eliminar tu cuenta ahora te pide confirmar que eres tú: tu contraseña, o iniciar sesión de nuevo con Apple o Google. Cambiar tu correo electrónico también requiere tu contraseña actual." }
+  ]
+}

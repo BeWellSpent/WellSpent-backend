@@ -16,7 +16,7 @@ public sealed class ChangePasswordCommandHandlerTests
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
     private UserService CreateHandler() =>
-        new(_users, null!, _refreshTokens, NullLogger<UserService>.Instance, _passwordHasher, null!, null!, null!);
+        new(_users, null!, _refreshTokens, NullLogger<UserService>.Instance, _passwordHasher, null!, null!, null!, null!, null!);
 
     [Fact]
     public async Task Success_HashesAndStoresNewPassword()

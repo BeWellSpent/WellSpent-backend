@@ -50,4 +50,11 @@ check "plan scorecard" 200 "${auth[@]}" "$base/rest/v1/budgets/$budget/reports/p
 check "refresh token" 200 "${json[@]}" -X POST "$base/rest/v1/auth/refresh-token" -d "{\"refreshToken\":\"$refresh\",\"deviceId\":\"$device\"}"
 has "refresh body" '"accessToken"'
 
+
+check "change email with a wrong password" 400 "${json[@]}" "${auth[@]}" -X POST "$base/rest/v1/users/me/change-email" -d '{"newEmail":"other-'"$email"'","currentPassword":"wrong"}'
+has "error body names" '"code"'
+check "delete without proof" 400 "${json[@]}" "${auth[@]}" -X POST "$base/rest/v1/users/me/delete" -d '{}'
+check "delete with a wrong password" 400 "${json[@]}" "${auth[@]}" -X POST "$base/rest/v1/users/me/delete" -d '{"currentPassword":"wrong"}'
+check "delete with the password" 200 "${json[@]}" "${auth[@]}" -X POST "$base/rest/v1/users/me/delete" -d '{"currentPassword":"Sm0ke-Test-Passw0rd!"}'
+
 exit $fail

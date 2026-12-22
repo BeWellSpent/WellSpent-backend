@@ -29,13 +29,13 @@ public static class UserEndpoints
 
         group.MapPost("/me/change-email", async (ChangeEmailRequestBody body, HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            var user = await userService.ChangeEmail(CurrentUser.GetId(ctx), body.NewEmail, ct);
+            var user = await userService.ChangeEmail(CurrentUser.GetId(ctx), body.NewEmail, body.CurrentPassword, ct);
             return Results.Ok(new UserResponse(user));
         });
 
-        group.MapDelete("/me", async (HttpContext ctx, UserService userService, CancellationToken ct) =>
+        group.MapPost("/me/delete", async (DeleteAccountRequestBody body, HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            await userService.DeleteMe(CurrentUser.GetId(ctx), ct);
+            await userService.DeleteMe(CurrentUser.GetId(ctx), new OwnershipProof(body.CurrentPassword, body.AppleIdentityToken, body.GoogleCode), ct);
             return Results.Ok();
         });
     }
@@ -46,7 +46,9 @@ public static class UserEndpoints
 
     internal sealed record ChangePasswordRequestBody(string CurrentPassword, string NewPassword);
 
-    internal sealed record ChangeEmailRequestBody(string NewEmail);
+    internal sealed record ChangeEmailRequestBody(string NewEmail, string CurrentPassword);
+
+    internal sealed record DeleteAccountRequestBody(string? CurrentPassword, string? AppleIdentityToken, string? GoogleCode);
 
     internal sealed record UserResponse(UserDto User);
 }

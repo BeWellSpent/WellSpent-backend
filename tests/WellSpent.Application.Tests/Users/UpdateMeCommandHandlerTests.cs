@@ -18,7 +18,7 @@ public sealed class UpdateMeCommandHandlerTests
         _users.UpdateAsync(userId, null, null, null, null, "0", 0, "en", "USD", Arg.Any<CancellationToken>())
             .Returns(updated);
 
-        await new UserService(_users, null!, null!, null!, null!, null!, null!, null!).UpdateMe(userId, "", "", "", "", 0, 0, "en", "USD", CancellationToken.None);
+        await new UserService(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!).UpdateMe(userId, "", "", "", "", 0, 0, "en", "USD", CancellationToken.None);
 
         await _users.Received(1).UpdateAsync(userId, null, null, null, null, "0", 0, "en", "USD", Arg.Any<CancellationToken>());
     }
@@ -31,7 +31,7 @@ public sealed class UpdateMeCommandHandlerTests
         _users.UpdateAsync(userId, "First", "Last", "US", "CA", "1", 3, "es", "ARS", Arg.Any<CancellationToken>())
             .Returns(updated);
 
-        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!).UpdateMe(userId, "First", "Last", "US", "CA", 1, 3, "es", "ARS", CancellationToken.None);
+        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!).UpdateMe(userId, "First", "Last", "US", "CA", 1, 3, "es", "ARS", CancellationToken.None);
 
         Assert.Equal("es", dto.Language);
         await _users.Received(1).UpdateAsync(userId, "First", "Last", "US", "CA", "1", 3, "es", "ARS", Arg.Any<CancellationToken>());
