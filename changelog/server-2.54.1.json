@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.54.1",
+  "items": [
+    { "changeType": "fixed", "summaryEn": "An unexpected server error no longer shows its technical details in the response.", "summaryEs": "Un error inesperado del servidor ya no muestra sus detalles técnicos en la respuesta." }
+  ]
+}
