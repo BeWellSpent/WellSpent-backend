@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Net.Http.Headers;
+using WellSpent.Api.Json;
 using WellSpent.Application.AppVersion;
 
 namespace WellSpent.Api.Endpoints;
@@ -17,14 +19,14 @@ public static class AppVersionEndpoints
         app.MapGet("/rest/v1/app/version-policy", async (string platform, HttpContext ctx, AppVersionPolicyService service, CancellationToken ct) =>
         {
             var policy = await service.GetPolicyAsync(platform, ct);
-            return CacheableJson(ctx, new { policy });
+            return CacheableJson(ctx, new AppVersionPolicyResponse(policy), ApiJsonContext.Default.AppVersionPolicyResponse);
         }).WithTags("app");
     }
 
     /// <summary>Public cache headers plus an ETag over the body, answering a matching If-None-Match with 304.</summary>
-    public static IResult CacheableJson(HttpContext ctx, object body)
+    public static IResult CacheableJson<T>(HttpContext ctx, T body, JsonTypeInfo<T> typeInfo)
     {
-        var json = JsonSerializer.Serialize(body, JsonSerializerOptions.Web);
+        var json = JsonSerializer.Serialize(body, typeInfo);
         var etag = $"\"{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)))[..16].ToLowerInvariant()}\"";
 
         ctx.Response.Headers[HeaderNames.ETag] = etag;

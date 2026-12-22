@@ -40,7 +40,7 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
 
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new ErrorBody(code, ex.Message)));
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new ErrorBody(code, ex.Message), ErrorBodyJsonContext.Default.ErrorBody));
         }
     }
 

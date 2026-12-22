@@ -39,14 +39,14 @@ public sealed class GoogleOAuthClient(HttpClient http, AppConfig config) : IGoog
             ["grant_type"] = "authorization_code",
         }), ct);
         tokenResponse.EnsureSuccessStatusCode();
-        var token = await tokenResponse.Content.ReadFromJsonAsync<GoogleTokenResponse>(cancellationToken: ct)
+        var token = await tokenResponse.Content.ReadFromJsonAsync(ExternalJsonContext.Default.GoogleTokenResponse, ct)
             ?? throw new InvalidOperationException("google oauth: empty token response");
 
         using var request = new HttpRequestMessage(HttpMethod.Get, UserInfoEndpoint);
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token.AccessToken);
         var userInfoResponse = await http.SendAsync(request, ct);
         userInfoResponse.EnsureSuccessStatusCode();
-        var info = await userInfoResponse.Content.ReadFromJsonAsync<GoogleUserInfoResponse>(cancellationToken: ct)
+        var info = await userInfoResponse.Content.ReadFromJsonAsync(ExternalJsonContext.Default.GoogleUserInfoResponse, ct)
             ?? throw new InvalidOperationException("google oauth: empty userinfo response");
 
         // Missing or malformed counts as unverified: linking by email must fail closed.
@@ -55,9 +55,9 @@ public sealed class GoogleOAuthClient(HttpClient http, AppConfig config) : IGoog
         return new GoogleUserInfo(info.Sub, info.Email, info.GivenName, info.FamilyName, verified);
     }
 
-    private sealed record GoogleTokenResponse([property: JsonPropertyName("access_token")] string AccessToken);
+    internal sealed record GoogleTokenResponse([property: JsonPropertyName("access_token")] string AccessToken);
 
-    private sealed record GoogleUserInfoResponse(
+    internal sealed record GoogleUserInfoResponse(
         string Sub,
         string Email,
         [property: JsonPropertyName("given_name")] string GivenName,

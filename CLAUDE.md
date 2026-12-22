@@ -148,9 +148,11 @@ The goal is a fast Cloud Run cold start and, later, a Native AOT binary, so noth
 - Row-level concurrency is one atomic `UPDATE ... WHERE ...`, not load-modify-save. There is no `xmin` version check.
 
 **Endpoints and libraries**
-- A new endpoint returns a **named record**, not `Results.Ok(new { ... })`: anonymous types cannot be serialized under Native AOT. The existing anonymous responses are being converted under #171.
-- Established third-party SDKs (`Going.Plaid`, `Resend`, `CorePush`) stay as they are and are used the way their authors intend, even though they use reflection; do not hand-roll wrappers around them. For our own code and any new small dependency, avoid runtime reflection, code generation and `Assembly` scanning.
+- Responses are **named records** (`src/WellSpent.Api/Json/Responses.cs`), never `Results.Ok(new { ... })`: anonymous types cannot be serialized without reflection. Request bodies are `internal` records (not `private`, which the generated request binding cannot see). Every request and response type is listed in `ApiJsonContext`; `JsonWireFormatTests` fails for a type that is missing or whose output differs from the reflection-based JSON, so the wire format cannot drift silently.
+- A handler passed as a method group must be `internal`, not `private`, for the same reason.
+- Established third-party SDKs (`Going.Plaid`, `Resend`, `CorePush`) stay as they are and are used the way their authors intend, even though they use reflection; do not hand-roll wrappers around them. A Native AOT trial (2026-12-22) ran our own code fine but all three of these failed with "missing native code or metadata", so the API ships ReadyToRun, not Native AOT. For our own code and any new small dependency, avoid runtime reflection, code generation and `Assembly` scanning.
 - Do not add work to application startup before the first request. The database data source is created and warmed in the background at the top of `Program.cs`; keep it that way.
+- `scripts/smoke-test.sh <base-url>` exercises a running API end to end (register, login, budgets, reports); CI runs it on every PR against a scratch Postgres. Add a call for any new kind of endpoint.
 
 ## Generated files — do not edit
 

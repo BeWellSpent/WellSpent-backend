@@ -1,5 +1,6 @@
 using WellSpent.Api.Auth;
 using WellSpent.Application.Changelog;
+using WellSpent.Api.Json;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -15,7 +16,7 @@ public static class ChangelogEndpoints
         group.MapGet("", async (string[]? component, int? limitPerComponent, ChangelogService changelogService, CancellationToken ct) =>
         {
             var result = await changelogService.ListChangelog(component ?? [], limitPerComponent ?? 0, ct);
-            return Results.Ok(new { releases = result.Releases, currentServerVersion = result.CurrentServerVersion });
+            return Results.Ok(new ReleasesCurrentServerVersionResponse(result.Releases, result.CurrentServerVersion));
         });
 
         // Superuser-only, enforced in the handler. No admin UI — releases are
@@ -25,12 +26,12 @@ public static class ChangelogEndpoints
         {
             var items = body.Items.Select(i => new CreateChangelogItemInput(i.ChangeType, i.Summary)).ToList();
             var release = await changelogService.CreateChangelogRelease(CurrentUser.GetId(ctx), body.Component, body.Version, body.ReleasedAt, items, ct);
-            return Results.Ok(new { release });
+            return Results.Ok(new ReleaseResponse(release));
         });
     }
 
-    private sealed record CreateReleaseItemBody(string ChangeType, Dictionary<string, string> Summary);
+    internal sealed record CreateReleaseItemBody(string ChangeType, Dictionary<string, string> Summary);
 
-    private sealed record CreateReleaseRequestBody(
+    internal sealed record CreateReleaseRequestBody(
         string Component, string Version, DateTime? ReleasedAt, List<CreateReleaseItemBody> Items);
 }

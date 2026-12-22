@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.51.5",
+  "items": [
+    { "changeType": "changed", "summaryEn": "Responses are now produced by precompiled code instead of being worked out on the first request, trimming a little more off the wait after a quiet spell. Nothing changes in what the app shows.", "summaryEs": "Las respuestas ahora las genera código precompilado en lugar de calcularse en la primera solicitud, lo que recorta un poco más la espera después de un rato sin uso. Nada cambia en lo que muestra la app." }
+  ]
+}

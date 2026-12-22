@@ -1,4 +1,5 @@
 using WellSpent.Application.AppAttest;
+using WellSpent.Api.Json;
 
 namespace WellSpent.Api.Endpoints;
 
@@ -12,7 +13,7 @@ public static class AppAttestEndpoints
         group.MapPost("/challenge", async (AppAttestService appAttestService, CancellationToken ct) =>
         {
             var result = await appAttestService.CreateAppAttestChallenge(ct);
-            return Results.Ok(new { challenge = result.Challenge, expiresAt = result.ExpiresAt });
+            return Results.Ok(new ChallengeExpiresAtResponse(result.Challenge, result.ExpiresAt));
         });
 
         group.MapPost("/keys", async (AppAttestKeyRequestBody body, AppAttestService appAttestService, CancellationToken ct) =>
@@ -22,5 +23,5 @@ public static class AppAttestEndpoints
         });
     }
 
-    private sealed record AppAttestKeyRequestBody(string KeyId, string Attestation, string Challenge);
+    internal sealed record AppAttestKeyRequestBody(string KeyId, string Attestation, string Challenge);
 }

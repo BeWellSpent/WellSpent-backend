@@ -18,6 +18,16 @@ jobs:
   build-and-test:
     name: Build & Test
     runs-on: ubuntu-latest
+    # A scratch database for the smoke test below; the repository tests start their own with Testcontainers.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
@@ -29,3 +39,14 @@ jobs:
         run: dotnet build WellSpent.slnx --no-restore -c Release
       - name: Test
         run: dotnet test WellSpent.slnx --no-build -c Release
+      - name: Smoke test (migrate, start the API, call it)
+        env:
+          ENV: ci
+          DATABASE_URL: postgresql://postgres:ci@localhost:5432/ci?sslmode=disable
+          JWT_SECRET: ci-only-jwt-secret-ci-only-jwt-secret
+          ASPNETCORE_URLS: http://127.0.0.1:8080
+        run: |
+          dotnet src/WellSpent.Migrator/bin/Release/net10.0/WellSpent.Migrator.dll up ci
+          dotnet src/WellSpent.Api/bin/Release/net10.0/WellSpent.Api.dll > api.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; sleep 1; done
+          scripts/smoke-test.sh http://127.0.0.1:8080 || { echo "--- api.log"; tail -80 api.log; exit 1; }
