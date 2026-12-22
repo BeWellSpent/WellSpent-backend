@@ -26,6 +26,14 @@ public static class WebhookEndpoints
     internal static async Task<IResult> HandlePlaidWebhookAsync(
         HttpContext ctx, IPlaidWebhookVerifier verifier, PlaidService plaidService, ILogger<WebhookLogCategory> logger, CancellationToken ct)
     {
+        // Plaid always signs; refusing an unsigned call before reading its body keeps junk requests cheap.
+        var verificationHeader = ctx.Request.Headers["Plaid-Verification"].ToString();
+        if (string.IsNullOrEmpty(verificationHeader))
+        {
+            logger.LogWarning("plaid.webhook.missing_verification_header");
+            throw new UnauthorizedException("plaid webhook signature verification failed");
+        }
+
         var rawBody = await ReadBodyCappedAsync(ctx.Request.Body, MaxBodyBytes, ct);
         if (rawBody is null)
         {
@@ -33,7 +41,6 @@ public static class WebhookEndpoints
             return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
         }
 
-        var verificationHeader = ctx.Request.Headers["Plaid-Verification"].ToString();
         if (!await verifier.VerifyAsync(verificationHeader, rawBody, ct))
         {
             throw new UnauthorizedException("plaid webhook signature verification failed");

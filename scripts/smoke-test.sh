@@ -24,7 +24,7 @@ field() { python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(eval('d'
 json=(-H 'Content-Type: application/json')
 
 check "health" 200 "$base/health"
-check "health/db" 200 "$base/health/db"
+check "health/db without a token" 401 "$base/health/db"
 check "status banner (public)" 200 "$base/rest/v1/status/banner"; has "banner body" '"banner"'
 check "version policy (public)" 200 -D /tmp/smoke-headers "$base/rest/v1/app/version-policy?platform=ios"; has "policy body" '"policy"'
 grep -qi '^etag:' /tmp/smoke-headers && echo "ok   etag header" || { echo "FAIL etag header"; fail=1; }
@@ -40,6 +40,7 @@ check "login" 200 "${json[@]}" -X POST "$base/rest/v1/auth/login" \
 token=$(field "['accessToken']"); refresh=$(field "['refreshToken']")
 auth=(-H "Authorization: Bearer $token")
 
+check "health/db with a token" 200 "${auth[@]}" "$base/health/db"
 check "current user" 200 "${auth[@]}" "$base/rest/v1/users/me"; has "user body" "$email"; has "sign-in fields" '"hasPassword":true'
 check "create budget" 200 "${json[@]}" "${auth[@]}" -X POST "$base/rest/v1/budgets" -d '{"name":"Smoke budget","cycle":"monthly"}'
 has "profile body" '"profile"'; has "period body" '"period"'

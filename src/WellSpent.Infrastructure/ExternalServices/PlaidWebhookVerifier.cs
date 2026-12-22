@@ -15,14 +15,28 @@ namespace WellSpent.Infrastructure.ExternalServices;
 /// key to fetch from Plaid, whose "iat" must be recent (anti-replay), and
 /// whose "request_body_sha256" claim must match the raw body's hash.
 /// Verified keys are cached per-kid for this process's lifetime — a cold
-/// Cloud Run instance re-fetches once per key, an accepted cost.
+/// Cloud Run instance re-fetches once per key, an accepted cost. Failed lookups are
+/// cached for a minute and lookups are capped per minute, since the kid is caller-chosen.
 /// </summary>
-public sealed class PlaidWebhookVerifier(IPlaidClient plaid, ILogger<PlaidWebhookVerifier> logger) : IPlaidWebhookVerifier
+public sealed class PlaidWebhookVerifier(IPlaidClient plaid, ILogger<PlaidWebhookVerifier> logger, TimeProvider? clock = null) : IPlaidWebhookVerifier
 {
     // Plaid mints a fresh "iat" per call; anything outside a few minutes can only be a replay or clock skew worth rejecting.
     private static readonly TimeSpan MaxClockSkew = TimeSpan.FromMinutes(5);
 
     private readonly ConcurrentDictionary<string, ECDsaSecurityKey> _keyCache = new();
+
+    // An unauthenticated caller picks the kid, so a failed lookup is remembered briefly and the number of lookups is capped:
+    // otherwise every request with a made-up kid would cost a Plaid API call.
+    private static readonly TimeSpan MissTtl = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan FetchWindow = TimeSpan.FromMinutes(1);
+    private const int MaxMissEntries = 1000;
+    private const int MaxFetchesPerWindow = 10;
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _misses = new();
+    private readonly object _budgetLock = new();
+    private DateTimeOffset _windowStart;
+    private int _fetchesInWindow;
 
     public async Task<bool> VerifyAsync(string verificationHeader, byte[] rawBody, CancellationToken ct)
     {
@@ -98,12 +112,26 @@ public sealed class PlaidWebhookVerifier(IPlaidClient plaid, ILogger<PlaidWebhoo
             return cached;
         }
 
+        var now = _clock.GetUtcNow();
+        if (_misses.TryGetValue(kid, out var missUntil) && missUntil > now)
+        {
+            logger.LogWarning("plaid.webhook.key_recently_missed kid={Kid}", kid);
+            return null;
+        }
+
+        if (!TryTakeFetchBudget(now))
+        {
+            logger.LogWarning("plaid.webhook.key_fetch_budget_exhausted kid={Kid}", kid);
+            return null;
+        }
+
         try
         {
             var fetched = await plaid.GetWebhookVerificationKeyAsync(kid, ct);
             if (fetched.ExpiredAt is not null)
             {
                 logger.LogWarning("plaid.webhook.expired_key kid={Kid}", kid);
+                RememberMiss(kid, now);
                 return null;
             }
 
@@ -120,8 +148,34 @@ public sealed class PlaidWebhookVerifier(IPlaidClient plaid, ILogger<PlaidWebhoo
         catch (Exception ex)
         {
             logger.LogWarning(ex, "plaid.webhook.key_fetch_failed kid={Kid}", kid);
+            RememberMiss(kid, now);
             return null;
         }
+    }
+
+    private bool TryTakeFetchBudget(DateTimeOffset now)
+    {
+        lock (_budgetLock)
+        {
+            if (now - _windowStart >= FetchWindow)
+            {
+                _windowStart = now;
+                _fetchesInWindow = 0;
+            }
+
+            return _fetchesInWindow++ < MaxFetchesPerWindow;
+        }
+    }
+
+    private void RememberMiss(string kid, DateTimeOffset now)
+    {
+        if (_misses.Count >= MaxMissEntries)
+        {
+            // A flood of distinct kids: forget everything rather than grow without bound; the fetch budget still caps the cost.
+            _misses.Clear();
+        }
+
+        _misses[kid] = now + MissTtl;
     }
 
     private bool IsIatRecent(JwtSecurityToken validated, string kid)

@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.53.1",
+  "items": [
+    { "changeType": "changed", "summaryEn": "Behind-the-scenes hardening: the database health check now needs a login, and bank webhooks are rate limited so they can't be abused to run up costs.", "summaryEs": "Mejora interna de seguridad: la comprobación de estado de la base de datos ahora requiere iniciar sesión, y los webhooks del banco tienen límite de solicitudes para que no se abusen y generen costos." }
+  ]
+}
