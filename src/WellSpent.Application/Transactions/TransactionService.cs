@@ -170,7 +170,7 @@ public sealed class TransactionService(
         await access.EnsureCollaboratorOfPeriodAsync(budgetPeriodId, userId, ct);
         // Also validates NewBudgetPeriodId exists (NotFoundException -> 404) and that the caller has access to it.
         var newPeriod = await access.EnsureCollaboratorOfPeriodAsync(newBudgetPeriodId, userId, ct);
-        var tx = await transactions.SetTransactionPeriodOverrideAsync(id, newPeriod.Id, ct);
+        var tx = await transactions.SetTransactionPeriodOverrideAsync(id, budgetPeriodId, newPeriod.Id, ct);
         return TransactionMapping.ToDto(tx);
     }
 

@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.53.3",
+  "items": [
+    { "changeType": "fixed", "summaryEn": "Moving a transaction to another period now only works on a transaction that is really in the period you are moving it from.", "summaryEs": "Mover una transacción a otro período ahora solo funciona con una transacción que realmente está en el período desde el que la mueves." }
+  ]
+}
