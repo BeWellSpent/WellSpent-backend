@@ -23,7 +23,7 @@ public static class DependencyInjection
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, AppConfig config, string? applicationName = null, NpgsqlDataSource? dataSource = null)
     {
         services.AddSingleton(config);
-        services.AddWellSpentDbContext(config.DatabaseUrl, applicationName ?? config.ApplicationName, dataSource);
+        services.AddWellSpentDataSource(config.DatabaseUrl, applicationName ?? config.ApplicationName, dataSource);
 
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ICountryRepository, CountryRepository>();

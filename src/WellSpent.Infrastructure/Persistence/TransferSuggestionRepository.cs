@@ -12,11 +12,7 @@ public sealed class TransferSuggestionRepository(NpgsqlDataSource dataSource) : 
         "select " + SqlColumns.Transaction + " from transaction t where flow = 'transfer' and not is_excluded and date is not null " +
         "and exists (select 1 from budget_period p where p.id = t.budget_period_id and p.budget_profile_id = @budgetProfileId) " +
         "and not exists (select 1 from transfer_suggestion_transaction i where i.transaction_id = t.id)";
-    private const string InsertSql =
-        "insert into transfer_suggestion (budget_profile_id, kind, direction, description) " +
-        "values (@budgetProfileId, @kind, @direction, @description) returning id";
-    private const string InsertItemsSql =
-        "insert into transfer_suggestion_transaction (suggestion_id, transaction_id) select @suggestionId, unnest(@transactionIds::uuid[])";
+    private const string CreateSql = "select create_transfer_suggestions(@budgetProfileId, @kinds, @directions, @descriptions, @itemSuggestion, @itemTransaction)";
     private const string PendingSql =
         "select " + SqlColumns.TransferSuggestion + " from transfer_suggestion where budget_profile_id = @budgetProfileId and status = 'pending' order by created_at desc";
     private const string ByIdSql = "select " + SqlColumns.TransferSuggestion + " from transfer_suggestion where id = @id";
@@ -33,17 +29,35 @@ public sealed class TransferSuggestionRepository(NpgsqlDataSource dataSource) : 
 
     public async Task CreateAsync(IEnumerable<TransferSuggestion> suggestions, CancellationToken ct)
     {
-        await using var conn = await dataSource.OpenConnectionAsync(ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
-        foreach (var s in suggestions)
+        var list = suggestions.ToList();
+        if (list.Count == 0)
         {
-            s.Id = await conn.ExecuteScalarAsync<Guid>(InsertSql, new
-            {
-                budgetProfileId = s.BudgetProfileId, kind = s.Kind, direction = s.Direction, description = s.Description,
-            }, tx);
-            await conn.ExecuteAsync(InsertItemsSql, new { suggestionId = s.Id, transactionIds = s.Items.Select(i => i.TransactionId).ToArray() }, tx);
+            return;
         }
-        await tx.CommitAsync(ct);
+        var itemSuggestion = new List<int>();
+        var itemTransaction = new List<Guid>();
+        for (var i = 0; i < list.Count; i++)
+        {
+            foreach (var item in list[i].Items)
+            {
+                itemSuggestion.Add(i + 1);
+                itemTransaction.Add(item.TransactionId);
+            }
+        }
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var ids = (await conn.QueryAsync<Guid>(CreateSql, new
+        {
+            budgetProfileId = list[0].BudgetProfileId,
+            kinds = list.Select(s => s.Kind).ToArray(),
+            directions = list.Select(s => s.Direction).ToArray(),
+            descriptions = list.Select(s => s.Description).ToArray(),
+            itemSuggestion = itemSuggestion.ToArray(),
+            itemTransaction = itemTransaction.ToArray(),
+        })).AsList();
+        for (var i = 0; i < list.Count; i++)
+        {
+            list[i].Id = ids[i];
+        }
     }
 
     public async Task<List<TransferSuggestion>> ListPendingAsync(Guid budgetProfileId, CancellationToken ct)

@@ -20,7 +20,7 @@ if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ENV")))
 var config = AppConfig.Load();
 
 var services = new ServiceCollection();
-services.AddLogging(b => b.AddConsole().AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning));
+services.AddLogging(b => b.AddConsole());
 services.AddInfrastructure(config, applicationName: $"wellspent-plaid-sync-{config.Env}");
 services.AddApplication();
 services.Configure<AuthOptions>(o =>

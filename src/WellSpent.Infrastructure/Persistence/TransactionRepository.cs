@@ -1,413 +1,444 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
+using Npgsql;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Infrastructure.Persistence;
 
-public sealed class TransactionRepository(WellSpentDbContext db) : ITransactionRepository
+public sealed class TransactionRepository(NpgsqlDataSource dataSource) : ITransactionRepository
 {
-    /// <summary>
-    /// For the tracked load-mutate-save methods below, where a concurrent
-    /// write to the same row (another request's mark-paid, Plaid auto-confirm,
-    /// etc.) must be detected via the xmin concurrency token rather than
-    /// silently overwritten. Not used by the bulk ExecuteUpdateAsync/raw-SQL
-    /// methods in this file — those have no single tracked row to conflict on.
-    /// </summary>
-    private Task SaveChangesCatchingConflictAsync(CancellationToken ct) =>
-        ConcurrencyGuard.RunAsync(() => db.SaveChangesAsync(ct));
+    private const string TxCols = SqlColumns.Transaction;
+    private const string CatCols = SqlColumns.Category;
+    private const string PmCols = SqlColumns.PaymentMethod;
+
+    // An amount change re-signs spend/refund only; every other flow is kept (issue #119).
+    private const string FlowOnAmount = "transaction_flow_on_amount(flow, amount, @amount)";
+
+    private const string TxByIdSql = "select " + TxCols + " from transaction where id = @id";
+    private const string ListTxSql =
+        "select " + TxCols + " from transaction t where budget_period_id = @budgetPeriodId and (@categoryId::int is null or category_id = @categoryId) " +
+        "and (@transactionTypeId::int is null or transaction_type_id = @transactionTypeId) and (@focusedPersonId::int is null or payment_method_id is null " +
+        "or exists (select 1 from payment_methods pm where pm.id = t.payment_method_id and (pm.budget_person_id is null or pm.budget_person_id = @focusedPersonId))) " +
+        "order by date desc";
+    private const string CreateTxSql =
+        "insert into transaction (id, name, amount, planned_amount, date, renewal_date, budget_period_id, category_id, payment_method_id, transaction_frequency_id, " +
+        "transaction_type_id, is_paid, paid_date, fixed_expense_id, plaid_transaction_id, plaid_item_id, is_excluded, flow, installment_fixed_expense_id, plaid_pfc_primary, " +
+        "plaid_pfc_detailed, plaid_reference_number, plaid_ppd_id, fixed_expense_paid_off_early, period_overridden) " +
+        "values (coalesce(nullif(@id, '00000000-0000-0000-0000-000000000000'::uuid), gen_random_uuid()), @name, @amount, @plannedAmount, @date, @renewalDate, @budgetPeriodId, " +
+        "@categoryId, @paymentMethodId, @transactionFrequencyId, @transactionTypeId, @isPaid, @paidDate, @fixedExpenseId, @plaidTransactionId, @plaidItemId, @isExcluded, " +
+        "coalesce(@flow, transaction_flow_by_sign(@amount)), @installmentFixedExpenseId, @plaidPfcPrimary, @plaidPfcDetailed, @plaidReferenceNumber, " +
+        "@plaidPpdId, @fixedExpensePaidOffEarly, @periodOverridden) returning " + TxCols;
+    private const string UpdateTxSql =
+        "update transaction set name = @name, planned_amount = @plannedAmount, date = @date, category_id = @categoryId, payment_method_id = @paymentMethodId, " +
+        "transaction_frequency_id = @transactionFrequencyId, transaction_type_id = @transactionTypeId, " +
+        "flow = coalesce(@flow, " + FlowOnAmount + "), amount = @amount where id = @id returning " + TxCols;
+    // A transaction with no period at all matches a null period, the way EF's null-safe equality did.
+    private const string DeleteTxSql = "delete from transaction where id = @id and budget_period_id is not distinct from @budgetPeriodId::uuid";
+    private const string RestoreExcludedSql =
+        "update transaction t set is_excluded = false where is_excluded and exists (select 1 from transaction_review r where r.transaction_id = t.id " +
+        "and r.status = 'confirmed' and r.matched_transaction_id = any(@ids))";
+    private const string ByPlaidIdSql = "select " + TxCols + " from transaction where plaid_transaction_id = @plaidTransactionId";
+    private const string ExistsPlaidSql = "select exists (select 1 from transaction where plaid_transaction_id = @plaidTransactionId)";
+    private const string UpdateFromPlaidSql =
+        "update transaction set name = @name, flow = " + FlowOnAmount + ", amount = @amount where plaid_transaction_id = @plaidTransactionId";
+    private const string DeleteByPlaidSql = "delete from transaction where plaid_transaction_id = @plaidTransactionId";
+    private const string RepointSql =
+        "update transaction set plaid_transaction_id = @newPlaidTransactionId, plaid_item_id = coalesce(@plaidItemId, plaid_item_id), name = @name, " +
+        "flow = " + FlowOnAmount + ", amount = @amount, date = @date where plaid_transaction_id = @oldPlaidTransactionId returning " + TxCols;
+    private const string MarkPaidSql =
+        "update transaction set is_paid = true, paid_date = @paidDate, flow = " + FlowOnAmount + ", amount = @amount " +
+        "where id = @id and budget_period_id = @budgetPeriodId returning " + TxCols;
+    private const string UnmarkPaidSql =
+        "update transaction set is_paid = false, paid_date = null, " +
+        "flow = transaction_flow_on_amount(flow, amount, planned_amount), " +
+        "amount = planned_amount where id = @id and budget_period_id = @budgetPeriodId returning " + TxCols;
+    private const string SetInstallmentSql =
+        "update transaction set is_excluded = true, installment_fixed_expense_id = @installmentFixedExpenseId where id = @id and budget_period_id = @budgetPeriodId returning " + TxCols;
+    private const string ClearInstallmentSql =
+        "update transaction set is_excluded = false, installment_fixed_expense_id = null where id = @id and budget_period_id = @budgetPeriodId returning " + TxCols;
+    private const string ByFixedExpenseSql = "select " + TxCols + " from transaction where fixed_expense_id = @fixedExpenseId";
+    private const string DeleteByFixedExpenseSql = "delete from transaction where fixed_expense_id = @fixedExpenseId";
+    private const string SetExcludedSql = "update transaction set is_excluded = @excluded where id = @id and budget_period_id = @budgetPeriodId returning " + TxCols;
+    private const string PaidOffEarlySql = "update transaction set fixed_expense_paid_off_early = true where id = @id";
+    private const string MismatchedSql =
+        "select t.id as TransactionId, t.date as Date, t.budget_period_id as CurrentBudgetPeriodId, p.budget_profile_id as BudgetProfileId " +
+        "from transaction t left join budget_period p on p.id = t.budget_period_id where not t.period_overridden " +
+        "and (t.budget_period_id is null or p.id is null or t.date is null or t.date < p.start_date or t.date > p.end_date)";
+    private const string TransferCandidatesSql =
+        "select " + TxCols + " from transaction t where flow = 'transfer' and not is_excluded and amount = @amount and date >= @from and date <= @to " +
+        "and exists (select 1 from budget_period p where p.id = t.budget_period_id and p.budget_profile_id = @budgetProfileId)";
+    private const string PlaidKeysSql =
+        "select plaid_transaction_id as PlaidTransactionId, date as Date, amount as Amount, coalesce(name, '') as Name from transaction " +
+        "where payment_method_id = @paymentMethodId and plaid_transaction_id is not null and date is not null";
+    private const string BalanceRowsSql =
+        "select " + TxCols + " from transaction where payment_method_id = any(@ids) and date is not null and date >= @since";
+    private const string SetFlowSql = "update transaction set flow = @flow where id = @id";
+    private const string ReassignSql = "update transaction set budget_period_id = @budgetPeriodId where id = @id";
+    private const string PeriodOverrideSql =
+        "update transaction set budget_period_id = @newBudgetPeriodId, period_overridden = true where id = @id returning " + TxCols;
+
+    private const string CategoryByIdSql = "select " + CatCols + " from category where id = @id";
+    private const string ListCategoriesSql = "select " + CatCols + " from category where is_active and (user_id = @userId or user_id is null) order by name";
+    private const string SystemCategoriesSql = "select system_key as SystemKey, id as Id from category where is_system and system_key is not null";
+    // Everything the user can pick, plus any category already used on this budget's transactions or bills (even if since hidden).
+    private const string BudgetCategoriesSql =
+        "select " + CatCols + " from category c where (user_id = @userId and is_active) or user_id is null " +
+        "or id in (select t.category_id from transaction t join budget_period bp on t.budget_period_id = bp.id where bp.budget_profile_id = @budgetProfileId and t.category_id is not null) " +
+        "or id in (select fe.category_id from fixed_expense fe where fe.budget_profile_id = @budgetProfileId and fe.category_id is not null) order by name";
+    private const string CreateCategorySql =
+        "insert into category (name, user_id, color, type_id) values (@name, @userId, @color, (select id from category_type where name = 'Expense')) returning " + CatCols;
+    private const string UpdateCategorySql =
+        "update category set name = @name, color = @color where id = @id and user_id = @userId and not is_system returning " + CatCols;
+    private const string UpdateSystemCategoryColorSql = "update category set color = @color where id = @id and is_system returning " + CatCols;
+    private const string DeleteCategorySql = "call delete_category_and_reassign(@id, @userId, @replacementId)";
+
+    private const string PmByIdSql = "select " + PmCols + " from payment_methods where id = @id";
+    private const string ListPmSql =
+        "select " + PmCols + " from payment_methods m where is_active and exists (select 1 from budget_to_profile_mapping p where p.id = m.budget_person_id and p.budget_profile_id = @budgetProfileId) order by name";
+    private const string CreatePmSql =
+        "insert into payment_methods (name, payment_type_id, user_id, budget_person_id, color, alias, is_active, plaid_account_id, plaid_item_id, balance_owed, balance_as_of, balance_source) " +
+        "values (@name, @paymentTypeId, @userId, @budgetPersonId, @color, @alias, @isActive, @plaidAccountId, @plaidItemId, @balanceOwed, @balanceAsOf, @balanceSource) returning " + PmCols;
+    private const string UpdatePmSql = "update payment_methods set name = @name, color = @color, alias = @alias where id = @id returning " + PmCols;
+    private const string DeletePmSql = "call delete_payment_method_and_reassign(@id, @replacementId, @budgetProfileId)";
+    private const string PmByPlaidAccountSql = "select " + PmCols + " from payment_methods where plaid_account_id = @plaidAccountId and is_active";
+    private const string PmByUserAndNameSql = "select " + PmCols + " from payment_methods where user_id = @userId and name = @name and is_active";
+    private const string SetBalanceSql =
+        "update payment_methods set balance_owed = @owed, balance_as_of = @asOf, balance_source = @source where id = @id";
+    private const string SetPlaidAccountSql = "update payment_methods set plaid_account_id = @plaidAccountId where id = @id";
+    private const string PmByPlaidItemSql = "select " + PmCols + " from payment_methods where plaid_item_id = @plaidItemId and is_active";
+    private const string DeactivatePmSql = "call deactivate_payment_method(@id)";
+
+    internal sealed class PlaidKeyRow
+    {
+        public string PlaidTransactionId { get; set; } = "";
+        public DateOnly Date { get; set; }
+        public decimal Amount { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    internal sealed class MismatchRow
+    {
+        public Guid TransactionId { get; set; }
+        public DateOnly? Date { get; set; }
+        public Guid? CurrentBudgetPeriodId { get; set; }
+        public Guid? BudgetProfileId { get; set; }
+    }
+
+    internal sealed class SystemCategoryRow
+    {
+        public string SystemKey { get; set; } = "";
+        public int Id { get; set; }
+    }
 
     // ── Transactions ─────────────────────────────────────────────────────────
 
-    public async Task<Transaction> GetTransactionAsync(Guid id, CancellationToken ct) =>
-        await db.Transactions.FirstOrDefaultAsync(t => t.Id == id, ct)
-            ?? throw new NotFoundException("transaction", id.ToString());
+    public async Task<Transaction> GetTransactionAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(TxByIdSql, new { id }) ?? throw new NotFoundException("transaction", id.ToString());
+    }
 
     public async Task<List<Transaction>> ListTransactionsAsync(
         Guid budgetPeriodId, int? categoryId, int? transactionTypeId, int? focusedPersonId, CancellationToken ct)
     {
-        var query = db.Transactions.Where(t => t.BudgetPeriodId == budgetPeriodId);
-        if (categoryId is { } catId) query = query.Where(t => t.CategoryId == catId);
-        if (transactionTypeId is { } typeId) query = query.Where(t => t.TransactionTypeId == typeId);
-        if (focusedPersonId is { } personId)
-        {
-            query = query.Where(t =>
-                t.PaymentMethodId == null ||
-                db.PaymentMethods.Any(pm => pm.Id == t.PaymentMethodId && (pm.BudgetPersonId == null || pm.BudgetPersonId == personId)));
-        }
-        return await query.OrderByDescending(t => t.Date).ToListAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Transaction>(ListTxSql, new { budgetPeriodId, categoryId, transactionTypeId, focusedPersonId })).AsList();
     }
 
-    public async Task<Transaction> CreateTransactionAsync(Transaction transaction, CancellationToken ct)
+    public async Task<Transaction> CreateTransactionAsync(Transaction t, CancellationToken ct)
     {
-        db.Transactions.Add(transaction);
-        await db.SaveChangesAsync(ct);
-        return transaction;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<Transaction>(CreateTxSql, new
+        {
+            id = t.Id, name = t.Name, amount = t.Amount, plannedAmount = t.PlannedAmount, date = t.Date, renewalDate = t.RenewalDate,
+            budgetPeriodId = t.BudgetPeriodId, categoryId = t.CategoryId, paymentMethodId = t.PaymentMethodId,
+            transactionFrequencyId = t.TransactionFrequencyId, transactionTypeId = t.TransactionTypeId, isPaid = t.IsPaid, paidDate = t.PaidDate,
+            fixedExpenseId = t.FixedExpenseId, plaidTransactionId = t.PlaidTransactionId, plaidItemId = t.PlaidItemId, isExcluded = t.IsExcluded,
+            flow = t.Flow, installmentFixedExpenseId = t.InstallmentFixedExpenseId, plaidPfcPrimary = t.PlaidPfcPrimary,
+            plaidPfcDetailed = t.PlaidPfcDetailed, plaidReferenceNumber = t.PlaidReferenceNumber, plaidPpdId = t.PlaidPpdId,
+            fixedExpensePaidOffEarly = t.FixedExpensePaidOffEarly, periodOverridden = t.PeriodOverridden,
+        });
     }
 
-    public async Task<Transaction> UpdateTransactionAsync(Transaction transaction, CancellationToken ct)
+    public async Task<Transaction> UpdateTransactionAsync(Transaction t, CancellationToken ct)
     {
-        var existing = await db.Transactions.FirstOrDefaultAsync(t => t.Id == transaction.Id, ct)
-            ?? throw new NotFoundException("transaction", transaction.Id.ToString());
-        existing.Name = transaction.Name;
-        existing.Amount = transaction.Amount;
-        existing.PlannedAmount = transaction.PlannedAmount;
-        existing.Date = transaction.Date;
-        existing.CategoryId = transaction.CategoryId;
-        existing.PaymentMethodId = transaction.PaymentMethodId;
-        existing.TransactionFrequencyId = transaction.TransactionFrequencyId;
-        existing.TransactionTypeId = transaction.TransactionTypeId;
-        if (transaction.Flow is not null)
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(UpdateTxSql, new
         {
-            existing.Flow = transaction.Flow;
-            // Explicit even when unchanged, so a category change doesn't re-derive it.
-            db.Entry(existing).Property(t => t.Flow).IsModified = true;
-        }
-        await SaveChangesCatchingConflictAsync(ct);
-        return existing;
+            id = t.Id, name = t.Name, amount = t.Amount, plannedAmount = t.PlannedAmount, date = t.Date, categoryId = t.CategoryId,
+            paymentMethodId = t.PaymentMethodId, transactionFrequencyId = t.TransactionFrequencyId, transactionTypeId = t.TransactionTypeId, flow = t.Flow,
+        }) ?? throw new NotFoundException("transaction", t.Id.ToString());
     }
 
     public async Task DeleteTransactionAsync(Guid id, Guid? budgetPeriodId, CancellationToken ct)
     {
-        // Note: EF Core translates == against a nullable parameter using
-        // C#'s null-safe equality (an "IS NULL" match), whereas Go's raw
-        // parameterized `budget_period_id = NULL` never matches in Postgres.
-        // A transaction with no period at all is a near-impossible edge case
-        // in practice, so this minor divergence is accepted rather than
-        // chased with raw SQL.
-        await db.Transactions.Where(t => t.Id == id && t.BudgetPeriodId == budgetPeriodId).ExecuteDeleteAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeleteTxSql, new { id, budgetPeriodId });
     }
 
     public async Task<int> RestoreExcludedImportsMatchedToAsync(IReadOnlyCollection<Guid> matchedTransactionIds, CancellationToken ct)
     {
         if (matchedTransactionIds.Count == 0) return 0;
-        return await db.Transactions
-            .Where(t => t.IsExcluded && db.TransactionReviews.Any(r =>
-                r.TransactionId == t.Id && r.Status == "confirmed" && matchedTransactionIds.Contains(r.MatchedTransactionId)))
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsExcluded, false), ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.ExecuteAsync(RestoreExcludedSql, new { ids = matchedTransactionIds.ToArray() });
     }
 
-    public async Task<Transaction?> GetTransactionByPlaidIdAsync(string plaidTransactionId, CancellationToken ct) =>
-        await db.Transactions.FirstOrDefaultAsync(t => t.PlaidTransactionId == plaidTransactionId, ct);
+    public async Task<Transaction?> GetTransactionByPlaidIdAsync(string plaidTransactionId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(ByPlaidIdSql, new { plaidTransactionId });
+    }
 
-    public async Task<bool> ExistsTransactionByPlaidIdAsync(string plaidTransactionId, CancellationToken ct) =>
-        await db.Transactions.AnyAsync(t => t.PlaidTransactionId == plaidTransactionId, ct);
+    public async Task<bool> ExistsTransactionByPlaidIdAsync(string plaidTransactionId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.ExecuteScalarAsync<bool>(ExistsPlaidSql, new { plaidTransactionId });
+    }
 
     public async Task UpdateTransactionFromPlaidAsync(string plaidTransactionId, string name, decimal amount, CancellationToken ct)
     {
-        var tx = await db.Transactions.FirstOrDefaultAsync(t => t.PlaidTransactionId == plaidTransactionId, ct);
-        if (tx is null) return;
-        tx.Name = name;
-        tx.Amount = amount;
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(UpdateFromPlaidSql, new { plaidTransactionId, name, amount });
     }
 
-    public async Task DeleteTransactionByPlaidIdAsync(string plaidTransactionId, CancellationToken ct) =>
-        await db.Transactions.Where(t => t.PlaidTransactionId == plaidTransactionId).ExecuteDeleteAsync(ct);
+    public async Task DeleteTransactionByPlaidIdAsync(string plaidTransactionId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeleteByPlaidSql, new { plaidTransactionId });
+    }
 
+    // A repoint without a known link keeps the one the row had.
     public async Task<Transaction> RepointTransactionPlaidIdAsync(
         string oldPlaidTransactionId, string newPlaidTransactionId, string name, decimal amount, DateOnly date, Guid? plaidItemId, CancellationToken ct)
     {
-        var tx = await db.Transactions.FirstOrDefaultAsync(t => t.PlaidTransactionId == oldPlaidTransactionId, ct)
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(RepointSql, new { oldPlaidTransactionId, newPlaidTransactionId, name, amount, date, plaidItemId })
             ?? throw new NotFoundException("transaction", oldPlaidTransactionId);
-        tx.PlaidTransactionId = newPlaidTransactionId;
-        tx.PlaidItemId = plaidItemId ?? tx.PlaidItemId; // a repoint without a known link keeps what the row had
-        tx.Name = name;
-        tx.Amount = amount;
-        tx.Date = date;
-        await SaveChangesCatchingConflictAsync(ct);
-        return tx;
     }
 
     public async Task<Transaction> MarkTransactionAsPaidAsync(Guid id, Guid budgetPeriodId, decimal amount, DateOnly paidDate, CancellationToken ct)
     {
-        var tx = await db.Transactions.FirstOrDefaultAsync(t => t.Id == id && t.BudgetPeriodId == budgetPeriodId, ct)
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(MarkPaidSql, new { id, budgetPeriodId, amount, paidDate })
             ?? throw new NotFoundException("transaction", id.ToString());
-        tx.IsPaid = true;
-        tx.PaidDate = paidDate;
-        tx.Amount = amount;
-        await SaveChangesCatchingConflictAsync(ct);
-        return tx;
     }
 
     public async Task<Transaction> UnmarkTransactionAsPaidAsync(Guid id, Guid budgetPeriodId, CancellationToken ct)
     {
-        var tx = await db.Transactions.FirstOrDefaultAsync(t => t.Id == id && t.BudgetPeriodId == budgetPeriodId, ct)
-            ?? throw new NotFoundException("transaction", id.ToString());
-        tx.IsPaid = false;
-        tx.PaidDate = null;
-        tx.Amount = tx.PlannedAmount;
-        await SaveChangesCatchingConflictAsync(ct);
-        return tx;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(UnmarkPaidSql, new { id, budgetPeriodId }) ?? throw new NotFoundException("transaction", id.ToString());
     }
 
     public async Task<Transaction> SetInstallmentPlanAsync(Guid id, Guid budgetPeriodId, Guid installmentFixedExpenseId, CancellationToken ct)
     {
-        var tx = await db.Transactions.FirstOrDefaultAsync(t => t.Id == id && t.BudgetPeriodId == budgetPeriodId, ct)
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(SetInstallmentSql, new { id, budgetPeriodId, installmentFixedExpenseId })
             ?? throw new NotFoundException("transaction", id.ToString());
-        tx.IsExcluded = true;
-        tx.InstallmentFixedExpenseId = installmentFixedExpenseId;
-        await SaveChangesCatchingConflictAsync(ct);
-        return tx;
     }
 
     public async Task<Transaction> ClearInstallmentPlanAsync(Guid id, Guid budgetPeriodId, CancellationToken ct)
     {
-        var tx = await db.Transactions.FirstOrDefaultAsync(t => t.Id == id && t.BudgetPeriodId == budgetPeriodId, ct)
-            ?? throw new NotFoundException("transaction", id.ToString());
-        tx.IsExcluded = false;
-        tx.InstallmentFixedExpenseId = null;
-        await SaveChangesCatchingConflictAsync(ct);
-        return tx;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(ClearInstallmentSql, new { id, budgetPeriodId }) ?? throw new NotFoundException("transaction", id.ToString());
     }
 
-    public async Task<List<Transaction>> ListByFixedExpenseAsync(Guid fixedExpenseId, CancellationToken ct) =>
-        await db.Transactions.Where(t => t.FixedExpenseId == fixedExpenseId).ToListAsync(ct);
+    public async Task<List<Transaction>> ListByFixedExpenseAsync(Guid fixedExpenseId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Transaction>(ByFixedExpenseSql, new { fixedExpenseId })).AsList();
+    }
 
     public async Task DeleteByFixedExpenseAsync(Guid fixedExpenseId, CancellationToken ct)
     {
-        await db.Transactions.Where(t => t.FixedExpenseId == fixedExpenseId).ExecuteDeleteAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeleteByFixedExpenseSql, new { fixedExpenseId });
     }
 
     public async Task<Transaction> SetTransactionExcludedAsync(Guid id, Guid budgetPeriodId, bool excluded, CancellationToken ct)
     {
-        var tx = await db.Transactions.FirstOrDefaultAsync(t => t.Id == id && t.BudgetPeriodId == budgetPeriodId, ct)
-            ?? throw new NotFoundException("transaction", id.ToString());
-        tx.IsExcluded = excluded;
-        await SaveChangesCatchingConflictAsync(ct);
-        return tx;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(SetExcludedSql, new { id, budgetPeriodId, excluded }) ?? throw new NotFoundException("transaction", id.ToString());
     }
 
-    public async Task SetFixedExpensePaidOffEarlyAsync(Guid id, CancellationToken ct) =>
-        await db.Transactions.Where(t => t.Id == id)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.FixedExpensePaidOffEarly, true), ct);
+    public async Task SetFixedExpensePaidOffEarlyAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(PaidOffEarlySql, new { id });
+    }
 
-    public async Task<List<MismatchedPeriodAssignmentRow>> ListMismatchedPeriodAssignmentsAsync(CancellationToken ct) =>
-        await (
-            from t in db.Transactions
-            where !t.PeriodOverridden
-            join p in db.BudgetPeriods on t.BudgetPeriodId equals p.Id into periods
-            from p in periods.DefaultIfEmpty()
-            where t.BudgetPeriodId == null || p == null || t.Date == null || t.Date < p.StartDate || t.Date > p.EndDate
-            select new MismatchedPeriodAssignmentRow(t.Id, t.Date, t.BudgetPeriodId, p == null ? (Guid?)null : p.BudgetProfileId)
-        ).ToListAsync(ct);
+    public async Task<List<MismatchedPeriodAssignmentRow>> ListMismatchedPeriodAssignmentsAsync(CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<MismatchRow>(MismatchedSql);
+        return rows.Select(r => new MismatchedPeriodAssignmentRow(r.TransactionId, r.Date, r.CurrentBudgetPeriodId, r.BudgetProfileId)).ToList();
+    }
 
-    public async Task<List<Transaction>> ListTransferCandidatesAsync(Guid budgetProfileId, decimal amount, DateOnly from, DateOnly to, CancellationToken ct) =>
-        await db.Transactions
-            .Where(t => t.Flow == TransactionFlow.Transfer && !t.IsExcluded && t.Amount == amount && t.Date >= from && t.Date <= to
-                && db.BudgetPeriods.Any(p => p.Id == t.BudgetPeriodId && p.BudgetProfileId == budgetProfileId))
-            .ToListAsync(ct);
+    public async Task<List<Transaction>> ListTransferCandidatesAsync(Guid budgetProfileId, decimal amount, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Transaction>(TransferCandidatesSql, new { budgetProfileId, amount, from, to })).AsList();
+    }
 
-    public async Task<List<PlaidRowKey>> ListPlaidRowKeysAsync(Guid paymentMethodId, CancellationToken ct) =>
-        await db.Transactions.AsNoTracking()
-            .Where(t => t.PaymentMethodId == paymentMethodId && t.PlaidTransactionId != null && t.Date != null)
-            .Select(t => new PlaidRowKey(t.PlaidTransactionId!, t.Date!.Value, t.Amount, t.Name ?? ""))
-            .ToListAsync(ct);
+    public async Task<List<PlaidRowKey>> ListPlaidRowKeysAsync(Guid paymentMethodId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<PlaidKeyRow>(PlaidKeysSql, new { paymentMethodId });
+        return rows.Select(r => new PlaidRowKey(r.PlaidTransactionId, r.Date, r.Amount, r.Name)).ToList();
+    }
 
-    public async Task<List<Transaction>> ListBalanceRowsAsync(IReadOnlyCollection<Guid> paymentMethodIds, DateOnly since, CancellationToken ct) =>
-        await db.Transactions.AsNoTracking()
-            .Where(t => t.PaymentMethodId != null && paymentMethodIds.Contains(t.PaymentMethodId.Value) && t.Date != null && t.Date >= since)
-            .ToListAsync(ct);
+    public async Task<List<Transaction>> ListBalanceRowsAsync(IReadOnlyCollection<Guid> paymentMethodIds, DateOnly since, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Transaction>(BalanceRowsSql, new { ids = paymentMethodIds.ToArray(), since })).AsList();
+    }
 
-    public async Task SetFlowAsync(Guid transactionId, string flow, CancellationToken ct) =>
-        await db.Transactions.Where(t => t.Id == transactionId).ExecuteUpdateAsync(s => s.SetProperty(t => t.Flow, flow), ct);
+    public async Task SetFlowAsync(Guid transactionId, string flow, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(SetFlowSql, new { id = transactionId, flow });
+    }
 
-    public async Task ReassignPeriodAsync(Guid transactionId, Guid budgetPeriodId, CancellationToken ct) =>
-        await db.Transactions.Where(t => t.Id == transactionId)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.BudgetPeriodId, budgetPeriodId), ct);
+    public async Task ReassignPeriodAsync(Guid transactionId, Guid budgetPeriodId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(ReassignSql, new { id = transactionId, budgetPeriodId });
+    }
 
     public async Task<Transaction> SetTransactionPeriodOverrideAsync(Guid transactionId, Guid newBudgetPeriodId, CancellationToken ct)
     {
-        var tx = await db.Transactions.FirstOrDefaultAsync(t => t.Id == transactionId, ct)
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Transaction>(PeriodOverrideSql, new { id = transactionId, newBudgetPeriodId })
             ?? throw new NotFoundException("transaction", transactionId.ToString());
-        tx.BudgetPeriodId = newBudgetPeriodId;
-        tx.PeriodOverridden = true;
-        await SaveChangesCatchingConflictAsync(ct);
-        return tx;
     }
 
     // ── Categories ───────────────────────────────────────────────────────────
 
-    public async Task<Category> GetCategoryAsync(int id, CancellationToken ct) =>
-        await db.Categories.FirstOrDefaultAsync(c => c.Id == id, ct)
-            ?? throw new NotFoundException("category", id.ToString());
+    public async Task<Category> GetCategoryAsync(int id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Category>(CategoryByIdSql, new { id }) ?? throw new NotFoundException("category", id.ToString());
+    }
 
-    public async Task<List<Category>> ListCategoriesAsync(Guid userId, CancellationToken ct) =>
-        await db.Categories
-            .Where(c => c.IsActive && (c.UserId == userId || c.UserId == null))
-            .OrderBy(c => c.Name)
-            .ToListAsync(ct);
+    public async Task<List<Category>> ListCategoriesAsync(Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Category>(ListCategoriesSql, new { userId })).AsList();
+    }
 
-    // Keyed on system_key, never name (issue #49) — a system category with no
-    // key (a pre-migration-000054 row that somehow missed backfill) is
-    // skipped rather than falling back to its name, so a gap stays silent
-    // rather than hiding behind a lookup that happens to still work in
-    // English.
-    public async Task<Dictionary<string, int>> ListSystemCategoriesAsync(CancellationToken ct) =>
-        await db.Categories
-            .Where(c => c.IsSystem && c.SystemKey != null)
-            .ToDictionaryAsync(c => c.SystemKey!, c => c.Id, ct);
+    // Keyed on system_key, never name (issue #49); a key-less system row is skipped rather than falling back to its name.
+    public async Task<Dictionary<string, int>> ListSystemCategoriesAsync(CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<SystemCategoryRow>(SystemCategoriesSql);
+        return rows.ToDictionary(r => r.SystemKey, r => r.Id);
+    }
 
     public async Task<List<Category>> ListCategoriesForBudgetAsync(Guid userId, Guid budgetProfileId, CancellationToken ct)
     {
-        var ids = await db.Database.SqlQuery<int>(
-            $"""
-            SELECT DISTINCT c.id AS "Value"
-            FROM category c
-            WHERE (c.user_id = {userId} AND c.is_active = TRUE)
-               OR c.user_id IS NULL
-               OR c.id IN (
-                 SELECT DISTINCT t.category_id FROM transaction t
-                 JOIN budget_period bp ON t.budget_period_id = bp.id
-                 WHERE bp.budget_profile_id = {budgetProfileId} AND t.category_id IS NOT NULL
-               )
-               OR c.id IN (
-                 SELECT DISTINCT fe.category_id FROM fixed_expense fe
-                 WHERE fe.budget_profile_id = {budgetProfileId} AND fe.category_id IS NOT NULL
-               )
-            """).ToListAsync(ct);
-
-        return await db.Categories.Where(c => ids.Contains(c.Id)).OrderBy(c => c.Name).ToListAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Category>(BudgetCategoriesSql, new { userId, budgetProfileId })).AsList();
     }
 
     public async Task<Category> CreateCategoryAsync(string name, Guid userId, string color, CancellationToken ct)
     {
-        var expenseTypeId = await db.Database.SqlQuery<int>(
-            $"""SELECT id AS "Value" FROM category_type WHERE name = 'Expense'""").FirstAsync(ct);
-
-        var category = new Category { Name = name, UserId = userId, Color = color, TypeId = expenseTypeId };
-        db.Categories.Add(category);
-        await db.SaveChangesAsync(ct);
-        return category;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<Category>(CreateCategorySql, new { name, userId, color });
     }
 
     public async Task<Category> UpdateCategoryAsync(int id, Guid userId, string name, string color, CancellationToken ct)
     {
-        var category = await db.Categories.FirstOrDefaultAsync(
-            c => c.Id == id && c.UserId == userId && !c.IsSystem, ct)
-            ?? throw new NotFoundException("category", id.ToString());
-        category.Name = name;
-        category.Color = color;
-        await db.SaveChangesAsync(ct);
-        return category;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Category>(UpdateCategorySql, new { id, userId, name, color }) ?? throw new NotFoundException("category", id.ToString());
     }
 
     public async Task<Category> UpdateSystemCategoryColorAsync(int id, string color, CancellationToken ct)
     {
-        var category = await db.Categories.FirstOrDefaultAsync(c => c.Id == id && c.IsSystem, ct)
-            ?? throw new NotFoundException("category", id.ToString());
-        category.Color = color;
-        await db.SaveChangesAsync(ct);
-        return category;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<Category>(UpdateSystemCategoryColorSql, new { id, color }) ?? throw new NotFoundException("category", id.ToString());
     }
 
     public async Task DeleteCategoryAndReassignAsync(int id, Guid userId, int replacementId, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE transaction SET category_id = {replacementId} WHERE category_id = {id}", ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE fixed_expense SET category_id = {replacementId} WHERE category_id = {id}", ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE category SET is_active = FALSE WHERE id = {id} AND user_id = {userId} AND is_system = FALSE", ct);
-        await tx.CommitAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeleteCategorySql, new { id, userId, replacementId });
     }
 
     // ── Payment methods ──────────────────────────────────────────────────────
 
-    public async Task<PaymentMethod> GetPaymentMethodAsync(Guid id, CancellationToken ct) =>
-        await db.PaymentMethods.FirstOrDefaultAsync(m => m.Id == id, ct)
-            ?? throw new NotFoundException("payment_method", id.ToString());
-
-    public async Task<List<PaymentMethod>> ListPaymentMethodsAsync(Guid budgetProfileId, CancellationToken ct) =>
-        await db.PaymentMethods
-            .Where(m => m.IsActive && db.BudgetPeople.Any(p => p.Id == m.BudgetPersonId && p.BudgetProfileId == budgetProfileId))
-            .OrderBy(m => m.Name)
-            .ToListAsync(ct);
-
-    public async Task<PaymentMethod> CreatePaymentMethodAsync(PaymentMethod method, CancellationToken ct)
+    public async Task<PaymentMethod> GetPaymentMethodAsync(Guid id, CancellationToken ct)
     {
-        db.PaymentMethods.Add(method);
-        await db.SaveChangesAsync(ct);
-        return method;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PaymentMethodRow>(PmByIdSql, new { id }))?.ToEntity() ?? throw new NotFoundException("payment_method", id.ToString());
+    }
+
+    public async Task<List<PaymentMethod>> ListPaymentMethodsAsync(Guid budgetProfileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<PaymentMethodRow>(ListPmSql, new { budgetProfileId })).Select(r => r.ToEntity()).ToList();
+    }
+
+    public async Task<PaymentMethod> CreatePaymentMethodAsync(PaymentMethod m, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleAsync<PaymentMethodRow>(CreatePmSql, new
+        {
+            name = m.Name, paymentTypeId = m.PaymentTypeId, userId = m.UserId, budgetPersonId = m.BudgetPersonId, color = m.Color, alias = m.Alias,
+            isActive = m.IsActive, plaidAccountId = m.PlaidAccountId, plaidItemId = m.PlaidItemId, balanceOwed = m.BalanceOwed,
+            balanceAsOf = m.BalanceAsOf, balanceSource = m.BalanceSource,
+        });
+        return row.ToEntity();
     }
 
     public async Task<PaymentMethod> UpdatePaymentMethodAsync(Guid id, string name, string color, string? alias, CancellationToken ct)
     {
-        var method = await db.PaymentMethods.FirstOrDefaultAsync(m => m.Id == id, ct)
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PaymentMethodRow>(UpdatePmSql, new { id, name, color, alias }))?.ToEntity()
             ?? throw new NotFoundException("payment_method", id.ToString());
-        method.Name = name;
-        method.Color = color;
-        method.Alias = alias;
-        await db.SaveChangesAsync(ct);
-        return method;
     }
 
     public async Task DeletePaymentMethodAndReassignAsync(Guid id, Guid replacementId, Guid budgetProfileId, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE transaction SET payment_method_id = {replacementId}
-            WHERE payment_method_id = {id}
-              AND budget_period_id IN (SELECT bp.id FROM budget_period bp WHERE bp.budget_profile_id = {budgetProfileId})
-            """, ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE savings_source SET payment_method_id = {replacementId}
-            WHERE payment_method_id = {id} AND budget_profile_id = {budgetProfileId}
-            """, ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE fixed_expense SET payment_method_id = {replacementId}
-            WHERE payment_method_id = {id} AND budget_profile_id = {budgetProfileId}
-            """, ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE payment_methods SET is_active = FALSE
-            WHERE id = {id}
-              AND budget_person_id IN (SELECT m.id FROM budget_to_profile_mapping m WHERE m.budget_profile_id = {budgetProfileId})
-            """, ct);
-        await tx.CommitAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeletePmSql, new { id, replacementId, budgetProfileId });
     }
 
-    public async Task<PaymentMethod?> GetPaymentMethodByPlaidAccountIdAsync(string plaidAccountId, CancellationToken ct) =>
-        await db.PaymentMethods.FirstOrDefaultAsync(m => m.PlaidAccountId == plaidAccountId && m.IsActive, ct);
+    public async Task<PaymentMethod?> GetPaymentMethodByPlaidAccountIdAsync(string plaidAccountId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PaymentMethodRow>(PmByPlaidAccountSql, new { plaidAccountId }))?.ToEntity();
+    }
 
-    public async Task<PaymentMethod?> GetPaymentMethodByUserAndNameAsync(Guid userId, string name, CancellationToken ct) =>
-        await db.PaymentMethods.FirstOrDefaultAsync(m => m.UserId == userId && m.Name == name && m.IsActive, ct);
+    public async Task<PaymentMethod?> GetPaymentMethodByUserAndNameAsync(Guid userId, string name, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryFirstOrDefaultAsync<PaymentMethodRow>(PmByUserAndNameSql, new { userId, name }))?.ToEntity();
+    }
 
     public async Task SetPaymentMethodBalanceAsync(Guid id, decimal owed, DateTimeOffset asOf, string source, CancellationToken ct)
     {
-        // Tracked update, not ExecuteUpdate: a method read earlier in the same request must show the new balance.
-        var method = await db.PaymentMethods.FirstOrDefaultAsync(m => m.Id == id, ct)
-            ?? throw new NotFoundException("payment_method", id.ToString());
-        method.BalanceOwed = owed;
-        method.BalanceAsOf = asOf;
-        method.BalanceSource = source;
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        if (await conn.ExecuteAsync(SetBalanceSql, new { id, owed, asOf, source }) == 0)
+        {
+            throw new NotFoundException("payment_method", id.ToString());
+        }
     }
 
     public async Task UpdatePaymentMethodPlaidAccountIdAsync(Guid id, string plaidAccountId, CancellationToken ct)
     {
-        var method = await db.PaymentMethods.FirstOrDefaultAsync(m => m.Id == id, ct);
-        if (method is null) return;
-        method.PlaidAccountId = plaidAccountId;
-        await db.SaveChangesAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(SetPlaidAccountSql, new { id, plaidAccountId });
     }
 
-    public async Task<List<PaymentMethod>> ListActivePaymentMethodsByPlaidItemIdAsync(Guid plaidItemId, CancellationToken ct) =>
-        await db.PaymentMethods.Where(m => m.PlaidItemId == plaidItemId && m.IsActive).ToListAsync(ct);
+    public async Task<List<PaymentMethod>> ListActivePaymentMethodsByPlaidItemIdAsync(Guid plaidItemId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<PaymentMethodRow>(PmByPlaidItemSql, new { plaidItemId })).Select(r => r.ToEntity()).ToList();
+    }
 
     public async Task DeactivatePaymentMethodAsync(Guid id, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE fixed_expense SET payment_method_id = NULL WHERE payment_method_id = {id}", ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE savings_source SET payment_method_id = NULL WHERE payment_method_id = {id}", ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE payment_methods SET is_active = FALSE WHERE id = {id}", ct);
-        await tx.CommitAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeactivatePmSql, new { id });
     }
 }

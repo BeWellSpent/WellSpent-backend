@@ -1,4 +1,5 @@
 using System.Text;
+using Npgsql;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -22,9 +23,6 @@ var config = AppConfig.Load();
 var configMs = phase.ElapsedMilliseconds;
 
 Log.Logger = new LoggerConfiguration()
-    // EF Core logs every executed SQL command (with parameters) at
-    // Information by default - useful in dev, too noisy/sensitive for prod.
-    .MinimumLevel.Override("Microsoft.EntityFrameworkCore", config.Env == "prod" ? LogEventLevel.Warning : LogEventLevel.Information)
     .Enrich.WithProperty("application", config.ApplicationName)
     .WriteTo.Console()
     .CreateLogger();
@@ -168,13 +166,22 @@ try
     // Liveness only — no dependencies. Cloud Run's own health probe target.
     app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-    // Proves the Npgsql pool + EF Core wiring actually reach the real schema.
-    app.MapGet("/health/db", async (WellSpentDbContext db) =>
+    // Proves the Npgsql pool actually reaches the real schema.
+    app.MapGet("/health/db", async (NpgsqlDataSource dataSource, ILogger<Program> logger) =>
     {
-        var canConnect = await db.Database.CanConnectAsync();
-        return canConnect
-            ? Results.Ok(new { status = "ok" })
-            : Results.Problem("Database unreachable", statusCode: StatusCodes.Status503ServiceUnavailable);
+        try
+        {
+            await using var conn = await dataSource.OpenConnectionAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "select 1";
+            await cmd.ExecuteScalarAsync();
+            return Results.Ok(new { status = "ok" });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "health.db_unreachable");
+            return Results.Problem("Database unreachable", statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
     });
 
     app.MapAuthEndpoints();

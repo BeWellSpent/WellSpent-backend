@@ -49,10 +49,7 @@ public static class FixedExpensePayoff
             }
 
             await fixedExpenses.SetPaidOffAsync(fe.Id, fe.BudgetProfileId, paidDate, ct);
-            // SetPaidOffAsync writes via ExecuteUpdateAsync, which bypasses EF's
-            // change tracker — a caller still holding this same tracked fe (or
-            // re-fetching it within the same DbContext/request) would otherwise
-            // see stale IsActive/PaidOffDate. Mirrors the tx mutation below.
+            // SetPaidOffAsync writes straight to the database; keep the caller's copy of fe in step. Mirrors the tx mutation below.
             fe.IsActive = false;
             fe.PaidOffDate = paidDate;
 

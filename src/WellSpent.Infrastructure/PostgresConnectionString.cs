@@ -8,7 +8,7 @@ namespace WellSpent.Infrastructure;
 /// secrets, because Go's pgxpool.ParseConfig accepts it directly — into an
 /// Npgsql keyword=value connection string. NpgsqlConnectionStringBuilder does
 /// not parse the URI form itself, so every .NET consumer of DATABASE_URL
-/// (the API's DbContext, the migrator) must go through this rather than
+/// (the API's data source, the migrator) must go through this rather than
 /// re-deriving the parsing, or the two could silently disagree on a param.
 /// </summary>
 public static class PostgresConnectionString

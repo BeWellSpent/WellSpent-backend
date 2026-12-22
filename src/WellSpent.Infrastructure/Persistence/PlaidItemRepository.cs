@@ -17,17 +17,14 @@ public sealed class PlaidItemRepository(NpgsqlDataSource dataSource) : IPlaidIte
     private const string ByUserSql = "select " + Cols + " from plaid_item where user_id = @userId order by created_at desc";
     private const string NonDisconnectedSql = "select " + Cols + " from plaid_item where status <> 'disconnected'";
 
-    // The owner's display name, plan and activity come through a lateral subquery so the plaid_item columns stay unqualified.
     private const string WithOwnerSql =
-        "select " + Cols + ", o.owner_name as OwnerName, o.owner_plan as OwnerPlan, o.owner_last_active_at as OwnerLastActiveAt " +
-        "from plaid_item pi join lateral (select case when length(trim(coalesce(first_name, '') || ' ' || coalesce(last_name, ''))) > 0 " +
-        "then trim(coalesce(first_name, '') || ' ' || coalesce(last_name, '')) else email end as owner_name, plan as owner_plan, last_active_at as owner_last_active_at " +
-        "from users where users.id = pi.user_id) o on true " +
+        "select " + Cols + ", owner_name as OwnerName, owner_plan as OwnerPlan, owner_last_active_at as OwnerLastActiveAt " +
+        "from plaid_item_with_owner pi " +
         "where pi.budget_profile_id = @profileId and (pi.status <> 'disconnected' or (@recentSince::timestamptz is not null " +
         "and pi.disconnect_reason = 'inactivity' and pi.disconnected_at >= @recentSince " +
         "and not exists (select 1 from plaid_item newer where newer.budget_profile_id = pi.budget_profile_id and newer.user_id = pi.user_id " +
         "and newer.institution_id = pi.institution_id and newer.created_at > pi.created_at))) " +
-        "order by o.owner_name, pi.created_at desc";
+        "order by pi.owner_name, pi.created_at desc";
     private const string UsersByIdSql = "select " + SqlColumns.User + " from users where id = any(@ids)";
     private const string SetInactivitySql = "update plaid_item set inactivity_notice_stage = @stage, inactivity_notice_at = @at where id = @id";
     private const string MarkDisconnectedSql =

@@ -109,8 +109,6 @@ public sealed record CreateChangelogItemInput(string ChangeType, Dictionary<stri
 
 
 /// <summary>
-/// Publishes one release and all its items as one atomic save (EF Core wraps
-/// a single SaveChanges in an implicit transaction) — see
-/// IChangelogRepository.CreateReleaseAsync's doc comment for how this differs
-/// from Go's unwrapped per-item loop.
+/// Publishes one release and all its items as one atomic save — see
+/// IChangelogRepository.CreateReleaseAsync.
 /// </summary>
