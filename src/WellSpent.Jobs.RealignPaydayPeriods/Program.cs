@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WellSpent.Application;
@@ -9,6 +9,7 @@ using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
 using WellSpent.Infrastructure;
 using WellSpent.Infrastructure.Configuration;
+using Npgsql;
 
 // Manual ops tool — not deployed. Re-checks every paydays budget's latest period boundary against
 // its real paychecks and pulls a late-found earlier one back, through the same code path the live
@@ -32,7 +33,7 @@ var only = args.FirstOrDefault(a => a.StartsWith("--profile=", StringComparison.
 
 var config = AppConfig.Load();
 var services = new ServiceCollection();
-services.AddLogging(b => b.AddConsole().AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning));
+services.AddLogging(b => b.AddConsole());
 services.AddInfrastructure(config, applicationName: $"wellspent-realign-periods-{config.Env}");
 services.AddApplication();
 services.Configure<AuthOptions>(o =>
@@ -42,6 +43,7 @@ services.Configure<AuthOptions>(o =>
     o.EncryptionKey = config.EncryptionKey;
 });
 await using var provider = services.BuildServiceProvider();
+var dataSource = provider.GetRequiredService<NpgsqlDataSource>();
 var logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("RealignPaydayPeriods");
 
 List<Guid> profileIds;
@@ -55,8 +57,8 @@ var failed = 0;
 if (args.Contains("--suggest-transfers"))
 {
     List<Guid> allProfileIds;
-    await using (var listScope = provider.CreateAsyncScope())
-        allProfileIds = await listScope.ServiceProvider.GetRequiredService<WellSpentDbContext>().BudgetProfiles.Select(p => p.Id).ToListAsync();
+    await using (var conn = await dataSource.OpenConnectionAsync())
+        allProfileIds = (await conn.QueryAsync<Guid>("select id from budget_profile")).AsList();
     if (only is not null) allProfileIds = allProfileIds.Where(id => id.ToString() == only).ToList();
 
     foreach (var profileId in allProfileIds)
@@ -101,21 +103,21 @@ if (args.Contains("--remove-reimported"))
         return 2;
     }
 
-    await using var scope = provider.CreateAsyncScope();
-    var db = scope.ServiceProvider.GetRequiredService<WellSpentDbContext>();
+    var profile = Guid.Parse(only);
     try
     {
         // Transactions carry no creation time, so insert order (xmin) is the marker: everything inserted from the
         // first row behind a review created after the reconnect onward belongs to the new import.
-        var copies = await db.Database.SqlQuery<ReimportedCopy>($@"
+        await using var queryConn = await dataSource.OpenConnectionAsync();
+        var copies = (await queryConn.QueryAsync<ReimportedCopy>(@"
             with m as (
               select min(t.xmin::text::bigint) as s from transaction t
               join transaction_review r on r.transaction_id = t.id join budget_period bp on bp.id = r.budget_period_id
-              where bp.budget_profile_id = {Guid.Parse(only)} and r.created_at >= {since}),
+              where bp.budget_profile_id = @profile and r.created_at >= @since),
             x as (
               select t.id, t.payment_method_id as pm, t.date, t.amount, t.name, t.flow, t.xmin::text::bigint as x
               from transaction t join budget_period bp on bp.id = t.budget_period_id
-              where bp.budget_profile_id = {Guid.Parse(only)} and t.plaid_transaction_id is not null),
+              where bp.budget_profile_id = @profile and t.plaid_transaction_id is not null),
             g as (
               select pm, date, amount, name, flow, count(*) filter (where x < (select s from m)) as old_n
               from x group by pm, date, amount, name, flow),
@@ -125,7 +127,7 @@ if (args.Contains("--remove-reimported"))
               from x join g on g.pm is not distinct from x.pm and g.date = x.date and g.amount = x.amount and g.name = x.name and g.flow = x.flow
               where x.x >= (select s from m) and g.old_n >= 1)
             select c.id as ""Id"", c.date as ""Date"", c.amount as ""Amount"", left(c.name, 30) as ""Name"", left(coalesce(p.name, ''), 20) as ""Account""
-            from c left join payment_methods p on p.id = c.pm where c.rn <= c.old_n order by c.date, c.name").ToListAsync();
+            from c left join payment_methods p on p.id = c.pm where c.rn <= c.old_n order by c.date, c.name", new { profile, since })).AsList();
 
         Console.WriteLine($"{only}: {copies.Count} re-imported copies (newer rows with an older twin)");
         foreach (var byAccount in copies.GroupBy(c => c.Account))
@@ -136,10 +138,12 @@ if (args.Contains("--remove-reimported"))
         if (!apply || copies.Count == 0) { Console.WriteLine("  (dry run: nothing written)"); return 0; }
 
         var ids = copies.Select(c => c.Id).ToList();
-        var before = await db.Transactions.CountAsync(t => db.BudgetPeriods.Any(p => p.Id == t.BudgetPeriodId && p.BudgetProfileId == Guid.Parse(only)));
-        await using var dbTx = await db.Database.BeginTransactionAsync();
-        var deleted = await db.Transactions.Where(t => ids.Contains(t.Id)).ExecuteDeleteAsync();
-        var after = await db.Transactions.CountAsync(t => db.BudgetPeriods.Any(p => p.Id == t.BudgetPeriodId && p.BudgetProfileId == Guid.Parse(only)));
+        var before = await TransactionCount.OfAsync(dataSource, profile);
+        await using var dbTx = UnitOfWork.Begin();
+        int deleted;
+        await using (var deleteConn = await dataSource.OpenConnectionAsync())
+            deleted = await deleteConn.ExecuteAsync("delete from transaction where id = any(@ids)", new { ids = ids.ToArray() });
+        var after = await TransactionCount.OfAsync(dataSource, profile);
         // Only the listed copies may go: nothing else in the budget may change.
         if (deleted != ids.Count || after != before - ids.Count)
         {
@@ -168,7 +172,6 @@ if (args.Contains("--audit-late-matches"))
         var sp = scope.ServiceProvider;
         var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
         var transactions = sp.GetRequiredService<ITransactionRepository>();
-        var db = sp.GetRequiredService<WellSpentDbContext>();
         try
         {
             var periods = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).ToDictionary(p => p.Id);
@@ -177,9 +180,13 @@ if (args.Contains("--audit-late-matches"))
                 foreach (var t in await transactions.ListTransactionsAsync(p.Id, null, null, null, CancellationToken.None) ?? [])
                     byId[t.Id] = t;
             var importIds = byId.Keys.ToList();
-            var reviews = await db.TransactionReviews.Where(r => r.Status == "confirmed" && importIds.Contains(r.TransactionId)).ToListAsync();
+            List<ReviewRef> reviews;
+            await using (var reviewConn = await dataSource.OpenConnectionAsync())
+                reviews = (await reviewConn.QueryAsync<ReviewRef>(
+                    "select id as Id, transaction_id as TransactionId, matched_transaction_id as MatchedTransactionId from transaction_review where status = 'confirmed' and transaction_id = any(@importIds)",
+                    new { importIds = importIds.ToArray() })).AsList();
 
-            var cases = new List<(TransactionReview Review, Transaction Import, Transaction Bill, bool DuplicateBill)>();
+            var cases = new List<(ReviewRef Review, Transaction Import, Transaction Bill, bool DuplicateBill)>();
             foreach (var r in reviews)
             {
                 if (!byId.TryGetValue(r.TransactionId, out var import) || !byId.TryGetValue(r.MatchedTransactionId, out var bill)) continue;
@@ -202,7 +209,7 @@ if (args.Contains("--audit-late-matches"))
             if (!apply || cases.Count == 0) continue;
 
             var (countBefore, sumBefore) = (byId.Count, byId.Values.Sum(t => t.Amount));
-            await using var dbTx = await db.Database.BeginTransactionAsync();
+            await using var dbTx = UnitOfWork.Begin();
             var created = 0; var deleted = 0; var unpaid = 0;
             foreach (var c in cases)
             {
@@ -213,9 +220,9 @@ if (args.Contains("--audit-late-matches"))
                     TransactionTypeId = 1, FixedExpenseId = c.Bill.FixedExpenseId, Flow = c.Bill.Flow, IsPaid = true, PaidDate = c.Import.Date,
                 }, CancellationToken.None);
                 created++;
-                var review = await db.TransactionReviews.FirstAsync(r => r.Id == c.Review.Id);
-                review.MatchedTransactionId = fresh.Id; // before the old bill goes: its delete would cascade this review away
-                await db.SaveChangesAsync();
+                // Before the old bill goes: its delete would cascade this review away.
+                await using (var repointConn = await dataSource.OpenConnectionAsync())
+                    await repointConn.ExecuteAsync("update transaction_review set matched_transaction_id = @matchedId where id = @id", new { matchedId = fresh.Id, id = c.Review.Id });
                 if (c.DuplicateBill) { await transactions.DeleteTransactionAsync(c.Bill.Id, c.Bill.BudgetPeriodId, CancellationToken.None); deleted++; }
                 else { await transactions.UnmarkTransactionAsPaidAsync(c.Bill.Id, c.Bill.BudgetPeriodId!.Value, CancellationToken.None); unpaid++; }
                 logger.LogInformation("late_match.repaired profile_id={ProfileId} import_id={ImportId} old_bill_id={OldBillId} new_bill_id={NewBillId} old_bill={Action}",
@@ -258,7 +265,6 @@ if (args.Contains("--audit-missing-imports"))
         var plaidItems = sp.GetRequiredService<IPlaidItemRepository>();
         var plaid = sp.GetRequiredService<WellSpent.Application.Abstractions.IPlaidClient>();
         var crypto = sp.GetRequiredService<WellSpent.Application.Abstractions.ICryptoService>();
-        var db = sp.GetRequiredService<WellSpentDbContext>();
         try
         {
             var periods = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).OrderBy(p => p.StartDate).ToList();
@@ -308,7 +314,7 @@ if (args.Contains("--audit-missing-imports"))
             if (!apply || toImport.Count == 0) { if (!apply) Console.WriteLine("  (dry run: nothing written)"); continue; }
 
             var (countBefore, sumBefore) = (existing.Count, existing.Sum(t => t.Amount));
-            await using var dbTx = await db.Database.BeginTransactionAsync();
+            await using var dbTx = UnitOfWork.Begin();
             foreach (var (tx, flow, method, period, itemId) in toImport)
             {
                 var (categoryKey, categoryId) = WellSpent.Application.Plaid.PlaidSyncCategoryResolution.ResolveId(tx.Name, tx.PfcPrimary, tx.PfcDetailed, categoryIds);
@@ -357,7 +363,6 @@ if (args.Contains("--audit-posted-dates"))
         var plaidItems = sp.GetRequiredService<IPlaidItemRepository>();
         var plaid = sp.GetRequiredService<WellSpent.Application.Abstractions.IPlaidClient>();
         var crypto = sp.GetRequiredService<WellSpent.Application.Abstractions.ICryptoService>();
-        var db = sp.GetRequiredService<WellSpentDbContext>();
         try
         {
             var periods = (await profiles.ListPeriodsAsync(profileId, CancellationToken.None)).ToDictionary(p => p.Id);
@@ -399,7 +404,7 @@ if (args.Contains("--audit-posted-dates"))
             var before = new List<Transaction>();
             foreach (var p in periods.Values) before.AddRange(await transactions.ListTransactionsAsync(p.Id, null, null, null, CancellationToken.None) ?? []);
             var (countBefore, sumBefore) = (before.Count, before.Sum(t => t.Amount));
-            await using var dbTx = await db.Database.BeginTransactionAsync();
+            await using var dbTx = UnitOfWork.Begin();
             foreach (var c in candidates)
             {
                 await transactions.RepointTransactionPlaidIdAsync(c.Local.PlaidTransactionId ?? c.PlaidId, c.PlaidId, c.Local.Name ?? "", c.Local.Amount, c.NewDate, null, CancellationToken.None);
@@ -437,7 +442,6 @@ if (args.Contains("--audit-boundaries"))
         var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
         var transactions = sp.GetRequiredService<ITransactionRepository>();
         var trigger = sp.GetRequiredService<PaycheckPeriodTrigger>();
-        var db = sp.GetRequiredService<WellSpentDbContext>();
         try
         {
             var profile = await profiles.GetByIdAsync(profileId, CancellationToken.None);
@@ -455,7 +459,7 @@ if (args.Contains("--audit-boundaries"))
             }
 
             var before = await Snapshot();
-            await using var dbTx = apply ? await db.Database.BeginTransactionAsync() : null;
+            await using var dbTx = apply ? UnitOfWork.Begin() : null;
             Console.WriteLine($"{profileId}: {periods.Count} periods");
             var effectiveStart = periods.Count > 0 ? periods[0].StartDate : default;
             var deletedIds = new HashSet<Guid>();
@@ -530,7 +534,6 @@ if (pairTransfers)
     var sp = scope.ServiceProvider;
     var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
     var transactions = sp.GetRequiredService<ITransactionRepository>();
-    var db = sp.GetRequiredService<WellSpentDbContext>();
 
     var all = new List<Transaction>();
     foreach (var period in await profiles.ListPeriodsAsync(profileId, CancellationToken.None))
@@ -551,7 +554,7 @@ if (pairTransfers)
     if (!apply || pairs.Count == 0) return 0;
 
     var sumBefore = all.Sum(t => t.Amount);
-    await using var dbTx = await db.Database.BeginTransactionAsync();
+    await using var dbTx = UnitOfWork.Begin();
     foreach (var (o, i) in pairs)
     {
         await transactions.SetFlowAsync(o.Id, TransactionFlow.OwnTransfer, CancellationToken.None);
@@ -581,7 +584,6 @@ if (fillMissing)
         var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
         var transactions = sp.GetRequiredService<ITransactionRepository>();
         var fixedExpenses = sp.GetRequiredService<IFixedExpenseRepository>();
-        var db = sp.GetRequiredService<WellSpentDbContext>();
         try
         {
             var profile = await profiles.GetByIdAsync(profileId, CancellationToken.None);
@@ -604,7 +606,7 @@ if (fillMissing)
             foreach (var m in missing.Order()) Console.WriteLine($"    {m}");
             if (!apply || missing.Count == 0) continue;
 
-            await using var dbTx = await db.Database.BeginTransactionAsync();
+            await using var dbTx = UnitOfWork.Begin();
             if (onlyBill is null)
             {
                 await BudgetPeriodRollover.SpawnFixedExpensesAsync(profiles, transactions, fixedExpenses, logger, profile, latest.Id, latest.StartDate, latest.EndDate, CancellationToken.None);
@@ -643,7 +645,6 @@ foreach (var profileId in profileIds)
     var profiles = sp.GetRequiredService<IBudgetProfileRepository>();
     var transactions = sp.GetRequiredService<ITransactionRepository>();
     var trigger = sp.GetRequiredService<PaycheckPeriodTrigger>();
-    var db = sp.GetRequiredService<WellSpentDbContext>();
 
     try
     {
@@ -666,7 +667,7 @@ foreach (var profileId in profileIds)
                 .Where(t => t.Flow == TransactionFlow.Income && !t.IsExcluded && t.Date is not null));
 
         var before = await Snapshot();
-        await using var dbTx = apply ? await db.Database.BeginTransactionAsync() : null;
+        await using var dbTx = apply ? UnitOfWork.Begin() : null;
 
         PaycheckPeriodTrigger.Outcome? applied = null;
         foreach (var deposit in candidates.OrderBy(t => t.Date))
@@ -709,4 +710,34 @@ foreach (var profileId in profileIds)
 Console.WriteLine(failed == 0 ? "done" : $"done with {failed} failed budget(s)");
 return failed == 0 ? 0 : 1;
 
-internal sealed record ReimportedCopy(Guid Id, DateOnly Date, decimal Amount, string Name, string Account);
+internal sealed record ReimportedCopy(Guid Id, DateTime Date, decimal Amount, string Name, string Account);
+
+internal sealed record ReviewRef(Guid Id, Guid TransactionId, Guid MatchedTransactionId);
+
+internal static class TransactionCount
+{
+    public static async Task<long> OfAsync(NpgsqlDataSource dataSource, Guid profileId)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.ExecuteScalarAsync<long>(
+            "select count(*) from transaction t join budget_period p on p.id = t.budget_period_id where p.budget_profile_id = @profileId", new { profileId });
+    }
+}
+
+// One ambient transaction: Npgsql reuses a single physical connection for every sequential repository call inside it,
+// so leaving without CommitAsync (rollback, or an exception) undoes all of them. Repositories must not open two connections at once.
+internal sealed class UnitOfWork : IAsyncDisposable
+{
+    private readonly System.Transactions.TransactionScope _scope = new(
+        System.Transactions.TransactionScopeOption.Required,
+        new System.Transactions.TransactionOptions { Timeout = TimeSpan.FromMinutes(10) },
+        System.Transactions.TransactionScopeAsyncFlowOption.Enabled);
+
+    public static UnitOfWork Begin() => new();
+
+    public Task CommitAsync() { _scope.Complete(); return Task.CompletedTask; }
+
+    public Task RollbackAsync() => Task.CompletedTask;
+
+    public ValueTask DisposeAsync() { _scope.Dispose(); return ValueTask.CompletedTask; }
+}

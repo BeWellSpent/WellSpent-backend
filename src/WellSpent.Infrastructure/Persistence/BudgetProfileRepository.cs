@@ -1,432 +1,492 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
+using Npgsql;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Infrastructure.Persistence;
 
-public sealed class BudgetProfileRepository(WellSpentDbContext db) : IBudgetProfileRepository
+public sealed class BudgetProfileRepository(NpgsqlDataSource dataSource) : IBudgetProfileRepository
 {
-    // ── Profile ──────────────────────────────────────────────────────────────
+    private const string ProfileCols = SqlColumns.BudgetProfile;
+    private const string PersonCols = SqlColumns.BudgetPerson;
+    private const string PeriodCols = SqlColumns.BudgetPeriod;
+    private const string IncomeCols = SqlColumns.IncomeSource;
+    private const string EntryCols = SqlColumns.IncomeEntry;
+    private const string SavingsCols = SqlColumns.SavingsSource;
 
-    public async Task<List<BudgetProfile>> ListByUserIdAsync(Guid userId, CancellationToken ct) =>
-        await db.BudgetProfiles.Where(p => p.UserId == userId)
-            .OrderByDescending(p => p.CreatedAt).ToListAsync(ct);
+    // ── Profile ──
+    private const string ProfilesByUserSql = "select " + ProfileCols + " from budget_profile where user_id = @userId order by created_at desc";
+    private const string ProfilesByUserOrMemberSql =
+        "select " + ProfileCols + " from budget_profile p where user_id = @userId or exists " +
+        "(select 1 from budget_to_profile_mapping m where m.budget_profile_id = p.id and m.user_id = @userId and m.is_active) order by created_at desc";
+    private const string ProfileByIdSql = "select " + ProfileCols + " from budget_profile where id = @id";
+    private const string ProfileNameExistsSql = "select exists (select 1 from budget_profile where name = @name and user_id = @userId)";
+    private const string CreateProfileSql =
+        "insert into budget_profile (user_id, name, cycle, country_code, auto_update_planned_amount, period_mode, period_close_day) " +
+        "values (@userId, @name, @cycle, @countryCode, @autoUpdatePlannedAmount, @periodMode, @periodCloseDay) returning " + ProfileCols;
+    private const string UpdateProfileSql = "update budget_profile set name = @name, cycle = @cycle where id = @id returning " + ProfileCols;
+    private const string SetAutoUpdateSql = "update budget_profile set auto_update_planned_amount = @enabled where id = @id returning " + ProfileCols;
+    private const string DeleteProfileSql = "delete from budget_profile where id = @id";
+    private const string PaymentMethodIdsSql =
+        "select pm.id from payment_methods pm join budget_to_profile_mapping btpm on btpm.id = pm.budget_person_id where btpm.budget_profile_id = @profileId";
+    private const string DeletePaymentMethodsSql = "delete from payment_methods where id = any(@ids)";
+    private const string SetPeriodSettingsSql = "update budget_profile set period_mode = @mode, period_close_day = @closeDay where id = @id returning " + ProfileCols;
+    private const string PaydaysProfilesSql = "select id from budget_profile where period_mode = 'paydays'";
 
-    public async Task<List<BudgetProfile>> ListByUserOrMemberAsync(Guid userId, CancellationToken ct) =>
-        await db.BudgetProfiles
-            .Where(p => p.UserId == userId ||
-                db.BudgetPeople.Any(m => m.BudgetProfileId == p.Id && m.UserId == userId && m.IsActive))
-            .OrderByDescending(p => p.CreatedAt).ToListAsync(ct);
+    // ── Income ──
+    private const string IncomeSourcesSql = "select " + IncomeCols + " from income_source where budget_profile_id = @profileId order by id";
+    private const string AddIncomeSourceSql =
+        "insert into income_source (budget_profile_id, budget_person_id, name, income_type, default_amount, recurring, payment_frequency, before_tax, anchor_date, " +
+        "early_arrival_tolerance_days, effective_from, effective_to, adjust_for_weekends, starts_period) " +
+        "values (@budgetProfileId, @budgetPersonId, @name, @incomeType, @defaultAmount, @recurring, @paymentFrequency, @beforeTax, @anchorDate, " +
+        "@earlyArrivalToleranceDays, @effectiveFrom, @effectiveTo, @adjustForWeekends, @startsPeriod) returning " + IncomeCols;
+    private const string UpdatePeriodDatesSql = "update budget_period set start_date = @start, end_date = @end, end_confirmed = @endConfirmed where id = @id";
+    private const string ClearStartsPeriodSql =
+        "update income_source set starts_period = false where budget_profile_id = @profileId and budget_person_id = @personId and id <> @exceptSourceId and effective_to is null and starts_period";
+    private const string UpdateIncomeSourceSql =
+        "update income_source set name = @name, income_type = @incomeType, default_amount = @defaultAmount, recurring = @recurring, budget_person_id = @budgetPersonId, " +
+        "payment_frequency = @paymentFrequency, before_tax = @beforeTax, anchor_date = @anchorDate, early_arrival_tolerance_days = @earlyArrivalToleranceDays, " +
+        "adjust_for_weekends = @adjustForWeekends, starts_period = @startsPeriod where id = @id and budget_profile_id = @budgetProfileId returning " + IncomeCols;
+    private const string DeleteIncomeSourceSql = "delete from income_source where id = @id and budget_profile_id = @profileId";
+    private const string SetEffectiveToSql = "update income_source set effective_to = @effectiveTo where id = @id";
+    private const string IncomeEntriesSql = "select " + EntryCols + " from income_entry where budget_period_id = @periodId order by id";
+    private const string CreateIncomeEntrySql =
+        "insert into income_entry (budget_period_id, income_source_id, budget_person_id, name, amount) " +
+        "values (@budgetPeriodId, @incomeSourceId, @budgetPersonId, @name, @amount) returning " + EntryCols;
+    private const string UpdateIncomeEntrySql = "update income_entry set amount = @amount where id = @id and budget_period_id = @periodId returning " + EntryCols;
 
-    public async Task<BudgetProfile> GetByIdAsync(Guid id, CancellationToken ct) =>
-        await db.BudgetProfiles.FirstOrDefaultAsync(p => p.Id == id, ct)
-            ?? throw new NotFoundException("budget_profile", id.ToString());
+    // ── Savings ──
+    private const string SavingsByIdSql = "select " + SavingsCols + " from savings_source where id = @id and budget_profile_id = @profileId";
+    private const string AddSavingsSql =
+        "insert into savings_source (budget_profile_id, budget_person_id, name, amount, frequency, is_tax_reserve, federal_amount, state_amount, payment_method_id, payment_days) " +
+        "values (@budgetProfileId, @budgetPersonId, @name, @amount, @frequency, @isTaxReserve, @federalAmount, @stateAmount, @paymentMethodId, @paymentDays) returning " + SavingsCols;
+    private const string ListSavingsSql = "select " + SavingsCols + " from savings_source where budget_profile_id = @profileId order by id";
+    private const string UpdateSavingsSql =
+        "update savings_source set name = @name, amount = @amount, frequency = @frequency, budget_person_id = @budgetPersonId, payment_method_id = @paymentMethodId, " +
+        "payment_days = @paymentDays where id = @id and budget_profile_id = @budgetProfileId returning " + SavingsCols;
+    private const string DeleteSavingsSql = "delete from savings_source where id = @id and budget_profile_id = @profileId";
+    // Targets the partial unique index (budget_profile_id, budget_person_id) WHERE is_tax_reserve.
+    private const string UpsertTaxReserveSql =
+        "insert into savings_source (budget_profile_id, budget_person_id, name, amount, frequency, is_tax_reserve, federal_amount, state_amount) " +
+        "values (@profileId, @personId, 'Future Tax Payment', @amount, 'monthly', true, @federalAmount, @stateAmount) " +
+        "on conflict (budget_profile_id, budget_person_id) where is_tax_reserve = true do update set " +
+        "amount = excluded.amount, federal_amount = excluded.federal_amount, state_amount = excluded.state_amount returning " + SavingsCols;
+    private const string DeleteTaxReserveSql = "delete from savings_source where budget_profile_id = @profileId and is_tax_reserve";
+    private const string PaymentMethodPersonSql = "select budget_person_id from payment_methods where id = @paymentMethodId";
+    private const string PaymentMethodExistsSql = "select exists (select 1 from payment_methods where id = @paymentMethodId)";
 
-    public async Task<bool> ExistsByNameAndUserAsync(string name, Guid userId, CancellationToken ct) =>
-        await db.BudgetProfiles.AnyAsync(p => p.Name == name && p.UserId == userId, ct);
+    // ── Period ──
+    private const string CreatePeriodSql =
+        "insert into budget_period (budget_profile_id, start_date, end_date, is_archived, end_confirmed) " +
+        "values (@budgetProfileId, @startDate, @endDate, @isArchived, @endConfirmed) returning " + PeriodCols;
+    private const string PeriodByIdSql = "select " + PeriodCols + " from budget_period where id = @id";
+    private const string ListPeriodsSql = "select " + PeriodCols + " from budget_period where budget_profile_id = @profileId order by start_date desc";
+    private const string LatestPeriodSql = "select " + PeriodCols + " from budget_period where budget_profile_id = @profileId order by start_date desc limit 1";
+    private const string PeriodByDateSql =
+        "select " + PeriodCols + " from budget_period where budget_profile_id = @profileId and start_date <= @date and end_date >= @date order by start_date desc limit 1";
+    private const string ArchivePeriodSql = "update budget_period set is_archived = true where id = @id";
+    private const string ExpiredProfilesSql =
+        "select bp.budget_profile_id from budget_period bp where bp.end_date <= @cutoff and not exists " +
+        "(select 1 from budget_period bp2 where bp2.budget_profile_id = bp.budget_profile_id and bp2.start_date > bp.start_date)";
 
-    public async Task<BudgetProfile> CreateAsync(BudgetProfile profile, CancellationToken ct)
+    // ── People ──
+    private const string ListPeopleSql = "select " + PersonCols + " from budget_to_profile_mapping where budget_profile_id = @profileId and is_active order by id";
+    private const string PersonSql = "select " + PersonCols + " from budget_to_profile_mapping where id = @personId and budget_profile_id = @profileId";
+    private const string PersonByIdSql = "select " + PersonCols + " from budget_to_profile_mapping where id = @personId";
+    private const string PersonByUserSql =
+        "select " + PersonCols + " from budget_to_profile_mapping where budget_profile_id = @profileId and user_id = @userId and is_active limit 1";
+    private const string PersonForUserExistsSql =
+        "select exists (select 1 from budget_to_profile_mapping where budget_profile_id = @profileId and user_id = @userId and is_active)";
+    private const string PersonNameExistsSql =
+        "select exists (select 1 from budget_to_profile_mapping where budget_profile_id = @profileId and user_name = @userName and is_active)";
+    private const string AddPersonSql =
+        "insert into budget_to_profile_mapping (budget_profile_id, user_name, user_id, is_active, color, role, plan_chart_type, overview_chart_type, manual_match_review_enabled, focused_view_enabled) " +
+        "values (@budgetProfileId, @userName, @userId, @isActive, @color, @role, @planChartType, @overviewChartType, @manualMatchReviewEnabled, @focusedViewEnabled) returning " + PersonCols;
+    private const string PersonColorSql =
+        "update budget_to_profile_mapping set color = @color where id = @personId and budget_profile_id = @profileId and is_active returning " + PersonCols;
+    private const string PersonRoleSql =
+        "update budget_to_profile_mapping set role = @role where id = @personId and budget_profile_id = @profileId and is_active returning " + PersonCols;
+    private const string PersonPrefsSql =
+        "update budget_to_profile_mapping set plan_chart_type = @planChartType, overview_chart_type = @overviewChartType " +
+        "where budget_profile_id = @profileId and user_id = @userId and is_active returning " + PersonCols;
+    private const string PersonMatchReviewSql =
+        "update budget_to_profile_mapping set manual_match_review_enabled = @enabled where budget_profile_id = @profileId and user_id = @userId and is_active returning " + PersonCols;
+    private const string PersonFocusedSql =
+        "update budget_to_profile_mapping set focused_view_enabled = @enabled where budget_profile_id = @profileId and user_id = @userId and is_active returning " + PersonCols;
+    private const string LinkPersonSql =
+        "update budget_to_profile_mapping set user_id = @userId, role = @role where id = @personId and is_active returning " + PersonCols;
+    private const string RemovePersonSql = "call soft_remove_person(@personId, @profileId)";
+    private const string RemovePersonReassignSql =
+        "call soft_remove_person_and_reassign(@personId, @profileId, @replacementPaymentMethodId, @replacementPersonId)";
+
+    // ── Profile ──
+
+    public async Task<List<BudgetProfile>> ListByUserIdAsync(Guid userId, CancellationToken ct)
     {
-        db.BudgetProfiles.Add(profile);
-        await db.SaveChangesAsync(ct);
-        return profile;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<BudgetProfile>(ProfilesByUserSql, new { userId })).AsList();
+    }
+
+    public async Task<List<BudgetProfile>> ListByUserOrMemberAsync(Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<BudgetProfile>(ProfilesByUserOrMemberSql, new { userId })).AsList();
+    }
+
+    public async Task<BudgetProfile> GetByIdAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetProfile>(ProfileByIdSql, new { id }) ?? throw new NotFoundException("budget_profile", id.ToString());
+    }
+
+    public async Task<bool> ExistsByNameAndUserAsync(string name, Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.ExecuteScalarAsync<bool>(ProfileNameExistsSql, new { name, userId });
+    }
+
+    public async Task<BudgetProfile> CreateAsync(BudgetProfile p, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<BudgetProfile>(CreateProfileSql, new
+        {
+            userId = p.UserId, name = p.Name, cycle = p.Cycle, countryCode = p.CountryCode, autoUpdatePlannedAmount = p.AutoUpdatePlannedAmount,
+            periodMode = p.PeriodMode, periodCloseDay = p.PeriodCloseDay,
+        });
     }
 
     public async Task<BudgetProfile> UpdateAsync(Guid id, string name, string cycle, CancellationToken ct)
     {
-        var profile = await GetByIdAsync(id, ct);
-        profile.Name = name;
-        profile.Cycle = cycle;
-        await db.SaveChangesAsync(ct);
-        return profile;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetProfile>(UpdateProfileSql, new { id, name, cycle }) ?? throw new NotFoundException("budget_profile", id.ToString());
     }
 
     public async Task<BudgetProfile> SetAutoUpdatePlannedAmountAsync(Guid id, bool enabled, CancellationToken ct)
     {
-        var profile = await GetByIdAsync(id, ct);
-        profile.AutoUpdatePlannedAmount = enabled;
-        await db.SaveChangesAsync(ct);
-        return profile;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetProfile>(SetAutoUpdateSql, new { id, enabled }) ?? throw new NotFoundException("budget_profile", id.ToString());
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken ct)
     {
-        await db.BudgetProfiles.Where(p => p.Id == id).ExecuteDeleteAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeleteProfileSql, new { id });
     }
 
-    public async Task<List<Guid>> ListPaymentMethodIdsByBudgetProfileAsync(Guid profileId, CancellationToken ct) =>
-        // EF Core's SqlQuery<T> for a scalar type requires the result column
-        // aliased exactly "Value" — it wraps the query and selects that name.
-        await db.Database.SqlQuery<Guid>(
-            $"""
-            SELECT pm.id AS "Value" FROM payment_methods pm
-            JOIN budget_to_profile_mapping btpm ON btpm.id = pm.budget_person_id
-            WHERE btpm.budget_profile_id = {profileId}
-            """).ToListAsync(ct);
+    public async Task<List<Guid>> ListPaymentMethodIdsByBudgetProfileAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Guid>(PaymentMethodIdsSql, new { profileId })).AsList();
+    }
 
     public async Task DeletePaymentMethodsByIdsAsync(List<Guid> ids, CancellationToken ct)
     {
         if (ids.Count == 0) return;
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"DELETE FROM payment_methods WHERE id = ANY({ids.ToArray()})", ct);
-    }
-
-    // ── Income sources ───────────────────────────────────────────────────────
-
-    public async Task<List<IncomeSource>> ListIncomeSourcesAsync(Guid profileId, CancellationToken ct) =>
-        await db.IncomeSources.Where(s => s.BudgetProfileId == profileId).OrderBy(s => s.Id).ToListAsync(ct);
-
-    public async Task<IncomeSource> AddIncomeSourceAsync(IncomeSource source, CancellationToken ct)
-    {
-        db.IncomeSources.Add(source);
-        await db.SaveChangesAsync(ct);
-        return source;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeletePaymentMethodsSql, new { ids = ids.ToArray() });
     }
 
     public async Task<BudgetProfile> SetPeriodSettingsAsync(Guid id, string mode, int? closeDay, CancellationToken ct)
     {
-        var profile = await GetByIdAsync(id, ct);
-        profile.PeriodMode = mode;
-        profile.PeriodCloseDay = closeDay;
-        await db.SaveChangesAsync(ct);
-        return profile;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetProfile>(SetPeriodSettingsSql, new { id, mode, closeDay }) ?? throw new NotFoundException("budget_profile", id.ToString());
     }
 
-    public async Task UpdatePeriodDatesAsync(Guid id, DateOnly start, DateOnly end, bool endConfirmed, CancellationToken ct) =>
-        await db.BudgetPeriods.Where(p => p.Id == id).ExecuteUpdateAsync(
-            s => s.SetProperty(p => p.StartDate, start).SetProperty(p => p.EndDate, end).SetProperty(p => p.EndConfirmed, endConfirmed), ct);
+    // ── Income sources ──
 
-    public async Task ClearStartsPeriodAsync(Guid profileId, int personId, int exceptSourceId, CancellationToken ct) =>
-        await db.IncomeSources
-            .Where(s => s.BudgetProfileId == profileId && s.BudgetPersonId == personId && s.Id != exceptSourceId && s.EffectiveTo == null && s.StartsPeriod)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.StartsPeriod, false), ct);
-
-    public async Task<IncomeSource> UpdateIncomeSourceAsync(IncomeSource source, CancellationToken ct)
+    public async Task<List<IncomeSource>> ListIncomeSourcesAsync(Guid profileId, CancellationToken ct)
     {
-        var existing = await db.IncomeSources.FirstOrDefaultAsync(
-            s => s.Id == source.Id && s.BudgetProfileId == source.BudgetProfileId, ct)
-            ?? throw new NotFoundException("income_source", source.Id.ToString());
-        existing.Name = source.Name;
-        existing.IncomeType = source.IncomeType;
-        existing.DefaultAmount = source.DefaultAmount;
-        existing.Recurring = source.Recurring;
-        existing.BudgetPersonId = source.BudgetPersonId;
-        existing.PaymentFrequency = source.PaymentFrequency;
-        existing.BeforeTax = source.BeforeTax;
-        existing.AnchorDate = source.AnchorDate;
-        existing.EarlyArrivalToleranceDays = source.EarlyArrivalToleranceDays;
-        existing.AdjustForWeekends = source.AdjustForWeekends;
-        existing.StartsPeriod = source.StartsPeriod;
-        await db.SaveChangesAsync(ct);
-        return existing;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<IncomeSource>(IncomeSourcesSql, new { profileId })).AsList();
+    }
+
+    public async Task<IncomeSource> AddIncomeSourceAsync(IncomeSource s, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<IncomeSource>(AddIncomeSourceSql, new
+        {
+            budgetProfileId = s.BudgetProfileId, budgetPersonId = s.BudgetPersonId, name = s.Name, incomeType = s.IncomeType, defaultAmount = s.DefaultAmount,
+            recurring = s.Recurring, paymentFrequency = s.PaymentFrequency, beforeTax = s.BeforeTax, anchorDate = s.AnchorDate,
+            earlyArrivalToleranceDays = s.EarlyArrivalToleranceDays, effectiveFrom = s.EffectiveFrom, effectiveTo = s.EffectiveTo,
+            adjustForWeekends = s.AdjustForWeekends, startsPeriod = s.StartsPeriod,
+        });
+    }
+
+    public async Task UpdatePeriodDatesAsync(Guid id, DateOnly start, DateOnly end, bool endConfirmed, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(UpdatePeriodDatesSql, new { id, start, end, endConfirmed });
+    }
+
+    public async Task ClearStartsPeriodAsync(Guid profileId, int personId, int exceptSourceId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(ClearStartsPeriodSql, new { profileId, personId, exceptSourceId });
+    }
+
+    public async Task<IncomeSource> UpdateIncomeSourceAsync(IncomeSource s, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<IncomeSource>(UpdateIncomeSourceSql, new
+        {
+            id = s.Id, budgetProfileId = s.BudgetProfileId, name = s.Name, incomeType = s.IncomeType, defaultAmount = s.DefaultAmount, recurring = s.Recurring,
+            budgetPersonId = s.BudgetPersonId, paymentFrequency = s.PaymentFrequency, beforeTax = s.BeforeTax, anchorDate = s.AnchorDate,
+            earlyArrivalToleranceDays = s.EarlyArrivalToleranceDays, adjustForWeekends = s.AdjustForWeekends, startsPeriod = s.StartsPeriod,
+        }) ?? throw new NotFoundException("income_source", s.Id.ToString());
     }
 
     public async Task DeleteIncomeSourceAsync(int id, Guid profileId, CancellationToken ct)
     {
-        await db.IncomeSources.Where(s => s.Id == id && s.BudgetProfileId == profileId).ExecuteDeleteAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeleteIncomeSourceSql, new { id, profileId });
     }
 
     public async Task SetIncomeSourceEffectiveToAsync(int id, DateOnly effectiveTo, CancellationToken ct)
     {
-        await db.IncomeSources.Where(s => s.Id == id).ExecuteUpdateAsync(
-            s => s.SetProperty(x => x.EffectiveTo, effectiveTo), ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(SetEffectiveToSql, new { id, effectiveTo });
     }
 
-    // ── Income entries ───────────────────────────────────────────────────────
+    // ── Income entries ──
 
-    public async Task<List<IncomeEntry>> ListIncomeEntriesAsync(Guid periodId, CancellationToken ct) =>
-        await db.IncomeEntries.Where(e => e.BudgetPeriodId == periodId).OrderBy(e => e.Id).ToListAsync(ct);
-
-    public async Task<IncomeEntry> CreateIncomeEntryAsync(IncomeEntry entry, CancellationToken ct)
+    public async Task<List<IncomeEntry>> ListIncomeEntriesAsync(Guid periodId, CancellationToken ct)
     {
-        db.IncomeEntries.Add(entry);
-        await db.SaveChangesAsync(ct);
-        return entry;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<IncomeEntry>(IncomeEntriesSql, new { periodId })).AsList();
+    }
+
+    public async Task<IncomeEntry> CreateIncomeEntryAsync(IncomeEntry e, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<IncomeEntry>(CreateIncomeEntrySql, new
+        {
+            budgetPeriodId = e.BudgetPeriodId, incomeSourceId = e.IncomeSourceId, budgetPersonId = e.BudgetPersonId, name = e.Name, amount = e.Amount,
+        });
     }
 
     public async Task<IncomeEntry> UpdateIncomeEntryAsync(int id, Guid periodId, decimal amount, CancellationToken ct)
     {
-        var entry = await db.IncomeEntries.FirstOrDefaultAsync(e => e.Id == id && e.BudgetPeriodId == periodId, ct)
-            ?? throw new NotFoundException("income_entry", id.ToString());
-        entry.Amount = amount;
-        await db.SaveChangesAsync(ct);
-        return entry;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<IncomeEntry>(UpdateIncomeEntrySql, new { id, periodId, amount }) ?? throw new NotFoundException("income_entry", id.ToString());
     }
 
-    // ── Savings sources ──────────────────────────────────────────────────────
+    // ── Savings sources ──
 
-    public async Task<SavingsSource> GetSavingsSourceAsync(int id, Guid profileId, CancellationToken ct) =>
-        await db.SavingsSources.FirstOrDefaultAsync(s => s.Id == id && s.BudgetProfileId == profileId, ct)
-            ?? throw new NotFoundException("savings_source", id.ToString());
-
-    public async Task<SavingsSource> AddSavingsSourceAsync(SavingsSource source, CancellationToken ct)
+    public async Task<SavingsSource> GetSavingsSourceAsync(int id, Guid profileId, CancellationToken ct)
     {
-        db.SavingsSources.Add(source);
-        await db.SaveChangesAsync(ct);
-        return source;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<SavingsSource>(SavingsByIdSql, new { id, profileId }) ?? throw new NotFoundException("savings_source", id.ToString());
     }
 
-    public async Task<List<SavingsSource>> ListSavingsSourcesAsync(Guid profileId, CancellationToken ct) =>
-        await db.SavingsSources.Where(s => s.BudgetProfileId == profileId).OrderBy(s => s.Id).ToListAsync(ct);
-
-    public async Task<SavingsSource> UpdateSavingsSourceAsync(SavingsSource source, CancellationToken ct)
+    public async Task<SavingsSource> AddSavingsSourceAsync(SavingsSource s, CancellationToken ct)
     {
-        var existing = await db.SavingsSources.FirstOrDefaultAsync(
-            s => s.Id == source.Id && s.BudgetProfileId == source.BudgetProfileId, ct)
-            ?? throw new NotFoundException("savings_source", source.Id.ToString());
-        existing.Name = source.Name;
-        existing.Amount = source.Amount;
-        existing.Frequency = source.Frequency;
-        existing.BudgetPersonId = source.BudgetPersonId;
-        existing.PaymentMethodId = source.PaymentMethodId;
-        existing.PaymentDays = source.PaymentDays;
-        await db.SaveChangesAsync(ct);
-        return existing;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<SavingsSource>(AddSavingsSql, new
+        {
+            budgetProfileId = s.BudgetProfileId, budgetPersonId = s.BudgetPersonId, name = s.Name, amount = s.Amount, frequency = s.Frequency,
+            isTaxReserve = s.IsTaxReserve, federalAmount = s.FederalAmount, stateAmount = s.StateAmount, paymentMethodId = s.PaymentMethodId,
+            paymentDays = s.PaymentDays,
+        });
+    }
+
+    public async Task<List<SavingsSource>> ListSavingsSourcesAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<SavingsSource>(ListSavingsSql, new { profileId })).AsList();
+    }
+
+    public async Task<SavingsSource> UpdateSavingsSourceAsync(SavingsSource s, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<SavingsSource>(UpdateSavingsSql, new
+        {
+            id = s.Id, budgetProfileId = s.BudgetProfileId, name = s.Name, amount = s.Amount, frequency = s.Frequency, budgetPersonId = s.BudgetPersonId,
+            paymentMethodId = s.PaymentMethodId, paymentDays = s.PaymentDays,
+        }) ?? throw new NotFoundException("savings_source", s.Id.ToString());
     }
 
     public async Task DeleteSavingsSourceAsync(int id, Guid profileId, CancellationToken ct)
     {
-        await db.SavingsSources.Where(s => s.Id == id && s.BudgetProfileId == profileId).ExecuteDeleteAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeleteSavingsSql, new { id, profileId });
     }
 
     public async Task<SavingsSource> UpsertTaxReserveSavingsSourceAsync(
         Guid profileId, int personId, decimal amount, decimal federalAmount, decimal stateAmount, CancellationToken ct)
     {
-        // Mirrors Go's ON CONFLICT (budget_profile_id, budget_person_id) WHERE
-        // is_tax_reserve = TRUE upsert against the partial unique index —
-        // EF Core has no native upsert, so this reads-then-writes instead,
-        // which is fine here since recalculateTaxReserve's caller already
-        // deleted every existing tax-reserve row for this profile first.
-        var existing = await db.SavingsSources.FirstOrDefaultAsync(
-            s => s.BudgetProfileId == profileId && s.BudgetPersonId == personId && s.IsTaxReserve, ct);
-        if (existing is not null)
-        {
-            existing.Amount = amount;
-            existing.FederalAmount = federalAmount;
-            existing.StateAmount = stateAmount;
-            await db.SaveChangesAsync(ct);
-            return existing;
-        }
-
-        var created = new SavingsSource
-        {
-            BudgetProfileId = profileId,
-            BudgetPersonId = personId,
-            Name = "Future Tax Payment",
-            Amount = amount,
-            Frequency = "monthly",
-            IsTaxReserve = true,
-            FederalAmount = federalAmount,
-            StateAmount = stateAmount,
-        };
-        db.SavingsSources.Add(created);
-        await db.SaveChangesAsync(ct);
-        return created;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<SavingsSource>(UpsertTaxReserveSql, new { profileId, personId, amount, federalAmount, stateAmount });
     }
 
     public async Task DeleteTaxReserveSavingsSourceAsync(Guid profileId, CancellationToken ct)
     {
-        await db.SavingsSources.Where(s => s.BudgetProfileId == profileId && s.IsTaxReserve).ExecuteDeleteAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(DeleteTaxReserveSql, new { profileId });
     }
 
     public async Task<int?> GetPaymentMethodBudgetPersonIdAsync(Guid paymentMethodId, CancellationToken ct)
     {
-        var personIds = await db.Database.SqlQuery<int?>(
-            $"""SELECT pm.budget_person_id AS "Value" FROM payment_methods pm WHERE pm.id = {paymentMethodId}""").ToListAsync(ct);
-        if (personIds.Count == 0)
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        if (!await conn.ExecuteScalarAsync<bool>(PaymentMethodExistsSql, new { paymentMethodId }))
         {
             throw new NotFoundException("payment_method", paymentMethodId.ToString());
         }
-        return personIds[0];
+        return await conn.ExecuteScalarAsync<int?>(PaymentMethodPersonSql, new { paymentMethodId });
     }
 
-    // ── Period ───────────────────────────────────────────────────────────────
+    // ── Period ──
 
-    public async Task<BudgetPeriod> CreatePeriodAsync(BudgetPeriod period, CancellationToken ct)
+    public async Task<BudgetPeriod> CreatePeriodAsync(BudgetPeriod p, CancellationToken ct)
     {
-        db.BudgetPeriods.Add(period);
-        await db.SaveChangesAsync(ct);
-        return period;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<BudgetPeriod>(CreatePeriodSql, new
+        {
+            budgetProfileId = p.BudgetProfileId, startDate = p.StartDate, endDate = p.EndDate, isArchived = p.IsArchived, endConfirmed = p.EndConfirmed,
+        });
     }
 
-    public async Task<BudgetPeriod> GetPeriodByIdAsync(Guid id, CancellationToken ct) =>
-        await db.BudgetPeriods.FirstOrDefaultAsync(p => p.Id == id, ct)
-            ?? throw new NotFoundException("budget_period", id.ToString());
+    public async Task<BudgetPeriod> GetPeriodByIdAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPeriod>(PeriodByIdSql, new { id }) ?? throw new NotFoundException("budget_period", id.ToString());
+    }
 
-    public async Task<List<BudgetPeriod>> ListPeriodsAsync(Guid profileId, CancellationToken ct) =>
-        await db.BudgetPeriods.Where(p => p.BudgetProfileId == profileId)
-            .OrderByDescending(p => p.StartDate).ToListAsync(ct);
+    public async Task<List<BudgetPeriod>> ListPeriodsAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<BudgetPeriod>(ListPeriodsSql, new { profileId })).AsList();
+    }
 
-    public async Task<BudgetPeriod> GetLatestPeriodAsync(Guid profileId, CancellationToken ct) =>
-        await db.BudgetPeriods.Where(p => p.BudgetProfileId == profileId)
-            .OrderByDescending(p => p.StartDate).FirstOrDefaultAsync(ct)
+    public async Task<BudgetPeriod> GetLatestPeriodAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPeriod>(LatestPeriodSql, new { profileId })
             ?? throw new NotFoundException("budget_period", "latest for " + profileId);
+    }
 
-    public async Task<BudgetPeriod?> GetPeriodByDateAsync(Guid profileId, DateOnly date, CancellationToken ct) =>
-        await db.BudgetPeriods
-            .Where(p => p.BudgetProfileId == profileId && p.StartDate <= date && p.EndDate >= date)
-            .OrderByDescending(p => p.StartDate)
-            .FirstOrDefaultAsync(ct);
+    public async Task<BudgetPeriod?> GetPeriodByDateAsync(Guid profileId, DateOnly date, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPeriod>(PeriodByDateSql, new { profileId, date });
+    }
 
     public async Task ArchivePeriodAsync(Guid id, CancellationToken ct)
     {
-        await db.BudgetPeriods.Where(p => p.Id == id).ExecuteUpdateAsync(
-            s => s.SetProperty(p => p.IsArchived, true), ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(ArchivePeriodSql, new { id });
     }
 
-    public async Task<List<Guid>> ListPaydaysProfileIdsAsync(CancellationToken ct) =>
-        await db.BudgetProfiles.Where(p => p.PeriodMode == "paydays").Select(p => p.Id).ToListAsync(ct);
-
-    public async Task<List<Guid>> ListProfileIdsWithExpiredPeriodAsync(DateOnly cutoff, CancellationToken ct) =>
-        await db.BudgetPeriods
-            .Where(bp => bp.EndDate <= cutoff && !db.BudgetPeriods.Any(bp2 => bp2.BudgetProfileId == bp.BudgetProfileId && bp2.StartDate > bp.StartDate))
-            .Select(bp => bp.BudgetProfileId)
-            .ToListAsync(ct);
-
-    // ── People ───────────────────────────────────────────────────────────────
-
-    public async Task<List<BudgetPerson>> ListPeopleAsync(Guid profileId, CancellationToken ct) =>
-        await db.BudgetPeople.Where(p => p.BudgetProfileId == profileId && p.IsActive)
-            .OrderBy(p => p.Id).ToListAsync(ct);
-
-    public async Task<BudgetPerson> GetPersonAsync(int personId, Guid profileId, CancellationToken ct) =>
-        await db.BudgetPeople.FirstOrDefaultAsync(p => p.Id == personId && p.BudgetProfileId == profileId, ct)
-            ?? throw new NotFoundException("budget_person", personId.ToString());
-
-    public async Task<BudgetPerson> GetPersonByIdAsync(int personId, CancellationToken ct) =>
-        await db.BudgetPeople.FirstOrDefaultAsync(p => p.Id == personId, ct)
-            ?? throw new NotFoundException("budget_person", personId.ToString());
-
-    public async Task<BudgetPerson> GetPersonByUserIdAsync(Guid profileId, Guid userId, CancellationToken ct) =>
-        await db.BudgetPeople.FirstOrDefaultAsync(
-            p => p.BudgetProfileId == profileId && p.UserId == userId && p.IsActive, ct)
-            ?? throw new NotFoundException("budget_person", userId.ToString());
-
-    public async Task<bool> ExistsPersonForUserAsync(Guid profileId, Guid userId, CancellationToken ct) =>
-        await db.BudgetPeople.AnyAsync(
-            p => p.BudgetProfileId == profileId && p.UserId == userId && p.IsActive, ct);
-
-    public async Task<bool> ExistsPersonAsync(Guid profileId, string userName, CancellationToken ct) =>
-        await db.BudgetPeople.AnyAsync(
-            p => p.BudgetProfileId == profileId && p.UserName == userName && p.IsActive, ct);
-
-    public async Task<BudgetPerson> AddPersonAsync(BudgetPerson person, CancellationToken ct)
+    public async Task<List<Guid>> ListPaydaysProfileIdsAsync(CancellationToken ct)
     {
-        db.BudgetPeople.Add(person);
-        await db.SaveChangesAsync(ct);
-        return person;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Guid>(PaydaysProfilesSql)).AsList();
+    }
+
+    public async Task<List<Guid>> ListProfileIdsWithExpiredPeriodAsync(DateOnly cutoff, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<Guid>(ExpiredProfilesSql, new { cutoff })).AsList();
+    }
+
+    // ── People ──
+
+    public async Task<List<BudgetPerson>> ListPeopleAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<BudgetPerson>(ListPeopleSql, new { profileId })).AsList();
+    }
+
+    public async Task<BudgetPerson> GetPersonAsync(int personId, Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonSql, new { personId, profileId }) ?? throw new NotFoundException("budget_person", personId.ToString());
+    }
+
+    public async Task<BudgetPerson> GetPersonByIdAsync(int personId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonByIdSql, new { personId }) ?? throw new NotFoundException("budget_person", personId.ToString());
+    }
+
+    public async Task<BudgetPerson> GetPersonByUserIdAsync(Guid profileId, Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonByUserSql, new { profileId, userId }) ?? throw new NotFoundException("budget_person", userId.ToString());
+    }
+
+    public async Task<bool> ExistsPersonForUserAsync(Guid profileId, Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.ExecuteScalarAsync<bool>(PersonForUserExistsSql, new { profileId, userId });
+    }
+
+    public async Task<bool> ExistsPersonAsync(Guid profileId, string userName, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.ExecuteScalarAsync<bool>(PersonNameExistsSql, new { profileId, userName });
+    }
+
+    public async Task<BudgetPerson> AddPersonAsync(BudgetPerson p, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<BudgetPerson>(AddPersonSql, new
+        {
+            budgetProfileId = p.BudgetProfileId, userName = p.UserName, userId = p.UserId, isActive = p.IsActive, color = p.Color, role = p.Role,
+            planChartType = p.PlanChartType, overviewChartType = p.OverviewChartType, manualMatchReviewEnabled = p.ManualMatchReviewEnabled,
+            focusedViewEnabled = p.FocusedViewEnabled,
+        });
     }
 
     public async Task<BudgetPerson> UpdatePersonColorAsync(int personId, Guid profileId, string color, CancellationToken ct)
     {
-        var person = await db.BudgetPeople.FirstOrDefaultAsync(
-            p => p.Id == personId && p.BudgetProfileId == profileId && p.IsActive, ct)
-            ?? throw new NotFoundException("budget_person", personId.ToString());
-        person.Color = color;
-        await db.SaveChangesAsync(ct);
-        return person;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonColorSql, new { personId, profileId, color }) ?? throw new NotFoundException("budget_person", personId.ToString());
     }
 
     public async Task<BudgetPerson> UpdatePersonRoleAsync(int personId, Guid profileId, string role, CancellationToken ct)
     {
-        var person = await db.BudgetPeople.FirstOrDefaultAsync(
-            p => p.Id == personId && p.BudgetProfileId == profileId && p.IsActive, ct)
-            ?? throw new NotFoundException("budget_person", personId.ToString());
-        person.Role = role;
-        await db.SaveChangesAsync(ct);
-        return person;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonRoleSql, new { personId, profileId, role }) ?? throw new NotFoundException("budget_person", personId.ToString());
     }
 
     public async Task<BudgetPerson> UpdatePersonPreferencesAsync(
         Guid profileId, Guid userId, string? planChartType, string? overviewChartType, CancellationToken ct)
     {
-        var person = await db.BudgetPeople.FirstOrDefaultAsync(
-            p => p.BudgetProfileId == profileId && p.UserId == userId && p.IsActive, ct)
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonPrefsSql, new { profileId, userId, planChartType, overviewChartType })
             ?? throw new NotFoundException("budget_person", userId.ToString());
-        person.PlanChartType = planChartType;
-        person.OverviewChartType = overviewChartType;
-        await db.SaveChangesAsync(ct);
-        return person;
     }
 
-    public async Task<BudgetPerson> UpdatePersonManualMatchReviewPreferenceAsync(
-        Guid profileId, Guid userId, bool enabled, CancellationToken ct)
+    public async Task<BudgetPerson> UpdatePersonManualMatchReviewPreferenceAsync(Guid profileId, Guid userId, bool enabled, CancellationToken ct)
     {
-        var person = await db.BudgetPeople.FirstOrDefaultAsync(
-            p => p.BudgetProfileId == profileId && p.UserId == userId && p.IsActive, ct)
-            ?? throw new NotFoundException("budget_person", userId.ToString());
-        person.ManualMatchReviewEnabled = enabled;
-        await db.SaveChangesAsync(ct);
-        return person;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonMatchReviewSql, new { profileId, userId, enabled }) ?? throw new NotFoundException("budget_person", userId.ToString());
     }
 
-    public async Task<BudgetPerson> UpdatePersonFocusedViewPreferenceAsync(
-        Guid profileId, Guid userId, bool enabled, CancellationToken ct)
+    public async Task<BudgetPerson> UpdatePersonFocusedViewPreferenceAsync(Guid profileId, Guid userId, bool enabled, CancellationToken ct)
     {
-        var person = await db.BudgetPeople.FirstOrDefaultAsync(
-            p => p.BudgetProfileId == profileId && p.UserId == userId && p.IsActive, ct)
-            ?? throw new NotFoundException("budget_person", userId.ToString());
-        person.FocusedViewEnabled = enabled;
-        await db.SaveChangesAsync(ct);
-        return person;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonFocusedSql, new { profileId, userId, enabled }) ?? throw new NotFoundException("budget_person", userId.ToString());
     }
 
+    // Only affects an active row.
     public async Task<BudgetPerson> LinkPersonToUserAsync(int personId, Guid userId, string role, CancellationToken ct)
     {
-        // Only affects an active row — mirrors the Go query's WHERE id = ? AND is_active = TRUE.
-        var person = await db.BudgetPeople.FirstOrDefaultAsync(p => p.Id == personId && p.IsActive, ct)
-            ?? throw new NotFoundException("budget_person", personId.ToString());
-        person.UserId = userId;
-        person.Role = role;
-        await db.SaveChangesAsync(ct);
-        return person;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(LinkPersonSql, new { personId, userId, role }) ?? throw new NotFoundException("budget_person", personId.ToString());
     }
 
     public async Task SoftRemovePersonAsync(int personId, Guid profileId, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE payment_methods SET is_active = FALSE WHERE budget_person_id = {personId}", ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE budget_to_profile_mapping SET is_active = FALSE
-            WHERE id = {personId} AND budget_profile_id = {profileId}::uuid
-            """, ct);
-        await tx.CommitAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(RemovePersonSql, new { personId, profileId });
     }
 
-    /// <summary>
-    /// Mirrors Go's SoftRemovePersonAndReassignFromProfile CTE exactly. Raw SQL
-    /// against `transaction`/`income_entry` rather than EF entities — those
-    /// tables aren't mapped yet (B5 batches 2/4) and this reassignment needs
-    /// to work correctly as soon as People ships, not once those batches land.
-    /// </summary>
     public async Task SoftRemovePersonAndReassignAsync(
         int personId, Guid profileId, Guid replacementPaymentMethodId, int replacementPersonId, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE transaction
-            SET payment_method_id = {replacementPaymentMethodId}::uuid
-            WHERE payment_method_id IN (SELECT pm.id FROM payment_methods pm WHERE pm.budget_person_id = {personId})
-              AND budget_period_id IN (SELECT bp.id FROM budget_period bp WHERE bp.budget_profile_id = {profileId}::uuid)
-            """, ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE payment_methods SET is_active = FALSE WHERE budget_person_id = {personId}", ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE income_entry
-            SET budget_person_id = {replacementPersonId}
-            WHERE budget_person_id = {personId}
-              AND budget_period_id IN (SELECT bp.id FROM budget_period bp WHERE bp.budget_profile_id = {profileId}::uuid)
-            """, ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE budget_to_profile_mapping SET is_active = FALSE
-            WHERE id = {personId} AND budget_profile_id = {profileId}::uuid
-            """, ct);
-        await tx.CommitAsync(ct);
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(RemovePersonReassignSql, new { personId, profileId, replacementPaymentMethodId, replacementPersonId });
     }
 }

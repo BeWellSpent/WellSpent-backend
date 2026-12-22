@@ -13,7 +13,7 @@ using WellSpent.Infrastructure.Configuration;
 var config = AppConfig.Load();
 
 var services = new ServiceCollection();
-services.AddLogging(b => b.AddConsole().AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning));
+services.AddLogging(b => b.AddConsole());
 services.AddInfrastructure(config, applicationName: $"wellspent-cycle-budgets-{config.Env}");
 services.AddApplication();
 services.Configure<AuthOptions>(o =>

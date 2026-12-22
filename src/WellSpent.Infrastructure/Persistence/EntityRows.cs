@@ -98,3 +98,27 @@ internal sealed class TransferSuggestionRow
         ResolvedAt = UtcTime.Offset(ResolvedAt), ResolvedBy = ResolvedBy,
     };
 }
+
+internal sealed class PaymentMethodRow
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public int? PaymentTypeId { get; set; }
+    public Guid? UserId { get; set; }
+    public int? BudgetPersonId { get; set; }
+    public string Color { get; set; } = "";
+    public string? Alias { get; set; }
+    public bool IsActive { get; set; }
+    public string? PlaidAccountId { get; set; }
+    public Guid? PlaidItemId { get; set; }
+    public decimal? BalanceOwed { get; set; }
+    public DateTime? BalanceAsOf { get; set; }
+    public string? BalanceSource { get; set; }
+
+    public PaymentMethod ToEntity() => new()
+    {
+        Id = Id, Name = Name, PaymentTypeId = PaymentTypeId, UserId = UserId, BudgetPersonId = BudgetPersonId, Color = Color,
+        Alias = Alias, IsActive = IsActive, PlaidAccountId = PlaidAccountId, PlaidItemId = PlaidItemId,
+        BalanceOwed = BalanceOwed, BalanceAsOf = UtcTime.Offset(BalanceAsOf), BalanceSource = BalanceSource,
+    };
+}

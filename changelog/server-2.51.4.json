@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.51.4",
+  "items": [
+    { "changeType": "changed", "summaryEn": "Budgets, transactions, bills, categories and payment methods now run on the lighter data layer too, completing the move that makes the app wake up faster after a quiet spell.", "summaryEs": "Los presupuestos, las transacciones, las facturas, las categorías y los métodos de pago ahora también usan la capa de datos más ligera, con lo que termina el cambio que hace que la app despierte más rápido después de un rato sin uso." }
+  ]
+}
