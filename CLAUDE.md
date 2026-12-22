@@ -149,7 +149,7 @@ The goal is a fast Cloud Run cold start and, later, a Native AOT binary, so noth
 
 **Endpoints and libraries**
 - A new endpoint returns a **named record**, not `Results.Ok(new { ... })`: anonymous types cannot be serialized under Native AOT. The existing anonymous responses are being converted under #171.
-- Do not add a dependency that relies on reflection, runtime code generation or `Assembly` scanning; prefer a thin `HttpClient` wrapper. `Going.Plaid`, `Resend` and `CorePush` are already on the list to be replaced.
+- Established third-party SDKs (`Going.Plaid`, `Resend`, `CorePush`) stay as they are and are used the way their authors intend, even though they use reflection; do not hand-roll wrappers around them. For our own code and any new small dependency, avoid runtime reflection, code generation and `Assembly` scanning.
 - Do not add work to application startup before the first request. The database data source is created and warmed in the background at the top of `Program.cs`; keep it that way.
 
 ## Generated files — do not edit
