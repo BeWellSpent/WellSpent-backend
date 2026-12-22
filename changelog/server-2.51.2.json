@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.51.2",
+  "items": [
+    { "changeType": "changed", "summaryEn": "The status banner, the update check and the country list now load through a lighter data layer, so the first screen after a quiet spell should appear sooner.", "summaryEs": "El banner de estado, la verificación de actualización y la lista de países ahora cargan con una capa de datos más ligera, así que la primera pantalla después de un rato sin uso debería aparecer antes." }
+  ]
+}

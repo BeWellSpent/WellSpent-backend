@@ -2,6 +2,7 @@ using DbUp;
 using DbUp.Engine;
 using DotNetEnv;
 using WellSpent.Infrastructure;
+using WellSpent.Infrastructure.Persistence;
 using WellSpent.Migrator;
 
 var cmd = args.Length > 0 ? args[0] : "up";
@@ -46,7 +47,7 @@ if (!Directory.Exists(migrationsDir))
 
 var scripts = Directory.GetFiles(migrationsDir, "*.sql")
     .OrderBy(path => path, StringComparer.Ordinal)
-    .Select(path => new SqlScript(Path.GetFileName(path), ExtractGooseUpSection(File.ReadAllText(path))))
+    .Select(path => new SqlScript(Path.GetFileName(path), GooseMigration.ExtractUpSection(File.ReadAllText(path))))
     .ToList();
 
 var npgsqlConnectionString = PostgresConnectionString.FromDatabaseUrl(connectionString).ConnectionString;
@@ -70,27 +71,6 @@ if (!result.Successful)
 
 Console.WriteLine($"Applied {scripts.Count} migration(s) successfully.");
 return 0;
-
-// Each goose migration file holds both an "-- +goose Up" and an
-// "-- +goose Down" section in the same file. DbUp has no concept of that
-// convention and runs a script's entire contents verbatim — handing it the
-// raw file would execute the Down section (which DROPs everything the Up
-// section just created) immediately after the Up section, in the same run.
-// Only the text between the Up marker and the Down marker (or end of file,
-// if there's no Down section) is a valid DbUp script.
-static string ExtractGooseUpSection(string sql)
-{
-    const string upMarker = "-- +goose Up";
-    const string downMarker = "-- +goose Down";
-
-    var upIndex = sql.IndexOf(upMarker, StringComparison.Ordinal);
-    var start = upIndex >= 0 ? upIndex + upMarker.Length : 0;
-
-    var downIndex = sql.IndexOf(downMarker, start, StringComparison.Ordinal);
-    var end = downIndex >= 0 ? downIndex : sql.Length;
-
-    return sql[start..end];
-}
 
 static string FindRepoRoot(string start)
 {
