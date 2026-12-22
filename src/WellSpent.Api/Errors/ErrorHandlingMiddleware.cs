@@ -35,15 +35,17 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
                 context.Response.Headers.RetryAfter = ((int)Math.Ceiling(limited.RetryAfter.TotalSeconds)).ToString();
             }
 
-            // Logged with the resolved code so a 500 is traceable back to the
-            // originating exception type without grepping a raw stack trace.
-            logger.LogError(ex, "Unhandled exception mapped to {ErrorCode} ({Status})", code, status);
+            // The full exception stays in the log; only a mapped application exception's own message reaches the client (#158).
+            logger.LogError(ex, "Unhandled exception mapped to {ErrorCode} ({Status}) method={Method} path={Path}", code, status, context.Request.Method, context.Request.Path);
+            var message = status == StatusCodes.Status500InternalServerError ? InternalErrorMessage : ex.Message;
 
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new ErrorBody(code, ex.Message), ApiJsonContext.Default.ErrorBody));
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new ErrorBody(code, message), ApiJsonContext.Default.ErrorBody));
         }
     }
+
+    internal const string InternalErrorMessage = "internal server error";
 
     // nginx's convention for a request the client abandoned; never reaches the client.
     private const int ClientClosedRequest = 499;
