@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WellSpent.Api.Json;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Api.Errors;
@@ -40,7 +41,7 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
 
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new ErrorBody(code, ex.Message), ErrorBodyJsonContext.Default.ErrorBody));
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new ErrorBody(code, ex.Message), ApiJsonContext.Default.ErrorBody));
         }
     }
 
