@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.53.0",
+  "items": [
+    { "changeType": "added", "summaryEn": "If you forget your password, we can now email you a 6-digit code to set a new one. All your devices are signed out when you do.", "summaryEs": "Si olvidas tu contraseña, ahora te enviamos por correo un código de 6 dígitos para crear una nueva. Al hacerlo se cierra la sesión en todos tus dispositivos." }
+  ]
+}

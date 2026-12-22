@@ -11,7 +11,7 @@ public sealed class VerifyEmailCommandHandlerTests
 {
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
 
-    private AuthService CreateHandler() => new(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
+    private AuthService CreateHandler() => new(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
 
     [Fact]
     public async Task Success_MarksUserVerified()

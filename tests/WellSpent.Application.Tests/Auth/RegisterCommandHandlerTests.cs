@@ -32,7 +32,7 @@ public sealed class RegisterCommandHandlerTests
     {
         var options = Options.Create(new AuthOptions { CaptchaEnforcementEnabled = captchaEnforced, FrontendUrl = "http://localhost:3000" });
         var mailer = new VerificationMailer(_users, _emailSender, options, NullLogger<VerificationMailer>.Instance);
-        return new AuthService(_users, null!, null!, _jwt, _refreshTokens, options, NullLogger<AuthService>.Instance, null!, _passwordHasher, Gate(), _limiter, _captcha, mailer);
+        return new AuthService(_users, null!, null!, _jwt, _refreshTokens, options, NullLogger<AuthService>.Instance, null!, _passwordHasher, Gate(), _limiter, _captcha, mailer, null!);
     }
 
     private static RegisterCommand ValidCommand() => new(

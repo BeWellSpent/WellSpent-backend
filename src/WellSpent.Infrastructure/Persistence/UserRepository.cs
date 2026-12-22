@@ -32,6 +32,16 @@ public sealed class UserRepository(NpgsqlDataSource dataSource) : IUserRepositor
         "where id = @id returning " + SqlColumns.User;
     private const string MarkVerifiedSql =
         "update users set is_verified = true, email_verification_token = null, email_verification_expires_at = null where id = @id";
+    private const string SetResetCodeSql =
+        "update users set password_reset_code_hash = @codeHash, password_reset_expires_at = @expiresAt, password_reset_attempts = 0, password_reset_last_sent_at = @sentAt " +
+        "where id = @id and (password_reset_last_sent_at is null or password_reset_last_sent_at <= @resendAfter)";
+    private const string TakeResetAttemptSql =
+        "update users set password_reset_attempts = password_reset_attempts + 1 " +
+        "where id = @id and password_reset_code_hash is not null and password_reset_expires_at > @now and password_reset_attempts < @maxAttempts " +
+        "returning password_reset_code_hash";
+    private const string CompleteResetSql =
+        "update users set hashed_password = @hashedPassword, is_verified = true, email_verification_token = null, email_verification_expires_at = null, " +
+        "password_reset_code_hash = null, password_reset_expires_at = null, password_reset_attempts = 0 where id = @id";
     private const string OAuthByAccountSql = "select " + SqlColumns.OAuthAccount + " from oauth_account where oauth_name = @oauthName and account_id = @accountId";
     private const string CreateOAuthSql =
         "insert into oauth_account (user_id, oauth_name, account_id, account_email, refresh_token) " +
@@ -134,6 +144,27 @@ public sealed class UserRepository(NpgsqlDataSource dataSource) : IUserRepositor
     {
         await using var conn = await dataSource.OpenConnectionAsync(ct);
         if (await conn.ExecuteAsync(MarkVerifiedSql, new { id }) == 0)
+        {
+            throw new NotFoundException("user", id.ToString());
+        }
+    }
+
+    public async Task<bool> SetPasswordResetCodeAsync(Guid id, string codeHash, DateTime expiresAt, DateTime sentAt, DateTime resendAfter, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.ExecuteAsync(SetResetCodeSql, new { id, codeHash, expiresAt, sentAt, resendAfter }) > 0;
+    }
+
+    public async Task<string?> TakePasswordResetAttemptAsync(Guid id, DateTime now, int maxAttempts, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<string>(TakeResetAttemptSql, new { id, now, maxAttempts });
+    }
+
+    public async Task CompletePasswordResetAsync(Guid id, string hashedPassword, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        if (await conn.ExecuteAsync(CompleteResetSql, new { id, hashedPassword }) == 0)
         {
             throw new NotFoundException("user", id.ToString());
         }

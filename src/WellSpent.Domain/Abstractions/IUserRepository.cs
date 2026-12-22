@@ -54,6 +54,15 @@ public interface IUserRepository
     Task<User> GetByVerificationTokenAsync(Guid token, CancellationToken ct);
     Task MarkVerifiedAsync(Guid id, CancellationToken ct);
 
+    /// <summary>Stores a new password-reset code hash unless one was sent after <paramref name="resendAfter"/>; false means too soon. One atomic statement.</summary>
+    Task<bool> SetPasswordResetCodeAsync(Guid id, string codeHash, DateTime expiresAt, DateTime sentAt, DateTime resendAfter, CancellationToken ct);
+
+    /// <summary>Counts one guess and returns the stored hash, or null when there is no live code or the <paramref name="maxAttempts"/> are used up. Counted before the compare so concurrent guesses cannot exceed the limit.</summary>
+    Task<string?> TakePasswordResetAttemptAsync(Guid id, DateTime now, int maxAttempts, CancellationToken ct);
+
+    /// <summary>Sets the new password, clears the reset code and marks the account verified (the code proved the inbox).</summary>
+    Task CompletePasswordResetAsync(Guid id, string hashedPassword, CancellationToken ct);
+
     Task<OAuthAccount> GetOAuthAccountAsync(string oauthName, string accountId, CancellationToken ct);
     Task<OAuthAccount> CreateOAuthAccountAsync(OAuthAccount account, CancellationToken ct);
     Task UpdateOAuthAccountRefreshTokenAsync(Guid oauthAccountId, string? refreshToken, CancellationToken ct);

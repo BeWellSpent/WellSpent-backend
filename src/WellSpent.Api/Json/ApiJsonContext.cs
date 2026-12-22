@@ -20,6 +20,8 @@ namespace WellSpent.Api.Json;
 [JsonSerializable(typeof(Endpoints.AuthEndpoints.AppleSignInRequestBody))]
 [JsonSerializable(typeof(Endpoints.AuthEndpoints.VerifyEmailRequestBody))]
 [JsonSerializable(typeof(Endpoints.AuthEndpoints.ResendVerificationEmailRequestBody))]
+[JsonSerializable(typeof(Endpoints.AuthEndpoints.ForgotPasswordRequestBody))]
+[JsonSerializable(typeof(Endpoints.AuthEndpoints.ResetPasswordRequestBody))]
 [JsonSerializable(typeof(Endpoints.AuthEndpoints.TokenResponse))]
 [JsonSerializable(typeof(Endpoints.AuthEndpoints.LoginResponse))]
 [JsonSerializable(typeof(Endpoints.AuthEndpoints.OAuthSignInResponse))]

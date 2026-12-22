@@ -20,7 +20,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
 
     private AuthService CreateHandler(string encryptionKey = "") =>
-        new(_users, _apple, _crypto, _jwt, _refreshTokens, Options.Create(new AuthOptions { EncryptionKey = encryptionKey }), NullLogger<AuthService>.Instance, null!, null!, null!, null!, null!, null!);
+        new(_users, _apple, _crypto, _jwt, _refreshTokens, Options.Create(new AuthOptions { EncryptionKey = encryptionKey }), NullLogger<AuthService>.Instance, null!, null!, null!, null!, null!, null!, null!);
 
     private static SignInWithAppleCommand Command(string authCode = "") =>
         new("identity-token", authCode, "First", "Last", "en", "USD", "device-1");

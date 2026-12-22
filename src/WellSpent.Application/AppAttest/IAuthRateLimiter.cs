@@ -24,6 +24,14 @@ public static class AuthRateLimits
         limiter.Hit($"{action}:{(attested ? "attested" : "unattested")}", clientIp, limit, window);
     }
 
+    /// <summary>Forgot-password and reset limits, per IP and per hashed address; counted before any account lookup so a 429 reveals nothing.</summary>
+    public static void ApplyPasswordReset(IAuthRateLimiter limiter, string action, string clientIp, string email)
+    {
+        limiter.Hit($"{action}:ip", clientIp, 20, TimeSpan.FromHours(1));
+        var emailKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email)))[..16];
+        limiter.Hit($"{action}:email", emailKey, 10, TimeSpan.FromDays(1));
+    }
+
     /// <summary>Resend-verification limits, per IP and per address. Counted before any account lookup, so a 429 never reveals whether an address has an account.</summary>
     public static void ApplyResend(IAuthRateLimiter limiter, string clientIp, string email)
     {

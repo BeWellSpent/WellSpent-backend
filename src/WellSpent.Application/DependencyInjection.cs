@@ -30,6 +30,7 @@ public static class DependencyInjection
         services.AddScoped<Budgets.SavingsService>();
         services.AddScoped<Budgets.BudgetPeriodService>();
         services.AddScoped<Common.VerificationMailer>();
+        services.AddScoped<Common.PasswordResetMailer>();
         services.AddSingleton(_ => new AppAttest.AppAttestVerifier(AppAttest.AppAttestVerifier.LoadAppleRoot()));
         services.AddScoped<AppAttest.AppAttestGate>();
         services.AddScoped<Common.SuperuserGuard>();
