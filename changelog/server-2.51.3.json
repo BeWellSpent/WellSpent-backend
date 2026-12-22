@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.51.3",
+  "items": [
+    { "changeType": "changed", "summaryEn": "Sign-in, session refresh, notifications, bank connections, invites, transfer suggestions and match reviews now run on the lighter data layer, so they should respond faster after a quiet spell.", "summaryEs": "El inicio de sesión, la renovación de sesión, las notificaciones, las conexiones bancarias, las invitaciones, las sugerencias de transferencia y las revisiones de coincidencias ahora usan la capa de datos más ligera, así que deberían responder más rápido después de un rato sin uso." }
+  ]
+}

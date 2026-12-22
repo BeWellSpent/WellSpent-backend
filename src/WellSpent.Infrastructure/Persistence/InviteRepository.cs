@@ -1,38 +1,55 @@
-using Microsoft.EntityFrameworkCore;
+using Dapper;
+using Npgsql;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Entities;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Infrastructure.Persistence;
 
-public sealed class InviteRepository(WellSpentDbContext db) : IInviteRepository
+public sealed class InviteRepository(NpgsqlDataSource dataSource) : IInviteRepository
 {
+    private const string CreateSql =
+        "insert into budget_invite (budget_profile_id, email, role, status, invited_by, budget_person_id, expires_at) " +
+        "values (@budgetProfileId, @email, @role, @status, @invitedBy, @budgetPersonId, @expiresAt) returning " + SqlColumns.BudgetInvite;
+    private const string ByTokenSql = "select " + SqlColumns.BudgetInvite + " from budget_invite where token = @token";
+    private const string ByIdSql = "select " + SqlColumns.BudgetInvite + " from budget_invite where id = @id";
+    private const string ByProfileSql = "select " + SqlColumns.BudgetInvite + " from budget_invite where budget_profile_id = @profileId order by created_at desc";
+    private const string UpdateStatusSql = "update budget_invite set status = @status where id = @id returning " + SqlColumns.BudgetInvite;
+
     public async Task<BudgetInvite> CreateAsync(BudgetInvite invite, CancellationToken ct)
     {
-        db.BudgetInvites.Add(invite);
-        await db.SaveChangesAsync(ct);
-        return invite;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<BudgetInvite>(CreateSql, new
+        {
+            budgetProfileId = invite.BudgetProfileId, email = invite.Email, role = invite.Role, status = invite.Status,
+            invitedBy = invite.InvitedBy, budgetPersonId = invite.BudgetPersonId, expiresAt = invite.ExpiresAt,
+        });
     }
 
-    public async Task<BudgetInvite> GetByTokenAsync(Guid token, CancellationToken ct) =>
-        await db.BudgetInvites.FirstOrDefaultAsync(i => i.Token == token, ct)
+    public async Task<BudgetInvite> GetByTokenAsync(Guid token, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetInvite>(ByTokenSql, new { token })
             ?? throw new NotFoundException("invite", token.ToString());
+    }
 
-    public async Task<BudgetInvite> GetByIdAsync(Guid id, CancellationToken ct) =>
-        await db.BudgetInvites.FirstOrDefaultAsync(i => i.Id == id, ct)
+    public async Task<BudgetInvite> GetByIdAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetInvite>(ByIdSql, new { id })
             ?? throw new NotFoundException("invite", id.ToString());
+    }
 
-    public Task<List<BudgetInvite>> ListByProfileAsync(Guid profileId, CancellationToken ct) =>
-        db.BudgetInvites
-            .Where(i => i.BudgetProfileId == profileId)
-            .OrderByDescending(i => i.CreatedAt)
-            .ToListAsync(ct);
+    public async Task<List<BudgetInvite>> ListByProfileAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<BudgetInvite>(ByProfileSql, new { profileId })).AsList();
+    }
 
     public async Task<BudgetInvite> UpdateStatusAsync(Guid id, string status, CancellationToken ct)
     {
-        var invite = await GetByIdAsync(id, ct);
-        invite.Status = status;
-        await db.SaveChangesAsync(ct);
-        return invite;
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QueryFirstOrDefaultAsync<BudgetInvite>(UpdateStatusSql, new { id, status })
+            ?? throw new NotFoundException("invite", id.ToString());
     }
 }

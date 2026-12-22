@@ -43,6 +43,30 @@ public sealed class PostgresFixture : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
+    public async Task<T> ScalarAsync<T>(string sql)
+    {
+        await using var cmd = DataSource.CreateCommand(sql);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>A second user, so ownership and sharing cases have someone to differ from.</summary>
+    public Task<Guid> SeedUserAsync(string? email = null) =>
+        ScalarAsync<Guid>($"insert into users (email) values ('{email ?? $"{Guid.NewGuid():N}@example.com"}') returning id");
+
+    public Task<Guid> SeedProfileAsync(Guid? ownerId = null) =>
+        ScalarAsync<Guid>($"insert into budget_profile (user_id, name) values ('{ownerId ?? UserId}', 'Test budget') returning id");
+
+    public Task<Guid> SeedPeriodAsync(Guid profileId, bool archived = false) =>
+        ScalarAsync<Guid>($"insert into budget_period (budget_profile_id, start_date, end_date, is_archived) values ('{profileId}', '2026-08-01', '2026-08-31', {archived}) returning id");
+
+    public Task<Guid> SeedTransactionAsync(Guid periodId, string name, decimal amount, string flow = "spend", string date = "2026-08-10") =>
+        ScalarAsync<Guid>($"insert into transaction (name, amount, budget_period_id, flow, date) values ('{name}', {amount}, '{periodId}', '{flow}', '{date}') returning id");
+
+    public Task<int> SeedPersonAsync(Guid profileId) =>
+        ScalarAsync<int>($"insert into budget_to_profile_mapping (budget_profile_id, user_name) values ('{profileId}', 'Person') returning id");
+
+    public Task<int> AnyCategoryAsync() => ScalarAsync<int>("select id from category order by id limit 1");
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
