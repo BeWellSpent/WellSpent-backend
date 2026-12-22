@@ -1,6 +1,6 @@
 namespace WellSpent.Application.Users;
 
-/// <summary>Wire shape for GetMe/UpdateMe/ChangeEmail — mirrors proto `User` field-for-field.</summary>
+/// <summary>Wire shape for GetMe/UpdateMe/ChangeEmail — mirrors proto `User` field-for-field, plus how the account signs in.</summary>
 public sealed record UserDto(
     Guid Id,
     string Email,
@@ -16,4 +16,6 @@ public sealed record UserDto(
     string Language,
     string Currency,
     string Plan,
-    bool HasApplePrivateEmail);
+    bool HasApplePrivateEmail,
+    bool HasPassword,
+    string[] OauthProviders);

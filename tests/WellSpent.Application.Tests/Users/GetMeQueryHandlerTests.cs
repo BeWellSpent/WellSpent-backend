@@ -51,4 +51,34 @@ public sealed class GetMeQueryHandlerTests
 
         Assert.True(dto.HasApplePrivateEmail);
     }
+
+    [Fact]
+    public async Task AccountWithAPassword_ReportsIt_AndSkipsTheProviderLookup()
+    {
+        var user = new User { Id = Guid.NewGuid(), Email = "a@example.com", HashedPassword = "hash" };
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+
+        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!).GetMe(user.Id, CancellationToken.None);
+
+        Assert.True(dto.HasPassword);
+        Assert.Empty(dto.OauthProviders);
+        await _users.DidNotReceive().ListOAuthAccountsByUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AccountWithoutAPassword_ListsItsLinkedProviders()
+    {
+        var user = new User { Id = Guid.NewGuid(), Email = "a@example.com", HashedPassword = null };
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _users.ListOAuthAccountsByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(
+        [
+            new OAuthAccount { Id = Guid.NewGuid(), UserId = user.Id, OauthName = "google", AccountId = "g", AccountEmail = "a@example.com" },
+            new OAuthAccount { Id = Guid.NewGuid(), UserId = user.Id, OauthName = "apple", AccountId = "a", AccountEmail = "a@example.com" },
+        ]);
+
+        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!).GetMe(user.Id, CancellationToken.None);
+
+        Assert.False(dto.HasPassword);
+        Assert.Equal(["apple", "google"], dto.OauthProviders);
+    }
 }
