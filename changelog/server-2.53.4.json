@@ -1,0 +1,8 @@
+{
+  "component": "server",
+  "version": "2.53.4",
+  "items": [
+    { "changeType": "fixed", "summaryEn": "Invitation emails no longer render a budget name as HTML, and the subject no longer carries it.", "summaryEs": "Los correos de invitación ya no interpretan el nombre del presupuesto como HTML, y el asunto ya no lo incluye." },
+    { "changeType": "changed", "summaryEn": "Sending an invitation now needs a verified email, and is limited to 20 invitations a day per person and 50 per budget.", "summaryEs": "Enviar una invitación ahora requiere un correo verificado y está limitado a 20 invitaciones al día por persona y 50 por presupuesto." }
+  ]
+}

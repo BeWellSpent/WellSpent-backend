@@ -14,6 +14,8 @@ public sealed class InviteRepository(NpgsqlDataSource dataSource) : IInviteRepos
     private const string ByTokenSql = "select " + SqlColumns.BudgetInvite + " from budget_invite where token = @token";
     private const string ByIdSql = "select " + SqlColumns.BudgetInvite + " from budget_invite where id = @id";
     private const string ByProfileSql = "select " + SqlColumns.BudgetInvite + " from budget_invite where budget_profile_id = @profileId order by created_at desc";
+    private const string CountByInviterSql = "select count(*)::int from budget_invite where invited_by = @invitedBy and created_at >= @since";
+    private const string CountByProfileSql = "select count(*)::int from budget_invite where budget_profile_id = @budgetProfileId and created_at >= @since";
     private const string UpdateStatusSql = "update budget_invite set status = @status where id = @id returning " + SqlColumns.BudgetInvite;
 
     public async Task<BudgetInvite> CreateAsync(BudgetInvite invite, CancellationToken ct)
@@ -51,5 +53,17 @@ public sealed class InviteRepository(NpgsqlDataSource dataSource) : IInviteRepos
         await using var conn = await dataSource.OpenConnectionAsync(ct);
         return await conn.QueryFirstOrDefaultAsync<BudgetInvite>(UpdateStatusSql, new { id, status })
             ?? throw new NotFoundException("invite", id.ToString());
+    }
+
+    public async Task<int> CountByInviterSinceAsync(Guid invitedBy, DateTime since, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<int>(CountByInviterSql, new { invitedBy, since });
+    }
+
+    public async Task<int> CountByProfileSinceAsync(Guid budgetProfileId, DateTime since, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<int>(CountByProfileSql, new { budgetProfileId, since });
     }
 }

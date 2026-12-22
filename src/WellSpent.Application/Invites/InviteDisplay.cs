@@ -6,6 +6,10 @@ public static class InviteDisplay
 {
     public static readonly TimeSpan Ttl = TimeSpan.FromDays(7);
 
+    /// <summary>Invites that may be sent in the last 24 hours, by one user and into one budget (#156).</summary>
+    public const int MaxInvitesPerUserPerDay = 20;
+    public const int MaxInvitesPerBudgetPerDay = 50;
+
     public static BudgetInviteDto ToDto(BudgetInvite invite, string budgetName, string inviterName) => new(
         invite.Id, invite.BudgetProfileId, budgetName, inviterName, invite.Email,
         invite.Role, invite.Status, invite.ExpiresAt, invite.CreatedAt, invite.BudgetPersonId);
