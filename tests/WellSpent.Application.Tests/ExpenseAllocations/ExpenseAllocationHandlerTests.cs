@@ -14,6 +14,12 @@ public sealed class ExpenseAllocationHandlerTests
     private readonly IExpenseAllocationRepository _allocations = Substitute.For<IExpenseAllocationRepository>();
     private BudgetAccessGuard Access => new(_profiles);
 
+    public ExpenseAllocationHandlerTests()
+    {
+        _profiles.CategoryUsableInBudgetAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+        _profiles.PaymentMethodInBudgetAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+    }
+
     private (Guid AdminId, Guid ProfileId) SetUpProfile()
     {
         var profileId = Guid.NewGuid();
@@ -147,5 +153,30 @@ public sealed class ExpenseAllocationHandlerTests
             .DeleteExpenseAllocation(viewerId, 1, profileId, CancellationToken.None));
 
         await _allocations.DidNotReceive().DeleteAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Upsert_CategoryNotUsableOnThisBudget_IsForbidden_AndNothingIsWritten()
+    {
+        var (adminId, profileId) = SetUpProfile();
+        _profiles.CategoryUsableInBudgetAsync(5, profileId, adminId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new ExpenseAllocationService(Access, _allocations)
+            .UpsertExpenseAllocation(adminId, profileId, 5, null, new Money(75, 0), CancellationToken.None));
+
+        await _allocations.DidNotReceiveWithAnyArgs().UpsertAsync(default, default, default, default, default);
+    }
+
+    [Fact]
+    public async Task Upsert_PersonFromAnotherBudget_IsForbidden_AndNothingIsWritten()
+    {
+        var (adminId, profileId) = SetUpProfile();
+        _profiles.GetPersonAsync(9, profileId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", "9")));
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new ExpenseAllocationService(Access, _allocations)
+            .UpsertExpenseAllocation(adminId, profileId, 5, 9, new Money(75, 0), CancellationToken.None));
+
+        await _allocations.DidNotReceiveWithAnyArgs().UpsertAsync(default, default, default, default, default);
     }
 }

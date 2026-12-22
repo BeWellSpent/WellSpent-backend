@@ -17,6 +17,12 @@ public sealed class FixedExpenseHandlerTests
     private readonly ITransactionReviewRepository _reviews = Substitute.For<ITransactionReviewRepository>();
     private BudgetAccessGuard Access => new(_profiles);
 
+    public FixedExpenseHandlerTests()
+    {
+        _profiles.CategoryUsableInBudgetAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+        _profiles.PaymentMethodInBudgetAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+    }
+
     private FixedExpenseService CreateUpdateFixedExpenseHandler() => new(Access, _fixedExpenses, _profiles, _transactions, _reviews, NullLogger<FixedExpenseService>.Instance, null!);
 
     private (Guid AdminId, Guid ProfileId) SetUpProfile()
@@ -747,5 +753,29 @@ public sealed class FixedExpenseHandlerTests
         await CreateUpdateFixedExpenseHandler().UpdateFixedExpense(adminId, feId, profileId, Fields(amount: 1500m, dayOfMonth: 15), CancellationToken.None);
 
         await _reviews.Received(1).DeleteIfPendingAsync(reviewId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Create_CategoryNotUsableOnThisBudget_IsForbidden_AndNothingIsCreated()
+    {
+        var (adminId, profileId) = SetUpProfile();
+        _profiles.CategoryUsableInBudgetAsync(3, profileId, adminId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new FixedExpenseService(Access, _fixedExpenses, _profiles, _transactions, null!, null!, null!)
+            .CreateFixedExpense(adminId, profileId, Fields(), CancellationToken.None));
+
+        await _fixedExpenses.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Update_PaymentMethodFromAnotherBudget_IsForbidden_AndNothingIsUpdated()
+    {
+        var (adminId, profileId) = SetUpProfile();
+        _profiles.PaymentMethodInBudgetAsync(Arg.Any<Guid>(), profileId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateUpdateFixedExpenseHandler()
+            .UpdateFixedExpense(adminId, Guid.NewGuid(), profileId, Fields(), CancellationToken.None));
+
+        await _fixedExpenses.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default);
     }
 }

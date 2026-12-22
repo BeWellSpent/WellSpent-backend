@@ -140,4 +140,65 @@ public sealed class BudgetAccessGuardTests
         await Assert.ThrowsAsync<WellSpent.Domain.Exceptions.ForbiddenException>(() =>
             CreateGuard().EnsureCollaboratorOfPeriodAsync(periodId, viewerId, CancellationToken.None));
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    public async Task EnsureCategoryUsable_NoneOrZero_PassesWithoutAQuery(int? categoryId)
+    {
+        await CreateGuard().EnsureCategoryUsableAsync(categoryId, Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
+
+        await _profiles.DidNotReceiveWithAnyArgs().CategoryUsableInBudgetAsync(default, default, default, default);
+    }
+
+    [Fact]
+    public async Task EnsureCategoryUsable_Usable_Passes_Unusable_IsForbidden()
+    {
+        var (profileId, userId) = (Guid.NewGuid(), Guid.NewGuid());
+        _profiles.CategoryUsableInBudgetAsync(5, profileId, userId, Arg.Any<CancellationToken>()).Returns(true);
+        _profiles.CategoryUsableInBudgetAsync(6, profileId, userId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await CreateGuard().EnsureCategoryUsableAsync(5, profileId, userId, CancellationToken.None);
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateGuard().EnsureCategoryUsableAsync(6, profileId, userId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task EnsurePaymentMethodInBudget_NoneOrEmpty_Passes_Foreign_IsForbidden()
+    {
+        var profileId = Guid.NewGuid();
+        var mine = Guid.NewGuid();
+        var foreign = Guid.NewGuid();
+        _profiles.PaymentMethodInBudgetAsync(mine, profileId, Arg.Any<CancellationToken>()).Returns(true);
+        _profiles.PaymentMethodInBudgetAsync(foreign, profileId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await CreateGuard().EnsurePaymentMethodInBudgetAsync(null, profileId, CancellationToken.None);
+        await CreateGuard().EnsurePaymentMethodInBudgetAsync(Guid.Empty, profileId, CancellationToken.None);
+        await CreateGuard().EnsurePaymentMethodInBudgetAsync(mine, profileId, CancellationToken.None);
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateGuard().EnsurePaymentMethodInBudgetAsync(foreign, profileId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task EnsurePersonInBudget_NoneOrZero_Passes_Member_Passes_Stranger_IsForbidden()
+    {
+        var profileId = Guid.NewGuid();
+        _profiles.GetPersonAsync(3, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 3, BudgetProfileId = profileId, Role = "viewer" });
+        _profiles.GetPersonAsync(4, profileId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", "4")));
+
+        await CreateGuard().EnsurePersonInBudgetAsync(null, profileId, CancellationToken.None);
+        await CreateGuard().EnsurePersonInBudgetAsync(0, profileId, CancellationToken.None);
+        await CreateGuard().EnsurePersonInBudgetAsync(3, profileId, CancellationToken.None);
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateGuard().EnsurePersonInBudgetAsync(4, profileId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task EnsureOwner_AdminWhoIsNotTheOwner_IsForbidden()
+    {
+        var profileId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = ownerId, Name = "B" });
+
+        await CreateGuard().EnsureOwnerAsync(profileId, ownerId, CancellationToken.None);
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateGuard().EnsureOwnerAsync(profileId, Guid.NewGuid(), CancellationToken.None));
+    }
 }

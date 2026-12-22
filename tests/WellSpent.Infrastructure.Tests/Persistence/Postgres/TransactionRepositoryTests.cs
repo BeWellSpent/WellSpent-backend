@@ -318,16 +318,25 @@ public sealed class TransactionRepositoryTests(PostgresFixture db)
     }
 
     [Fact]
-    public async Task SystemCategories_AreKeyedBySystemKey_AndTheirColorIsEditable()
+    public async Task SystemCategories_AreKeyedBySystemKey_AndTheirColorIsPerUser()
     {
         var system = await _repo.ListSystemCategoriesAsync(Ct);
         Assert.True(system.Count > 0);
         var id = system.First().Value;
-        var recolored = await _repo.UpdateSystemCategoryColorAsync(id, "#abcdef", Ct);
+        var alice = await db.SeedUserAsync();
+        var bob = await db.SeedUserAsync();
+        var shared = (await _repo.GetCategoryAsync(id, Ct)).Color;
+
+        var recolored = await _repo.UpdateSystemCategoryColorAsync(id, alice, "#abcdef", Ct);
         Assert.Equal("#abcdef", recolored.Color);
-        var user = await db.SeedUserAsync();
-        var custom = await _repo.CreateCategoryAsync("Mine", user, "#1", Ct);
-        await Assert.ThrowsAsync<NotFoundException>(() => _repo.UpdateSystemCategoryColorAsync(custom.Id, "#2", Ct));
+        Assert.Equal("#123456", (await _repo.UpdateSystemCategoryColorAsync(id, alice, "#123456", Ct)).Color);
+
+        Assert.Equal("#123456", (await _repo.ListCategoriesAsync(alice, Ct)).Single(c => c.Id == id).Color);
+        Assert.Equal(shared, (await _repo.ListCategoriesAsync(bob, Ct)).Single(c => c.Id == id).Color);
+        Assert.Equal(shared, (await _repo.GetCategoryAsync(id, Ct)).Color);
+
+        var custom = await _repo.CreateCategoryAsync("Mine", alice, "#1", Ct);
+        await Assert.ThrowsAsync<NotFoundException>(() => _repo.UpdateSystemCategoryColorAsync(custom.Id, alice, "#2", Ct));
     }
 
     // ── payment methods ──

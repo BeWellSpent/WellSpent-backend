@@ -14,6 +14,7 @@ public sealed class IncomeService(
     public async Task<IncomeSourceDto> AddIncomeSource(Guid userId, Guid budgetProfileId, string name, string incomeType, Money defaultAmount, bool recurring, int? budgetPersonId, string paymentFrequency, bool beforeTax, DateOnly? anchorDate = null, int earlyArrivalToleranceDays = 0, bool adjustForWeekends = true, bool startsPeriod = false, CancellationToken ct = default)
     {
         var profile = await access.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
+        await access.EnsurePersonInBudgetAsync(budgetPersonId, budgetProfileId, ct);
 
         // Free tier: max 2 income sources per person.
         var owner = await users.GetByIdAsync(profile.UserId, ct);
@@ -88,6 +89,7 @@ public sealed class IncomeService(
     public async Task<IncomeSourceDto> UpdateIncomeSource(Guid userId, int id, Guid budgetProfileId, string name, string incomeType, Money defaultAmount, bool recurring, int? budgetPersonId, string paymentFrequency, bool beforeTax, DateOnly? anchorDate = null, int earlyArrivalToleranceDays = 0, bool adjustForWeekends = true, bool startsPeriod = false, CancellationToken ct = default)
     {
         var profile = await access.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
+        await access.EnsurePersonInBudgetAsync(budgetPersonId, budgetProfileId, ct);
 
         var allSources = await profiles.ListIncomeSourcesAsync(budgetProfileId, ct) ?? [];
         var existing = allSources.FirstOrDefault(s => s.Id == id)

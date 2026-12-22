@@ -209,6 +209,8 @@ public sealed class BudgetPeopleTests
         _profiles.GetPersonAsync(replacementId, profileId, Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = replacementId, BudgetProfileId = profileId, Role = "collaborator" });
 
+        _profiles.PaymentMethodInBudgetAsync(replacementPmId, profileId, Arg.Any<CancellationToken>()).Returns(true);
+
         await new BudgetPeopleService(Access, _profiles, null!)
             .RemoveBudgetPerson(adminId, profileId, personId, replacementId, replacementPmId, CancellationToken.None);
 
@@ -228,5 +230,20 @@ public sealed class BudgetPeopleTests
 
         await Assert.ThrowsAsync<NotFoundException>(() => new BudgetPeopleService(Access, _profiles, null!)
             .RemoveBudgetPerson(adminId, profileId, personId, replacementId, null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RemoveBudgetPerson_ReplacementPaymentMethodFromAnotherBudget_IsForbidden_AndNothingMoves()
+    {
+        var (adminId, profileId) = SetUpOwner();
+        _profiles.GetPersonAsync(7, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 7, BudgetProfileId = profileId, Role = "collaborator" });
+        _profiles.GetPersonAsync(9, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 9, BudgetProfileId = profileId, Role = "collaborator" });
+        var foreignMethod = Guid.NewGuid();
+        _profiles.PaymentMethodInBudgetAsync(foreignMethod, profileId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new BudgetPeopleService(Access, _profiles, null!)
+            .RemoveBudgetPerson(adminId, profileId, 7, 9, foreignMethod, CancellationToken.None));
+
+        await _profiles.DidNotReceiveWithAnyArgs().SoftRemovePersonAndReassignAsync(default, default, default, default, default);
     }
 }

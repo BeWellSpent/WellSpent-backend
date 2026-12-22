@@ -77,6 +77,52 @@ public sealed class BudgetAccessGuard(IBudgetProfileRepository profiles)
         return profile;
     }
 
+    /// <summary>
+    /// A category id from a request must be usable on this budget (#161). Null and 0 mean "none". An unusable id gets the same 403
+    /// as a budget the caller is not on, so ids cannot be probed.
+    /// </summary>
+    public async Task EnsureCategoryUsableAsync(int? categoryId, Guid budgetProfileId, Guid callerId, CancellationToken ct)
+    {
+        if (categoryId is null or 0)
+        {
+            return;
+        }
+        var id = categoryId.Value;
+        if (!await profiles.CategoryUsableInBudgetAsync(id, budgetProfileId, callerId, ct))
+        {
+            throw new ForbiddenException("access denied");
+        }
+    }
+
+    public async Task EnsurePaymentMethodInBudgetAsync(Guid? paymentMethodId, Guid budgetProfileId, CancellationToken ct)
+    {
+        if (paymentMethodId is not { } id || id == Guid.Empty)
+        {
+            return;
+        }
+        if (!await profiles.PaymentMethodInBudgetAsync(id, budgetProfileId, ct))
+        {
+            throw new ForbiddenException("access denied");
+        }
+    }
+
+    public async Task EnsurePersonInBudgetAsync(int? personId, Guid budgetProfileId, CancellationToken ct)
+    {
+        if (personId is null or 0)
+        {
+            return;
+        }
+        var id = personId.Value;
+        try
+        {
+            await profiles.GetPersonAsync(id, budgetProfileId, ct);
+        }
+        catch (NotFoundException)
+        {
+            throw new ForbiddenException("access denied");
+        }
+    }
+
     /// <summary>Owner only: an admin is not enough. A non-member and a non-owner get the same 403, so it cannot be used to probe membership.</summary>
     public async Task<BudgetProfile> EnsureOwnerAsync(Guid profileId, Guid callerId, CancellationToken ct)
     {

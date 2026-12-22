@@ -79,18 +79,24 @@ public sealed class TransactionRepository(NpgsqlDataSource dataSource) : ITransa
         "update transaction set budget_period_id = @newBudgetPeriodId, period_overridden = true where id = @id and budget_period_id = @fromBudgetPeriodId returning " + TxCols;
 
     private const string CategoryByIdSql = "select " + CatCols + " from category where id = @id";
-    private const string ListCategoriesSql = "select " + CatCols + " from category where is_active and (user_id = @userId or user_id is null) order by name";
+    private const string UserColorJoin = " from category c left join user_category_color u on u.category_id = c.id and u.user_id = @userId ";
+    private const string ListCategoriesSql = "select " + SqlColumns.CategoryForUser + UserColorJoin + "where c.is_active and (c.user_id = @userId or c.user_id is null) order by c.name";
     private const string SystemCategoriesSql = "select system_key as SystemKey, id as Id from category where is_system and system_key is not null";
     // Everything the user can pick, plus any category already used on this budget's transactions or bills (even if since hidden).
     private const string BudgetCategoriesSql =
-        "select " + CatCols + " from category c where (user_id = @userId and is_active) or user_id is null " +
-        "or id in (select t.category_id from transaction t join budget_period bp on t.budget_period_id = bp.id where bp.budget_profile_id = @budgetProfileId and t.category_id is not null) " +
-        "or id in (select fe.category_id from fixed_expense fe where fe.budget_profile_id = @budgetProfileId and fe.category_id is not null) order by name";
+        "select " + SqlColumns.CategoryForUser + UserColorJoin + "where (c.user_id = @userId and c.is_active) or c.user_id is null " +
+        "or c.id in (select t.category_id from transaction t join budget_period bp on t.budget_period_id = bp.id where bp.budget_profile_id = @budgetProfileId and t.category_id is not null) " +
+        "or c.id in (select fe.category_id from fixed_expense fe where fe.budget_profile_id = @budgetProfileId and fe.category_id is not null) order by c.name";
     private const string CreateCategorySql =
         "insert into category (name, user_id, color, type_id) values (@name, @userId, @color, (select id from category_type where name = 'Expense')) returning " + CatCols;
     private const string UpdateCategorySql =
         "update category set name = @name, color = @color where id = @id and user_id = @userId and not is_system returning " + CatCols;
-    private const string UpdateSystemCategoryColorSql = "update category set color = @color where id = @id and is_system returning " + CatCols;
+    // Stored per user: the shared row is only the default.
+    private const string UpdateSystemCategoryColorSql =
+        "with up as (insert into user_category_color (user_id, category_id, color) select @userId, c.id, @color from category c where c.id = @id and c.is_system " +
+        "on conflict (user_id, category_id) do update set color = excluded.color returning category_id, color) " +
+        "select c.id as Id, c.name as Name, c.type_id as TypeId, c.is_system as IsSystem, c.user_id as UserId, up.color as Color, c.system_key as SystemKey, c.is_active as IsActive " +
+        "from category c join up on up.category_id = c.id";
     private const string DeleteCategorySql = "call delete_category_and_reassign(@id, @userId, @replacementId)";
 
     private const string PmByIdSql = "select " + PmCols + " from payment_methods where id = @id";
@@ -352,10 +358,10 @@ public sealed class TransactionRepository(NpgsqlDataSource dataSource) : ITransa
         return await conn.QueryFirstOrDefaultAsync<Category>(UpdateCategorySql, new { id, userId, name, color }) ?? throw new NotFoundException("category", id.ToString());
     }
 
-    public async Task<Category> UpdateSystemCategoryColorAsync(int id, string color, CancellationToken ct)
+    public async Task<Category> UpdateSystemCategoryColorAsync(int id, Guid userId, string color, CancellationToken ct)
     {
         await using var conn = await dataSource.OpenConnectionAsync(ct);
-        return await conn.QueryFirstOrDefaultAsync<Category>(UpdateSystemCategoryColorSql, new { id, color }) ?? throw new NotFoundException("category", id.ToString());
+        return await conn.QueryFirstOrDefaultAsync<Category>(UpdateSystemCategoryColorSql, new { id, userId, color }) ?? throw new NotFoundException("category", id.ToString());
     }
 
     public async Task DeleteCategoryAndReassignAsync(int id, Guid userId, int replacementId, CancellationToken ct)

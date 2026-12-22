@@ -34,10 +34,14 @@ public sealed class TransactionService(
         var transactionTypeId = TransactionTypeMapping.ToId(transactionType);
         TransactionRules.AssertValidFlow(flow);
 
-        if (budgetPeriodId is { } periodId)
+        // A transaction with no period belongs to no budget, so there is nothing to authorize it against (#161).
+        if (budgetPeriodId is not { } periodId)
         {
-            await access.EnsureCollaboratorOfPeriodAsync(periodId, userId, ct);
+            throw new AppValidationException("budgetPeriodId is required");
         }
+        var targetPeriod = await access.EnsureCollaboratorOfPeriodAsync(periodId, userId, ct);
+        await access.EnsureCategoryUsableAsync(categoryId, targetPeriod.BudgetProfileId, userId, ct);
+        await access.EnsurePaymentMethodInBudgetAsync(paymentMethodId, targetPeriod.BudgetProfileId, ct);
 
         var created = await transactions.CreateTransactionAsync(new Transaction
         {
@@ -95,10 +99,11 @@ public sealed class TransactionService(
     public async Task DeleteTransaction(Guid userId, Guid id, CancellationToken ct)
     {
         var tx = await transactions.GetTransactionAsync(id, ct);
-        if (tx.BudgetPeriodId is { } periodId)
+        if (tx.BudgetPeriodId is not { } periodId)
         {
-            await access.EnsureCollaboratorOfPeriodAsync(periodId, userId, ct);
+            throw new ForbiddenException("access denied");
         }
+        await access.EnsureCollaboratorOfPeriodAsync(periodId, userId, ct);
 
         // Synced bank data is hard to recover once deleted — block entirely, same as edits.
         if (tx.PlaidTransactionId is not null)
@@ -255,8 +260,7 @@ public sealed class TransactionService(
     /// Deliberately does NOT call EnsureCollaboratorOfPeriodAsync (which would
     /// hard-block an archived period outright) — it does the role check directly
     /// so the archived case can still go through the category-only path. If the
-    /// transaction has no BudgetPeriodId at all, Go skips every access check
-    /// entirely; mirrored as-is, not treated as a bug to close here.
+    /// transaction has no BudgetPeriodId at all it is refused (#161); Go skipped every check.
     ///
     /// Completes batch 4's own deferred manual-match HOOK (B5 batch 7): editing
     /// a Variable transaction re-scores it against active fixed expenses, which
@@ -282,18 +286,23 @@ public sealed class TransactionService(
             Flow = flow, // null: re-derived on save if the category or sign changed
         };
 
-        if (existing.BudgetPeriodId is { } periodId)
+        // No period means no budget to authorize against (#161).
+        if (existing.BudgetPeriodId is not { } periodId)
         {
-            var (period, role) = await access.GetPeriodRoleAsync(periodId, userId, ct);
-            if (role != "admin" && role != "collaborator")
-            {
-                throw new ForbiddenException("access denied");
-            }
-            // A bank-imported row keeps what the bank said; only its category and flow are the user's.
-            if (existing.PlaidTransactionId is not null)
-            {
-                TransactionRules.AssertOnlyCategoryChanged(edit, existing);
-            }
+            throw new ForbiddenException("access denied");
+        }
+
+        var (period, role) = await access.GetPeriodRoleAsync(periodId, userId, ct);
+        if (role != "admin" && role != "collaborator")
+        {
+            throw new ForbiddenException("access denied");
+        }
+        await access.EnsureCategoryUsableAsync(categoryId, period.BudgetProfileId, userId, ct);
+        await access.EnsurePaymentMethodInBudgetAsync(paymentMethodId, period.BudgetProfileId, ct);
+        // A bank-imported row keeps what the bank said; only its category and flow are the user's.
+        if (existing.PlaidTransactionId is not null)
+        {
+            TransactionRules.AssertOnlyCategoryChanged(edit, existing);
         }
 
         var updated = await transactions.UpdateTransactionAsync(edit, ct);

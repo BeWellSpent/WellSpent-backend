@@ -91,7 +91,13 @@ public sealed class SavingsService(
         {
             return (await profiles.GetPersonAsync(personId, budgetProfileId, ct)).Id;
         }
-        return paymentMethodId is { } pmId ? await profiles.GetPaymentMethodBudgetPersonIdAsync(pmId, ct) : null;
+        var viaMethod = paymentMethodId is { } pmId ? await profiles.GetPaymentMethodBudgetPersonIdAsync(pmId, ct) : null;
+        // The legacy method must lead to a person on this budget, not to someone else's (#161).
+        if (viaMethod is { } methodPersonId)
+        {
+            await profiles.GetPersonAsync(methodPersonId, budgetProfileId, ct);
+        }
+        return viaMethod;
     }
 
     internal static string PaymentDaysFrequency(int n) => n switch

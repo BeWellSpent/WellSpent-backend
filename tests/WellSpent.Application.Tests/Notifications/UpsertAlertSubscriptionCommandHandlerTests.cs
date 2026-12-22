@@ -115,6 +115,18 @@ public sealed class UpsertAlertSubscriptionCommandHandlerTests
         var nonThresholdResult = await CreateHandler().Handle(Command(userId, profileId), CancellationToken.None);
         Assert.Null(nonThresholdResult.ThresholdPct);
     }
+
+    [Fact]
+    public async Task CategoryNotUsableOnThisBudget_IsForbidden_AndNothingIsStored()
+    {
+        var (userId, profileId) = SetUpOwner("pro");
+        _profiles.CategoryUsableInBudgetAsync(8, profileId, userId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().Handle(
+            new UpsertAlertSubscriptionCommand(userId, profileId, NotificationConstants.AlertTypeSpendingThreshold, "email", 80, "category", 8, false), CancellationToken.None));
+
+        await _notifications.DidNotReceiveWithAnyArgs().UpsertSubscriptionAsync(default!, default);
+    }
 }
 
 // Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.

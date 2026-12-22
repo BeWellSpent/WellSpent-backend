@@ -1,0 +1,9 @@
+{
+  "component": "server",
+  "version": "2.55.0",
+  "items": [
+    { "changeType": "fixed", "summaryEn": "Changing the colour of a built-in category now only changes it for you, not for everyone.", "summaryEs": "Cambiar el color de una categoría integrada ahora solo lo cambia para ti, no para todos." },
+    { "changeType": "fixed", "summaryEn": "Categories, payment methods and people sent with a transaction, bill, income, allocation or alert are now checked to belong to that budget.", "summaryEs": "Las categorías, métodos de pago y personas enviados con una transacción, factura, ingreso, asignación o alerta ahora se comprueba que pertenezcan a ese presupuesto." },
+    { "changeType": "fixed", "summaryEn": "Transactions that belong to no budget can no longer be created, edited or deleted, and a budget's category list is only shown to its members.", "summaryEs": "Las transacciones que no pertenecen a ningún presupuesto ya no se pueden crear, editar ni eliminar, y la lista de categorías de un presupuesto solo se muestra a sus miembros." }
+  ]
+}

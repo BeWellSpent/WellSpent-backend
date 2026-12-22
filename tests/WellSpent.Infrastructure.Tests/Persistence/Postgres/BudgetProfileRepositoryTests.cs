@@ -223,6 +223,54 @@ public sealed class BudgetProfileRepositoryTests(PostgresFixture db)
     }
 
     [Fact]
+    public async Task CategoryUsableInBudget_SystemOwnOwnerMemberAndAlreadyUsed_YesStrangersNo()
+    {
+        var tx = new TransactionRepository(db.DataSource);
+        var (owner, profile) = await NewProfileAsync();
+        var member = await db.SeedUserAsync();
+        await PersonAsync(profile.Id, member, "Member");
+        var stranger = await db.SeedUserAsync();
+        var outsider = await db.SeedUserAsync();
+
+        var system = (await tx.ListSystemCategoriesAsync(Ct)).First().Value;
+        var ownerCat = (await tx.CreateCategoryAsync("OwnerCat", owner, "#1", Ct)).Id;
+        var memberCat = (await tx.CreateCategoryAsync("MemberCat", member, "#1", Ct)).Id;
+        var strangerCat = (await tx.CreateCategoryAsync("StrangerCat", stranger, "#1", Ct)).Id;
+
+        Assert.True(await _repo.CategoryUsableInBudgetAsync(system, profile.Id, outsider, Ct));
+        Assert.True(await _repo.CategoryUsableInBudgetAsync(strangerCat, profile.Id, stranger, Ct));
+        Assert.True(await _repo.CategoryUsableInBudgetAsync(ownerCat, profile.Id, member, Ct));
+        Assert.True(await _repo.CategoryUsableInBudgetAsync(memberCat, profile.Id, owner, Ct));
+        Assert.False(await _repo.CategoryUsableInBudgetAsync(strangerCat, profile.Id, owner, Ct));
+
+        // Someone else's category stays usable once the budget already uses it.
+        var period = await db.SeedPeriodAsync(profile.Id);
+        await tx.CreateTransactionAsync(new Transaction { Name = "t", Amount = 1m, PlannedAmount = 1m, BudgetPeriodId = period, CategoryId = strangerCat, TransactionTypeId = 2, TransactionFrequencyId = 1 }, Ct);
+        Assert.True(await _repo.CategoryUsableInBudgetAsync(strangerCat, profile.Id, owner, Ct));
+
+        var (_, otherProfile) = await NewProfileAsync("Other");
+        Assert.False(await _repo.CategoryUsableInBudgetAsync(ownerCat, otherProfile.Id, stranger, Ct));
+        Assert.False(await _repo.CategoryUsableInBudgetAsync(int.MaxValue, profile.Id, owner, Ct));
+    }
+
+    [Fact]
+    public async Task PaymentMethodInBudget_OnlyForMethodsOfThatBudgetsPeople()
+    {
+        var (owner, profile) = await NewProfileAsync();
+        var person = await PersonAsync(profile.Id, owner, "Owner");
+        var mine = await NewMethodAsync(person.Id, owner);
+        var (otherOwner, other) = await NewProfileAsync("Other");
+        var otherPerson = await PersonAsync(other.Id, otherOwner, "Other");
+        var theirs = await NewMethodAsync(otherPerson.Id, otherOwner);
+        var orphan = await NewMethodAsync(null, owner);
+
+        Assert.True(await _repo.PaymentMethodInBudgetAsync(mine, profile.Id, Ct));
+        Assert.False(await _repo.PaymentMethodInBudgetAsync(theirs, profile.Id, Ct));
+        Assert.False(await _repo.PaymentMethodInBudgetAsync(orphan, profile.Id, Ct));
+        Assert.False(await _repo.PaymentMethodInBudgetAsync(Guid.NewGuid(), profile.Id, Ct));
+    }
+
+    [Fact]
     public async Task LinkPersonToUser_NeverOverwritesAPersonWhoIsAlreadyLinked()
     {
         var (owner, profile) = await NewProfileAsync();

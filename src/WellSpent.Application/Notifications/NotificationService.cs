@@ -59,6 +59,7 @@ public sealed class NotificationService(
         // NotFoundException propagates as-is (404) — mirrors Go exactly;
         // this check, unlike Invite's admin checks, does not collapse to 403.
         await access.EnsureMemberAsync(budgetProfileId, userId, ct);
+        await access.EnsureCategoryUsableAsync(categoryId, budgetProfileId, userId, ct);
 
         // Free tier: new_transaction alerts and more than 2 subscriptions per budget require Pro.
         var caller = await users.GetByIdAsync(userId, ct);
