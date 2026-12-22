@@ -72,6 +72,87 @@ public sealed class PlaidWebhookVerifierTests
         Assert.False(await verifier.VerifyAsync("", Body, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task UnknownKid_IsFetchedOnce_ThenRememberedAsMissing()
+    {
+        var plaid = Substitute.For<IPlaidClient>();
+        plaid.GetWebhookVerificationKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<PlaidWebhookVerificationKey>(new InvalidOperationException("unknown kid")));
+        var (ecdsa, kid) = NewKeyPair();
+        var jwt = CreateJwt(ecdsa, kid, Body, DateTimeOffset.UtcNow);
+        var verifier = new PlaidWebhookVerifier(plaid, NullLogger<PlaidWebhookVerifier>.Instance);
+
+        Assert.False(await verifier.VerifyAsync(jwt, Body, CancellationToken.None));
+        Assert.False(await verifier.VerifyAsync(jwt, Body, CancellationToken.None));
+        Assert.False(await verifier.VerifyAsync(jwt, Body, CancellationToken.None));
+
+        await plaid.Received(1).GetWebhookVerificationKeyAsync(kid, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task MissedKid_IsFetchedAgainAfterTheTtl_AndThenWorks()
+    {
+        var (ecdsa, kid) = NewKeyPair();
+        var parameters = ecdsa.ExportParameters(false);
+        var plaid = Substitute.For<IPlaidClient>();
+        plaid.GetWebhookVerificationKeyAsync(kid, Arg.Any<CancellationToken>()).Returns(
+            Task.FromException<PlaidWebhookVerificationKey>(new InvalidOperationException("plaid is down")),
+            Task.FromResult(new PlaidWebhookVerificationKey(kid, "P-256", Base64UrlEncoder.Encode(parameters.Q.X), Base64UrlEncoder.Encode(parameters.Q.Y), ExpiredAt: null)));
+        var clock = new MovableClock();
+        var verifier = new PlaidWebhookVerifier(plaid, NullLogger<PlaidWebhookVerifier>.Instance, clock);
+        var jwt = CreateJwt(ecdsa, kid, Body, DateTimeOffset.UtcNow);
+
+        Assert.False(await verifier.VerifyAsync(jwt, Body, CancellationToken.None));
+        clock.Advance(TimeSpan.FromSeconds(61));
+
+        Assert.True(await verifier.VerifyAsync(jwt, Body, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ManyDistinctUnknownKids_StopCallingPlaidAfterTheBudget()
+    {
+        var plaid = Substitute.For<IPlaidClient>();
+        plaid.GetWebhookVerificationKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<PlaidWebhookVerificationKey>(new InvalidOperationException("unknown kid")));
+        var verifier = new PlaidWebhookVerifier(plaid, NullLogger<PlaidWebhookVerifier>.Instance, new MovableClock());
+
+        for (var i = 0; i < 40; i++)
+        {
+            var (ecdsa, kid) = NewKeyPair();
+            Assert.False(await verifier.VerifyAsync(CreateJwt(ecdsa, kid, Body, DateTimeOffset.UtcNow), Body, CancellationToken.None));
+        }
+
+        await plaid.Received(10).GetWebhookVerificationKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task FetchBudget_RefillsEachMinute()
+    {
+        var plaid = Substitute.For<IPlaidClient>();
+        plaid.GetWebhookVerificationKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<PlaidWebhookVerificationKey>(new InvalidOperationException("unknown kid")));
+        var clock = new MovableClock();
+        var verifier = new PlaidWebhookVerifier(plaid, NullLogger<PlaidWebhookVerifier>.Instance, clock);
+
+        for (var i = 0; i < 12; i++)
+        {
+            var (ecdsa, kid) = NewKeyPair();
+            await verifier.VerifyAsync(CreateJwt(ecdsa, kid, Body, DateTimeOffset.UtcNow), Body, CancellationToken.None);
+        }
+        clock.Advance(TimeSpan.FromSeconds(61));
+        var (key, freshKid) = NewKeyPair();
+        await verifier.VerifyAsync(CreateJwt(key, freshKid, Body, DateTimeOffset.UtcNow), Body, CancellationToken.None);
+
+        await plaid.Received(11).GetWebhookVerificationKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    private sealed class MovableClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan by) => _now += by;
+    }
+
     private static (ECDsa Ecdsa, string Kid) NewKeyPair() => (ECDsa.Create(ECCurve.NamedCurves.nistP256), Guid.NewGuid().ToString());
 
     private static string CreateJwt(ECDsa signingKey, string kid, byte[] body, DateTimeOffset issuedAt)

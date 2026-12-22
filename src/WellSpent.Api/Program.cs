@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
 using Serilog.Events;
+using WellSpent.Api;
 using WellSpent.Api.Endpoints;
 using WellSpent.Api.Errors;
 using WellSpent.Api.Json;
@@ -75,23 +76,33 @@ try
         o.KnownProxies.Clear();
     });
 
-    // Restores the Go backend's per-IP token bucket. Health probes and Plaid webhooks are exempt.
+    // Restores the Go backend's per-IP token bucket. Only the bare /health probe is exempt; Plaid webhooks get their own, roomier bucket.
     builder.Services.AddRateLimiter(o =>
     {
         o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>
         {
-            var path = http.Request.Path;
-            if (path.StartsWithSegments("/health") || path.StartsWithSegments("/webhooks"))
+            var ip = http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            switch (RateLimitPolicy.Classify(http.Request.Path))
             {
-                return RateLimitPartition.GetNoLimiter("exempt");
+                case RateLimitPolicy.Kind.Exempt:
+                    return RateLimitPartition.GetNoLimiter("exempt");
+                case RateLimitPolicy.Kind.Webhook:
+                    return RateLimitPartition.GetTokenBucketLimiter($"webhook:{ip}", _ => new TokenBucketRateLimiterOptions
+                    {
+                        TokenLimit = RateLimitPolicy.WebhookBurst,
+                        TokensPerPeriod = RateLimitPolicy.WebhookPerSecond,
+                        ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+                        QueueLimit = 0,
+                    });
+                default:
+                    return RateLimitPartition.GetTokenBucketLimiter(ip, _ => new TokenBucketRateLimiterOptions
+                    {
+                        TokenLimit = config.RateLimitBurst,
+                        TokensPerPeriod = config.RateLimitRps,
+                        ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+                        QueueLimit = 0,
+                    });
             }
-            return RateLimitPartition.GetTokenBucketLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new TokenBucketRateLimiterOptions
-            {
-                TokenLimit = config.RateLimitBurst,
-                TokensPerPeriod = config.RateLimitRps,
-                ReplenishmentPeriod = TimeSpan.FromSeconds(1),
-                QueueLimit = 0,
-            });
         });
         o.OnRejected = async (ctx, ct) =>
         {
@@ -168,7 +179,7 @@ try
     // Liveness only — no dependencies. Cloud Run's own health probe target.
     app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-    // Proves the Npgsql pool actually reaches the real schema.
+    // Proves the Npgsql pool actually reaches the real schema. Needs a login: it opens a connection per call, so a public one could keep the database awake.
     app.MapGet("/health/db", async (NpgsqlDataSource dataSource, ILogger<Program> logger) =>
     {
         try
@@ -184,7 +195,7 @@ try
             logger.LogError(ex, "health.db_unreachable");
             return Results.Problem("Database unreachable", statusCode: StatusCodes.Status503ServiceUnavailable);
         }
-    });
+    }).RequireAuthorization();
 
     app.MapAuthEndpoints();
     app.MapAppAttestEndpoints();
