@@ -107,4 +107,19 @@ public sealed class ExchangePublicTokenCommandHandlerTests
         await _items.Received(1).CreateAsync(Arg.Any<PlaidItem>(), Arg.Any<CancellationToken>());
         await _plaid.DidNotReceive().RemoveItemAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Viewer_IsForbidden_AndTheTokenIsNeverExchanged()
+    {
+        var user = UsUser();
+        var profileId = Guid.NewGuid();
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = Guid.NewGuid(), Name = "x", Cycle = "monthly" });
+        _profiles.GetPersonByUserIdAsync(profileId, user.Id, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 4, BudgetProfileId = profileId, UserId = user.Id, Role = "viewer" });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().ExchangePublicToken(user.Id, profileId, "public-token", CancellationToken.None));
+
+        await _plaid.DidNotReceiveWithAnyArgs().ExchangePublicTokenAsync(default!, default);
+    }
 }

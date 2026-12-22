@@ -251,6 +251,44 @@ public sealed class TransactionReviewHandlerTests
         await _transactions.Received(1).MarkTransactionAsPaidAsync(matchedTxId, periodId, 500.00m, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>());
     }
 
+    private Guid SetUpViewerReview(Guid profileId, out Guid reviewId)
+    {
+        var periodId = Guid.NewGuid();
+        reviewId = Guid.NewGuid();
+        var viewerId = Guid.NewGuid();
+        _reviews.GetByIdAsync(reviewId, Arg.Any<CancellationToken>())
+            .Returns(new TransactionReview { Id = reviewId, BudgetPeriodId = periodId, TransactionId = Guid.NewGuid(), Status = "pending" });
+        _profiles.GetPeriodByIdAsync(periodId, Arg.Any<CancellationToken>()).Returns(new BudgetPeriod { Id = periodId, BudgetProfileId = profileId });
+        _profiles.GetPersonByUserIdAsync(profileId, viewerId, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 3, BudgetProfileId = profileId, UserId = viewerId, Role = "viewer" });
+        return viewerId;
+    }
+
+    [Fact]
+    public async Task Confirm_Viewer_IsForbidden_AndChangesNothing()
+    {
+        var (_, profileId) = SetUpProfile();
+        var viewerId = SetUpViewerReview(profileId, out var reviewId);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionReviewService(Access, _reviews, _transactions, _fixedExpenses, _profiles, NullLogger<TransactionReviewService>.Instance, null!)
+            .ConfirmTransactionReview(viewerId, reviewId, CancellationToken.None));
+
+        await _reviews.DidNotReceiveWithAnyArgs().UpdateStatusAsync(default, default!, default);
+        await _transactions.DidNotReceiveWithAnyArgs().DeleteTransactionAsync(default, default, default);
+    }
+
+    [Fact]
+    public async Task Dismiss_Viewer_IsForbidden_AndChangesNothing()
+    {
+        var (_, profileId) = SetUpProfile();
+        var viewerId = SetUpViewerReview(profileId, out var reviewId);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new TransactionReviewService(Access, _reviews, _transactions, _fixedExpenses, _profiles, NullLogger<TransactionReviewService>.Instance, null!)
+            .DismissTransactionReview(viewerId, reviewId, CancellationToken.None));
+
+        await _reviews.DidNotReceiveWithAnyArgs().UpdateStatusAsync(default, default!, default);
+    }
+
     // ── DismissTransactionReview ──────────────────────────────────────────
 
     [Fact]

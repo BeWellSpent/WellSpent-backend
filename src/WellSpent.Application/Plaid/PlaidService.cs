@@ -32,7 +32,7 @@ public sealed class PlaidService(
     {
         await plaidAccess.RequireUsAsync(userId, ct);
         await plaidAccess.RequireProOrLifetimeAsync(userId, ct);
-        await budgetAccess.EnsureMemberForbiddenAsync(budgetProfileId, userId, ct);
+        await budgetAccess.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
 
         var updateAccessToken = "";
         if (connectionId is { } existingId)
@@ -73,7 +73,7 @@ public sealed class PlaidService(
     {
         await plaidAccess.RequireUsAsync(userId, ct);
         await plaidAccess.RequireProOrLifetimeAsync(userId, ct);
-        await budgetAccess.EnsureMemberForbiddenAsync(budgetProfileId, userId, ct);
+        await budgetAccess.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
 
         var exchanged = await plaid.ExchangePublicTokenAsync(publicToken, ct);
         var encryptedToken = crypto.Encrypt(exchanged.AccessToken, options.Value.EncryptionKey);

@@ -51,6 +51,7 @@ public sealed class BudgetPeopleTests
     public async Task UpdateBudgetPersonRole_Admin_Succeeds()
     {
         var (adminId, profileId) = SetUpOwner();
+        _profiles.GetPersonAsync(5, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, UserId = Guid.NewGuid(), Role = "viewer" });
         _profiles.UpdatePersonRoleAsync(5, profileId, "collaborator", Arg.Any<CancellationToken>())
             .Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, Role = "collaborator" });
 
@@ -58,6 +59,74 @@ public sealed class BudgetPeopleTests
             .UpdateBudgetPersonRole(adminId, profileId, 5, "collaborator", CancellationToken.None);
 
         Assert.Equal("collaborator", result.Role);
+    }
+
+    private Guid SetUpNonOwnerAdmin(Guid profileId)
+    {
+        var adminId = Guid.NewGuid();
+        _profiles.GetPersonByUserIdAsync(profileId, adminId, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 2, BudgetProfileId = profileId, UserId = adminId, Role = "admin" });
+        return adminId;
+    }
+
+    [Fact]
+    public async Task UpdateBudgetPersonRole_OwnerMayGrantAdmin()
+    {
+        var (ownerId, profileId) = SetUpOwner();
+        _profiles.GetPersonAsync(5, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, UserId = Guid.NewGuid(), Role = "collaborator" });
+        _profiles.UpdatePersonRoleAsync(5, profileId, "admin", Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, Role = "admin" });
+
+        var result = await new BudgetPeopleService(Access, _profiles, null!).UpdateBudgetPersonRole(ownerId, profileId, 5, "admin", CancellationToken.None);
+
+        Assert.Equal("admin", result.Role);
+    }
+
+    [Fact]
+    public async Task UpdateBudgetPersonRole_NonOwnerAdmin_CannotGrantAdmin()
+    {
+        var (_, profileId) = SetUpOwner();
+        var adminId = SetUpNonOwnerAdmin(profileId);
+        _profiles.GetPersonAsync(5, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, UserId = Guid.NewGuid(), Role = "viewer" });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new BudgetPeopleService(Access, _profiles, null!).UpdateBudgetPersonRole(adminId, profileId, 5, "admin", CancellationToken.None));
+
+        await _profiles.DidNotReceive().UpdatePersonRoleAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UpdateBudgetPersonRole_NonOwnerAdmin_CannotDemoteAnotherAdmin()
+    {
+        var (_, profileId) = SetUpOwner();
+        var adminId = SetUpNonOwnerAdmin(profileId);
+        _profiles.GetPersonAsync(6, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 6, BudgetProfileId = profileId, UserId = Guid.NewGuid(), Role = "admin" });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new BudgetPeopleService(Access, _profiles, null!).UpdateBudgetPersonRole(adminId, profileId, 6, "viewer", CancellationToken.None));
+
+        await _profiles.DidNotReceive().UpdatePersonRoleAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UpdateBudgetPersonRole_NonOwnerAdmin_CanChangeCollaboratorAndViewer()
+    {
+        var (_, profileId) = SetUpOwner();
+        var adminId = SetUpNonOwnerAdmin(profileId);
+        _profiles.GetPersonAsync(5, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, UserId = Guid.NewGuid(), Role = "viewer" });
+        _profiles.UpdatePersonRoleAsync(5, profileId, "collaborator", Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 5, BudgetProfileId = profileId, Role = "collaborator" });
+
+        var result = await new BudgetPeopleService(Access, _profiles, null!).UpdateBudgetPersonRole(adminId, profileId, 5, "collaborator", CancellationToken.None);
+
+        Assert.Equal("collaborator", result.Role);
+    }
+
+    [Fact]
+    public async Task UpdateBudgetPersonRole_TheOwnersOwnRow_IsOffLimits_EvenToTheOwner()
+    {
+        var (ownerId, profileId) = SetUpOwner();
+        _profiles.GetPersonAsync(1, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 1, BudgetProfileId = profileId, UserId = ownerId, Role = "admin" });
+
+        await Assert.ThrowsAsync<AppValidationException>(() => new BudgetPeopleService(Access, _profiles, null!).UpdateBudgetPersonRole(ownerId, profileId, 1, "viewer", CancellationToken.None));
     }
 
     [Fact]

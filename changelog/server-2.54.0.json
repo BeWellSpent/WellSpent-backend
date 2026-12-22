@@ -1,0 +1,9 @@
+{
+  "component": "server",
+  "version": "2.54.0",
+  "items": [
+    { "changeType": "fixed", "summaryEn": "A budget invitation can now only be accepted by the email address it was sent to, and can no longer overwrite a person who is already on the budget.", "summaryEs": "Una invitación a un presupuesto ahora solo puede aceptarla la dirección de correo a la que se envió, y ya no puede reemplazar a una persona que ya está en el presupuesto." },
+    { "changeType": "changed", "summaryEn": "Only the owner can delete a budget or make someone an admin, and Viewers can no longer confirm bank-match reviews or link a bank.", "summaryEs": "Solo el propietario puede eliminar un presupuesto o nombrar administrador a alguien, y los lectores ya no pueden confirmar coincidencias bancarias ni vincular un banco." },
+    { "changeType": "changed", "summaryEn": "People join a budget by accepting an invitation; they can no longer be added to it directly by their account id.", "summaryEs": "Las personas se unen a un presupuesto aceptando una invitación; ya no se las puede añadir directamente con su identificador de cuenta." }
+  ]
+}

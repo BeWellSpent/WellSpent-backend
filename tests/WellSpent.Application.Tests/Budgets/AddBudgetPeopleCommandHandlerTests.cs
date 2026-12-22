@@ -81,19 +81,28 @@ public sealed class AddBudgetPeopleCommandHandlerTests
     }
 
     [Fact]
-    public async Task LinkedPerson_GetsCollaboratorRole_UnlinkedGetsUnspecified()
+    public async Task RegisteredUserId_IsRejected_NothingIsAdded_AndTheUserIsNeverLookedUp()
     {
         var (adminId, profileId) = SetUpOwner();
-        var linkedUserId = Guid.NewGuid();
-        _users.GetByIdAsync(linkedUserId, Arg.Any<CancellationToken>())
-            .Returns(new User { Id = linkedUserId, Email = "linked@example.com", CountryCode = "US" });
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler()
+            .AddBudgetPeople(adminId, profileId, [new NewBudgetPersonInput("Someone", Guid.NewGuid(), "")], CancellationToken.None));
+
+        await _profiles.DidNotReceive().AddPersonAsync(Arg.Any<BudgetPerson>(), Arg.Any<CancellationToken>());
+        await _users.DidNotReceive().GetByIdAsync(Arg.Is<Guid>(g => g != adminId), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Placeholder_IsAddedWithoutAUser_AndWithUnspecifiedRole()
+    {
+        var (adminId, profileId) = SetUpOwner();
         var captured = new List<BudgetPerson>();
         _profiles.AddPersonAsync(Arg.Any<BudgetPerson>(), Arg.Any<CancellationToken>())
             .Returns(ci => { var p = ci.Arg<BudgetPerson>(); captured.Add(p); return p; });
 
-        await CreateHandler().AddBudgetPeople(adminId, profileId, [new NewBudgetPersonInput("Linked", linkedUserId, ""), new NewBudgetPersonInput("Placeholder", null, "")], CancellationToken.None);
+        await CreateHandler().AddBudgetPeople(adminId, profileId, [new NewBudgetPersonInput("Placeholder", null, "")], CancellationToken.None);
 
-        Assert.Equal("collaborator", captured[0].Role);
-        Assert.Equal("unspecified", captured[1].Role);
+        Assert.Null(captured[0].UserId);
+        Assert.Equal("unspecified", captured[0].Role);
     }
 }

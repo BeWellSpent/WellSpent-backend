@@ -16,20 +16,11 @@ public sealed class TransactionReviewService(
     ILogger<TransactionReviewService> logger,
     NotificationDispatcher notifications)
 {
-    /// <summary>
-    /// Access is member-only (EnsureMemberOfPeriodAsync), not collaborator-or-
-    /// above — mirrors a real Go permissiveness quirk: Go's ConfirmTransactionReview
-    /// resolves the caller's role via getUserRoleForPeriod but discards it,
-    /// checking only that the caller is a member. A Viewer can confirm a review.
-    /// Mirrored as-is, not tightened here. The request's own budgetProfileId is
-    /// also unused by Go beyond request shape — the profile actually acted on is
-    /// always the one resolved from the review's real period, never what the
-    /// caller claims.
-    /// </summary>
+    /// <summary>Collaborator or above (#157): confirming merges transactions and dismissing changes data, so a Viewer cannot. The profile acted on is always the one resolved from the review's real period, never what the caller claims.</summary>
     public async Task ConfirmTransactionReview(Guid userId, Guid reviewId, CancellationToken ct)
     {
         var review = await reviews.GetByIdAsync(reviewId, ct);
-        var period = await access.EnsureMemberOfPeriodAsync(review.BudgetPeriodId, userId, ct);
+        var period = await access.EnsureCollaboratorOfPeriodAsync(review.BudgetPeriodId, userId, ct);
 
         await TransactionReviewConfirmation.ConfirmTransactionMatchAsync(
             transactions, fixedExpenses, reviews, profiles, review, period.BudgetProfileId, logger, ct);
@@ -38,7 +29,7 @@ public sealed class TransactionReviewService(
     public async Task DismissTransactionReview(Guid userId, Guid reviewId, CancellationToken ct)
     {
         var review = await reviews.GetByIdAsync(reviewId, ct);
-        await access.EnsureMemberOfPeriodAsync(review.BudgetPeriodId, userId, ct);
+        await access.EnsureCollaboratorOfPeriodAsync(review.BudgetPeriodId, userId, ct);
         await reviews.UpdateStatusAsync(review.Id, "dismissed", ct);
     }
 

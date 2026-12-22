@@ -28,15 +28,10 @@ public sealed class BudgetPeopleService(
         var results = new List<BudgetPerson>();
         foreach (var p in people)
         {
-            // Country constraint: if the person being added is a registered
-            // user, they must be in the same country as the budget profile.
-            if (p.UserId is { } pid)
+            // Adding a registered user takes their consent, which is what an invite is (#157).
+            if (p.UserId is not null)
             {
-                var person = await users.GetByIdAsync(pid, ct);
-                if (profile.CountryCode is not null && person.CountryCode is not null && person.CountryCode != profile.CountryCode)
-                {
-                    throw new AppValidationException("all budget members must be in the same country");
-                }
+                throw new AppValidationException("people join a budget by accepting an invitation");
             }
 
             if (await profiles.ExistsPersonAsync(budgetProfileId, p.UserName, ct))
@@ -44,14 +39,12 @@ public sealed class BudgetPeopleService(
                 throw new DuplicateException("person", "name", p.UserName);
             }
 
-            var role = p.UserId is not null ? "collaborator" : "unspecified";
             var added = await profiles.AddPersonAsync(new BudgetPerson
             {
                 BudgetProfileId = budgetProfileId,
                 UserName = p.UserName,
-                UserId = p.UserId,
                 Color = p.Color,
-                Role = role,
+                Role = "unspecified",
             }, ct);
             results.Add(added);
         }
@@ -98,9 +91,19 @@ public sealed class BudgetPeopleService(
         return person.ToDto();
     }
 
+    /// <summary>Granting or revoking admin, and changing the owner's own row, is owner-only (#157); an admin manages collaborators and viewers.</summary>
     public async Task<BudgetPersonDto> UpdateBudgetPersonRole(Guid userId, Guid budgetProfileId, int personId, string role, CancellationToken ct)
     {
-        await access.EnsureAdminAsync(budgetProfileId, userId, ct);
+        var profile = await access.EnsureAdminAsync(budgetProfileId, userId, ct);
+        var target = await profiles.GetPersonAsync(personId, budgetProfileId, ct);
+        if (target.UserId == profile.UserId)
+        {
+            throw new AppValidationException("the budget owner's role cannot be changed");
+        }
+        if ((role == "admin" || target.Role == "admin") && profile.UserId != userId)
+        {
+            throw new ForbiddenException("only the budget owner can grant or revoke admin");
+        }
         var person = await profiles.UpdatePersonRoleAsync(personId, budgetProfileId, role, ct);
         return person.ToDto();
     }

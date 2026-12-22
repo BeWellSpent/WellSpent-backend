@@ -115,7 +115,7 @@ public sealed class BudgetProfileRepository(NpgsqlDataSource dataSource) : IBudg
     private const string PersonFocusedSql =
         "update budget_to_profile_mapping set focused_view_enabled = @enabled where budget_profile_id = @profileId and user_id = @userId and is_active returning " + PersonCols;
     private const string LinkPersonSql =
-        "update budget_to_profile_mapping set user_id = @userId, role = @role where id = @personId and is_active returning " + PersonCols;
+        "update budget_to_profile_mapping set user_id = @userId, role = @role where id = @personId and is_active and user_id is null returning " + PersonCols;
     private const string RemovePersonSql = "call soft_remove_person(@personId, @profileId)";
     private const string RemovePersonReassignSql =
         "call soft_remove_person_and_reassign(@personId, @profileId, @replacementPaymentMethodId, @replacementPersonId)";
@@ -470,7 +470,7 @@ public sealed class BudgetProfileRepository(NpgsqlDataSource dataSource) : IBudg
         return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonFocusedSql, new { profileId, userId, enabled }) ?? throw new NotFoundException("budget_person", userId.ToString());
     }
 
-    // Only affects an active row.
+    // Only an active row that nobody is linked to yet; an already-linked one is NotFound.
     public async Task<BudgetPerson> LinkPersonToUserAsync(int personId, Guid userId, string role, CancellationToken ct)
     {
         await using var conn = await dataSource.OpenConnectionAsync(ct);

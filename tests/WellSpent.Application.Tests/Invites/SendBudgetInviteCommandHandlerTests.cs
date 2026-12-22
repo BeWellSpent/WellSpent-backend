@@ -179,4 +179,16 @@ public sealed class SendBudgetInviteCommandHandlerTests
 
         await _emailSender.Received(1).SendAsync("x@example.com", Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task LinkedPersonAlreadyHasAnAccount_Throws_AndNothingIsCreated()
+    {
+        var (adminId, profileId) = SetUpAdminOwner();
+        _profiles.GetPersonAsync(42, profileId, Arg.Any<CancellationToken>())
+            .Returns(new BudgetPerson { Id = 42, BudgetProfileId = profileId, UserId = Guid.NewGuid(), Role = "viewer" });
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().SendBudgetInvite(adminId, profileId, "x@example.com", "viewer", 42, CancellationToken.None));
+
+        await _invites.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
+    }
 }

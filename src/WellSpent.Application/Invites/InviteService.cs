@@ -25,10 +25,16 @@ public sealed class InviteService(
     {
         var invite = await InviteLookup.GetValidAsync(invites, logger, token, ct);
 
-        // Verify the caller's account still exists — JWT is stateless so the
-        // auth middleware doesn't catch a deleted user, and the FK on
-        // user_id would otherwise surface as a raw DB error.
-        await users.GetByIdAsync(callerId, ct);
+        // Also proves the account still exists — JWT is stateless, so a deleted user would otherwise hit the FK on user_id.
+        var caller = await users.GetByIdAsync(callerId, ct);
+
+        // Possessing the token is not enough: it must be redeemed by the address it was sent to (#157).
+        if (!UserDisplayRules.IsVerificationSatisfied(caller)
+            || !string.Equals(caller.Email.Trim(), invite.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning("invite.accept.rejected reason=email_mismatch_or_unverified invite_id={InviteId} budget_id={BudgetId} user_id={UserId}", invite.Id, invite.BudgetProfileId, callerId);
+            throw new ForbiddenException("this invitation was sent to a different email address");
+        }
 
         var already = await profiles.ExistsPersonForUserAsync(invite.BudgetProfileId, callerId, ct);
         if (already)
@@ -43,11 +49,16 @@ public sealed class InviteService(
         {
             // Safe: the column is BIGINT but always holds a value that came
             // from a 32-bit SERIAL PK (see BudgetInvite.BudgetPersonId).
+            var placeholder = await profiles.GetPersonAsync((int)personId, invite.BudgetProfileId, ct);
+            if (placeholder.UserId is not null)
+            {
+                logger.LogWarning("invite.accept.rejected reason=person_already_linked invite_id={InviteId} person_id={PersonId} user_id={UserId}", invite.Id, personId, callerId);
+                throw new AppValidationException("this invitation can no longer be accepted");
+            }
             await profiles.LinkPersonToUserAsync((int)personId, callerId, invite.Role, ct);
         }
         else
         {
-            var caller = await users.GetByIdAsync(callerId, ct);
             await profiles.AddPersonAsync(new BudgetPerson
             {
                 BudgetProfileId = invite.BudgetProfileId,
@@ -124,7 +135,11 @@ public sealed class InviteService(
         long? personId = null;
         if (budgetPersonId is { } pid && pid != 0)
         {
-            await profiles.GetPersonAsync(pid, budgetProfileId, ct);
+            var person = await profiles.GetPersonAsync(pid, budgetProfileId, ct);
+            if (person.UserId is not null)
+            {
+                throw new AppValidationException("that person already has an account on this budget");
+            }
             personId = pid;
         }
 

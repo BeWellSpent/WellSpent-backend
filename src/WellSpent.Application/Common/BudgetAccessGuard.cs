@@ -77,6 +77,17 @@ public sealed class BudgetAccessGuard(IBudgetProfileRepository profiles)
         return profile;
     }
 
+    /// <summary>Owner only: an admin is not enough. A non-member and a non-owner get the same 403, so it cannot be used to probe membership.</summary>
+    public async Task<BudgetProfile> EnsureOwnerAsync(Guid profileId, Guid callerId, CancellationToken ct)
+    {
+        var profile = await profiles.GetByIdAsync(profileId, ct);
+        if (profile.UserId != callerId)
+        {
+            throw new ForbiddenException("only the budget owner can do this");
+        }
+        return profile;
+    }
+
     /// <summary>Mirrors Go's assertCollaboratorOrAbove — same 404-vs-403 collapse as EnsureAdminAsync, just a wider role set (admin or collaborator).</summary>
     public async Task<BudgetProfile> EnsureCollaboratorOrAboveAsync(Guid profileId, Guid callerId, CancellationToken ct)
     {
