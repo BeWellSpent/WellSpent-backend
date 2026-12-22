@@ -55,7 +55,7 @@ public sealed class AuthService(
             var oauthAcc = await users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, identity.Sub, ct);
             // Returning user — resolved by Apple's stable subject.
             var existing = await users.GetByIdAsync(oauthAcc.UserId, ct);
-            if (!existing.IsActive)
+            if (!existing.CanSignIn())
             {
                 throw new ForbiddenException("account is inactive");
             }
@@ -79,7 +79,7 @@ public sealed class AuthService(
                     logger.LogWarning("auth.apple.unverified_email_link_rejected email={Email}", identity.Email);
                     throw new AppValidationException("Apple did not confirm this email address");
                 }
-                if (!user.IsActive)
+                if (!user.CanSignIn())
                 {
                     throw new ForbiddenException("account is inactive");
                 }
@@ -150,6 +150,11 @@ public sealed class AuthService(
             var oauthAcc = await users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, info.Sub, ct);
             // Returning user, resolved by Google's stable subject.
             var existing = await users.GetByIdAsync(oauthAcc.UserId, ct);
+            if (!existing.CanSignIn())
+            {
+                logger.LogWarning("auth.google.inactive_account_rejected user_id={UserId} status={Status}", existing.Id, existing.Status);
+                throw new ForbiddenException("account is inactive");
+            }
             userId = existing.Id;
             userLang = existing.Language;
             userCurrency = existing.Currency;
@@ -171,6 +176,12 @@ public sealed class AuthService(
             catch (NotFoundException)
             {
                 // expected for a first-time user — created below
+            }
+
+            if (user is not null && !user.CanSignIn())
+            {
+                logger.LogWarning("auth.google.inactive_account_rejected user_id={UserId} status={Status}", user.Id, user.Status);
+                throw new ForbiddenException("account is inactive");
             }
 
             if (user is not null)
@@ -243,7 +254,7 @@ public sealed class AuthService(
             throw new AppValidationException("invalid email or password");
         }
 
-        if (!user.IsActive)
+        if (!user.CanSignIn())
         {
             throw user.Status == "disabled"
                 ? new ForbiddenException("account is deactivated — contact support to recover your account")
@@ -309,10 +320,35 @@ public sealed class AuthService(
             throw new UnauthorizedException("invalid refresh token");
         }
 
+        if (row.SessionStartedAt + AuthConstants.SessionMaxAge <= DateTime.UtcNow)
+        {
+            logger.LogInformation("auth.refresh.session_too_old user_id={UserId} device_id={DeviceId} started_at={StartedAt:o}", row.UserId, row.DeviceId, row.SessionStartedAt);
+            await refreshTokens.RevokeAsync(row.Id, ct);
+            throw new UnauthorizedException("invalid refresh token");
+        }
+
+        // A disabled or blocked account must not keep a session alive by rotating.
+        Domain.Entities.User owner;
+        try
+        {
+            owner = await users.GetByIdAsync(row.UserId, ct);
+        }
+        catch (NotFoundException)
+        {
+            logger.LogWarning("auth.refresh.user_missing user_id={UserId}", row.UserId);
+            throw new UnauthorizedException("invalid refresh token");
+        }
+        if (!owner.CanSignIn())
+        {
+            logger.LogWarning("auth.refresh.inactive_account user_id={UserId} device_id={DeviceId} status={Status}", row.UserId, row.DeviceId, owner.Status);
+            await refreshTokens.RevokeAllForUserAsync(row.UserId, ct);
+            throw new UnauthorizedException("invalid refresh token");
+        }
+
         await refreshTokens.RevokeAsync(row.Id, ct);
         var rawRefreshToken = RefreshTokenGenerator.GenerateRaw();
         var expiresAt = DateTime.UtcNow.AddSeconds(row.LifetimeSeconds);
-        await refreshTokens.IssueAsync(row.UserId, row.DeviceId, RefreshTokenGenerator.Hash(rawRefreshToken), row.LifetimeSeconds, expiresAt, ct);
+        await refreshTokens.IssueAsync(row.UserId, row.DeviceId, RefreshTokenGenerator.Hash(rawRefreshToken), row.LifetimeSeconds, expiresAt, ct, row.SessionStartedAt);
 
         var accessToken = jwt.GenerateToken(row.UserId, AuthConstants.AccessTokenLifetime);
         logger.LogInformation("auth.refresh.rotated user_id={UserId} device_id={DeviceId}", row.UserId, row.DeviceId);
@@ -453,9 +489,9 @@ public sealed class AuthService(
             return;
         }
 
-        if (user.HashedPassword is null || !user.IsActive)
+        if (user.HashedPassword is null || !user.CanSignIn())
         {
-            logger.LogInformation("auth.forgot_password.skipped user_id={UserId} has_password={HasPassword} is_active={IsActive}", user.Id, user.HashedPassword is not null, user.IsActive);
+            logger.LogInformation("auth.forgot_password.skipped user_id={UserId} has_password={HasPassword} can_sign_in={CanSignIn}", user.Id, user.HashedPassword is not null, user.CanSignIn());
             return;
         }
 

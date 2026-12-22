@@ -46,7 +46,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
             Arg.Any<CancellationToken>());
         await _refreshTokens.Received(1).IssueAsync(
             created.Id, "device-1", Arg.Any<string>(), (int)AuthConstants.RememberMeTokenLifetime.TotalSeconds,
-            Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
+            Arg.Any<DateTime>(), Arg.Any<CancellationToken>(), Arg.Any<DateTime?>());
     }
 
     [Fact]
@@ -163,6 +163,39 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
 
         await _users.DidNotReceive().ClearPasswordAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await _refreshTokens.DidNotReceive().RevokeAllForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("disabled", false)]
+    [InlineData("blocked", true)]
+    public async Task ReturningUser_NotActive_IsRefused_NoSessionIssued(string status, bool isActive)
+    {
+        var userId = Guid.NewGuid();
+        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>()).Returns(new GoogleUserInfo("google-sub", "gone@example.com", "First", "Last", true));
+        _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
+            .Returns(new OAuthAccount { Id = Guid.NewGuid(), UserId = userId, OauthName = "google", AccountId = "google-sub", AccountEmail = "gone@example.com" });
+        _users.GetByIdAsync(userId, Arg.Any<CancellationToken>()).Returns(new User { Id = userId, Email = "gone@example.com", Status = status, IsActive = isActive });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().Handle(Command(), CancellationToken.None));
+
+        await _refreshTokens.DidNotReceive().IssueAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<DateTime>(), Arg.Any<CancellationToken>(), Arg.Any<DateTime?>());
+        await _users.DidNotReceive().RecordLoginAsync(Arg.Any<Guid>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("disabled", false)]
+    [InlineData("blocked", true)]
+    public async Task EmailMatchesNotActiveAccount_IsRefused_NotLinkedOrVerified(string status, bool isActive)
+    {
+        NoGoogleLink("gone@example.com");
+        _users.GetByEmailAsync("gone@example.com", Arg.Any<CancellationToken>())
+            .Returns(new User { Id = Guid.NewGuid(), Email = "gone@example.com", HashedPassword = "hash", Status = status, IsActive = isActive });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateHandler().Handle(Command(), CancellationToken.None));
+
+        await _users.DidNotReceive().MarkVerifiedAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _users.DidNotReceive().ClearPasswordAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _users.DidNotReceive().CreateOAuthAccountAsync(Arg.Any<OAuthAccount>(), Arg.Any<CancellationToken>());
     }
 }
 

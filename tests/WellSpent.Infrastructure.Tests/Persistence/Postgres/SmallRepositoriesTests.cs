@@ -176,6 +176,20 @@ public sealed class RefreshTokenRepositoryTests(PostgresFixture db)
     }
 
     [Fact]
+    public async Task SessionStart_IsNowForANewLogin_AndCarriedThroughRotation()
+    {
+        var user = await db.SeedUserAsync();
+        var login = await _repo.IssueAsync(user, "dev-a", $"h-{Guid.NewGuid():N}", 86400, DateTime.UtcNow.AddDays(1), CancellationToken.None);
+        Assert.True(DateTime.UtcNow - login.SessionStartedAt < TimeSpan.FromMinutes(1));
+
+        var started = DateTime.UtcNow.AddDays(-100);
+        var rotated = await _repo.IssueAsync(user, "dev-a", $"h-{Guid.NewGuid():N}", 86400, DateTime.UtcNow.AddDays(1), CancellationToken.None, started);
+
+        Assert.Equal(started, rotated.SessionStartedAt, TimeSpan.FromSeconds(1));
+        Assert.Equal(started, (await _repo.GetByHashAsync(rotated.TokenHash, CancellationToken.None))!.SessionStartedAt, TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
     public async Task Revoke_KeepsTheFirstRevocationTime_AndRevokeAllForUserClearsEverything()
     {
         var user = await db.SeedUserAsync();

@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.53.2",
+  "items": [
+    { "changeType": "changed", "summaryEn": "Security hardening: a disabled or blocked account can no longer sign in with Google or keep its session going, and a login session now ends after 180 days, so you sign in again twice a year at most.", "summaryEs": "Mejora de seguridad: una cuenta deshabilitada o bloqueada ya no puede iniciar sesión con Google ni mantener su sesión, y una sesión ahora termina a los 180 días, así que tendrás que iniciar sesión de nuevo como máximo dos veces al año." }
+  ]
+}
