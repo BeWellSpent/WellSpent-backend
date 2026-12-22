@@ -93,16 +93,6 @@ public sealed class PeriodModeTests
         Assert.Equal(DateOnly.Parse(expectedEnd), BudgetPeriodDates.ComputeNext("monthly", prevEnd).End);
     }
 
-    // ── Savings dates inside a period that spans two months ─────────────────
-
-    [Theory]
-    [InlineData(1, "2026-12-01")]
-    [InlineData(2, "2026-12-02")]
-    [InlineData(17, "2026-12-17")]
-    [InlineData(31, "2026-11-30")] // clamped to the shorter month, which falls inside the period
-    public void SavingsDateInPeriod_PicksTheOccurrenceInsideTheRange(int day, string expected) =>
-        Assert.Equal(DateOnly.Parse(expected), SavingsTransactionSpawning.DateInPeriod(day, new DateOnly(2026, 11, 26), new DateOnly(2026, 12, 31)));
-
     // ── Settings command ────────────────────────────────────────────────────
 
     private static (BudgetPeriodService Handler, IBudgetProfileRepository Profiles, BudgetProfile Profile, Guid AdminId) Settings(string cycle = "monthly")

@@ -160,7 +160,7 @@ public static class BudgetEndpoints
         // ── Savings sources ──────────────────────────────────────────────
         group.MapPost("/{id:guid}/savings-sources", async (Guid id, SavingsSourceRequestBody body, HttpContext ctx, SavingsService savingsService, CancellationToken ct) =>
         {
-            var source = await savingsService.AddSavingsSource(CurrentUser.GetId(ctx), id, body.Name, body.Amount, body.PaymentMethodId, body.PaymentDays ?? [], ct);
+            var source = await savingsService.AddSavingsSource(CurrentUser.GetId(ctx), id, body.Name, body.Amount, body.BudgetPersonId, body.PaymentMethodId, body.PaymentDays ?? [], ct);
             return Results.Ok(new { source });
         });
 
@@ -173,7 +173,7 @@ public static class BudgetEndpoints
         group.MapPut("/{id:guid}/savings-sources/{sourceId:int}", async (
             Guid id, int sourceId, SavingsSourceRequestBody body, HttpContext ctx, SavingsService savingsService, CancellationToken ct) =>
         {
-            var source = await savingsService.UpdateSavingsSource(CurrentUser.GetId(ctx), sourceId, id, body.Name, body.Amount, body.PaymentMethodId, body.PaymentDays ?? [], ct);
+            var source = await savingsService.UpdateSavingsSource(CurrentUser.GetId(ctx), sourceId, id, body.Name, body.Amount, body.BudgetPersonId, body.PaymentMethodId, body.PaymentDays ?? [], ct);
             return Results.Ok(new { source });
         });
 
@@ -299,7 +299,7 @@ public static class BudgetEndpoints
         int? BudgetPersonId, string PaymentFrequency, bool BeforeTax,
         DateOnly? AnchorDate = null, int EarlyArrivalToleranceDays = 0, bool AdjustForWeekends = true, bool StartsPeriod = false);
 
-    private sealed record SavingsSourceRequestBody(string Name, Money Amount, Guid? PaymentMethodId, int[]? PaymentDays);
+    private sealed record SavingsSourceRequestBody(string Name, Money Amount, int? BudgetPersonId, Guid? PaymentMethodId, int[]? PaymentDays);
 
     private sealed record FixedExpenseRequestBody(
         string Name, Money PlannedAmount, int? CategoryId, Guid? PaymentMethodId,
