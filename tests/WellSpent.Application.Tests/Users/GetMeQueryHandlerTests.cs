@@ -21,7 +21,7 @@ public sealed class GetMeQueryHandlerTests
         };
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
-        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!).GetMe(user.Id, CancellationToken.None);
+        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!).GetMe(user.Id, CancellationToken.None);
 
         Assert.Equal(user.Id, dto.Id);
         Assert.Equal(2, dto.FilingStatus);
@@ -36,7 +36,7 @@ public sealed class GetMeQueryHandlerTests
         var user = new User { Id = Guid.NewGuid(), Email = "qa@example.com", IsVerified = false, AccountType = "test" };
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
-        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!).GetMe(user.Id, CancellationToken.None);
+        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!).GetMe(user.Id, CancellationToken.None);
 
         Assert.True(dto.IsVerified);
     }
@@ -47,7 +47,7 @@ public sealed class GetMeQueryHandlerTests
         var user = new User { Id = Guid.NewGuid(), Email = "abc123@privaterelay.appleid.com" };
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
-        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!).GetMe(user.Id, CancellationToken.None);
+        var dto = await new UserService(_users, null!, null!, null!, null!, null!, null!, null!, null!, null!).GetMe(user.Id, CancellationToken.None);
 
         Assert.True(dto.HasApplePrivateEmail);
     }

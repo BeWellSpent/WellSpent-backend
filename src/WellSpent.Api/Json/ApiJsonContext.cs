@@ -64,6 +64,7 @@ namespace WellSpent.Api.Json;
 [JsonSerializable(typeof(Endpoints.UserEndpoints.UpdateMeRequestBody))]
 [JsonSerializable(typeof(Endpoints.UserEndpoints.ChangePasswordRequestBody))]
 [JsonSerializable(typeof(Endpoints.UserEndpoints.ChangeEmailRequestBody))]
+[JsonSerializable(typeof(Endpoints.UserEndpoints.DeleteAccountRequestBody))]
 [JsonSerializable(typeof(Endpoints.UserEndpoints.UserResponse))]
 [JsonSerializable(typeof(ChallengeExpiresAtResponse))]
 [JsonSerializable(typeof(UrlResponse))]
