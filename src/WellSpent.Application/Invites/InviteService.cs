@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WellSpent.Application.Abstractions;
@@ -106,7 +107,18 @@ public sealed class InviteService(
             throw new AppValidationException("role must be collaborator or viewer");
         }
 
+        var email = EmailValidator.NormalizeAndValidate(rawEmail);
         var profile = await access.EnsureAdminAsync(budgetProfileId, callerId, ct);
+
+        // Sending mail from our domain to any address needs a proven inbox, enforced here and not only in the clients.
+        var caller = await users.GetByIdAsync(callerId, ct);
+        if (!UserDisplayRules.IsVerificationSatisfied(caller))
+        {
+            logger.LogWarning("invite.send.rejected reason=unverified user_id={UserId} budget_id={BudgetId}", callerId, budgetProfileId);
+            throw new ForbiddenException("verify your email before inviting people");
+        }
+
+        await EnsureUnderDailyCapAsync(callerId, budgetProfileId, ct);
 
         // If a person is linked, verify they belong to this budget.
         long? personId = null;
@@ -116,7 +128,6 @@ public sealed class InviteService(
             personId = pid;
         }
 
-        var email = rawEmail.Trim().ToLowerInvariant();
         var invite = await invites.CreateAsync(new BudgetInvite
         {
             BudgetProfileId = budgetProfileId,
@@ -134,19 +145,20 @@ public sealed class InviteService(
         try
         {
             var link = $"{options.Value.FrontendUrl.TrimEnd('/')}/en/invite/{invite.Token}";
+            // The budget name is user-typed: encoded in the body, and kept out of the subject.
             var html = $"""
-                <p>You've been invited to collaborate on the <strong>{profile.Name}</strong> budget in WellSpent.</p>
+                <p>You've been invited to collaborate on the <strong>{WebUtility.HtmlEncode(profile.Name)}</strong> budget in WellSpent.</p>
                 <p><a href="{link}" style="display:inline-block;padding:10px 20px;background:#1976d2;color:#fff;text-decoration:none;border-radius:4px;">Accept invitation</a></p>
                 <p>If the button above doesn't work, copy and paste this link into your browser:</p>
                 <p>{link}</p>
                 <p>This link expires in 7 days.</p>
                 """;
-            await emailSender.SendAsync(email, $"You're invited to the {profile.Name} budget", html, ct);
-            logger.LogInformation("invite.email.sent to={To}", email);
+            await emailSender.SendAsync(email, "You've been invited to a budget on WellSpent", html, ct);
+            logger.LogInformation("invite.email.sent invite_id={InviteId} budget_id={BudgetId} user_id={UserId} to={To}", invite.Id, budgetProfileId, callerId, email);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "invite.email.failed to={To}", email);
+            logger.LogError(ex, "invite.email.failed invite_id={InviteId} budget_id={BudgetId} user_id={UserId} to={To}", invite.Id, budgetProfileId, callerId, email);
         }
 
         // budgetName/inviterName are deliberately empty here — mirrors Go's
@@ -156,7 +168,17 @@ public sealed class InviteService(
         return InviteDisplay.ToDto(invite, "", "");
     }
 
-    
+    private async Task EnsureUnderDailyCapAsync(Guid callerId, Guid budgetProfileId, CancellationToken ct)
+    {
+        var since = DateTime.UtcNow.AddDays(-1);
+        var byUser = await invites.CountByInviterSinceAsync(callerId, since, ct);
+        var byBudget = await invites.CountByProfileSinceAsync(budgetProfileId, since, ct);
+        if (byUser >= InviteDisplay.MaxInvitesPerUserPerDay || byBudget >= InviteDisplay.MaxInvitesPerBudgetPerDay)
+        {
+            logger.LogWarning("invite.send.rate_limited user_id={UserId} budget_id={BudgetId} by_user={ByUser} by_budget={ByBudget}", callerId, budgetProfileId, byUser, byBudget);
+            throw new TooManyRequestsException("too many invitations sent today, try again later", TimeSpan.FromHours(1));
+        }
+    }
 
     // The invite stays pending and can be redeemed a second time if this fails.
     private async Task TryMarkAcceptedAsync(Guid inviteId, CancellationToken ct)

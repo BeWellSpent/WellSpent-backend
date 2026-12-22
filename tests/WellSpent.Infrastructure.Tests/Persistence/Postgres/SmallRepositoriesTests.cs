@@ -148,6 +148,29 @@ public sealed class InviteRepositoryTests(PostgresFixture db)
     }
 
     [Fact]
+    public async Task CountSince_CountsEveryStatus_ForTheInviterAndForTheBudget_AndIgnoresOlderOnes()
+    {
+        var profile = await db.SeedProfileAsync();
+        var otherProfile = await db.SeedProfileAsync();
+        async Task<BudgetInvite> Invite(Guid budget) => await _repo.CreateAsync(new BudgetInvite
+        {
+            BudgetProfileId = budget, Email = "guest@example.com", Role = "viewer", Status = "pending",
+            InvitedBy = db.UserId, ExpiresAt = DateTime.UtcNow.AddDays(7),
+        }, CancellationToken.None);
+        var first = await Invite(profile);
+        await Invite(profile);
+        await Invite(otherProfile);
+        await _repo.UpdateStatusAsync(first.Id, "cancelled", CancellationToken.None);
+
+        var since = DateTime.UtcNow.AddMinutes(-5);
+        Assert.Equal(2, await _repo.CountByProfileSinceAsync(profile, since, CancellationToken.None));
+        Assert.Equal(1, await _repo.CountByProfileSinceAsync(otherProfile, since, CancellationToken.None));
+        Assert.True(await _repo.CountByInviterSinceAsync(db.UserId, since, CancellationToken.None) >= 3);
+        Assert.Equal(0, await _repo.CountByInviterSinceAsync(db.UserId, DateTime.UtcNow.AddMinutes(5), CancellationToken.None));
+        Assert.Equal(0, await _repo.CountByInviterSinceAsync(Guid.NewGuid(), since, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task MissingInvite_ThrowsNotFound()
     {
         await Assert.ThrowsAsync<NotFoundException>(() => _repo.GetByIdAsync(Guid.NewGuid(), CancellationToken.None));

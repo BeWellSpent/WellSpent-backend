@@ -13,7 +13,8 @@ public static class EmailValidator
         {
             _ = new MailAddress(normalized);
         }
-        catch (FormatException)
+        // MailAddress throws ArgumentException, not FormatException, for an empty string.
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
             throw new Domain.Exceptions.AppValidationException("invalid email address");
         }
