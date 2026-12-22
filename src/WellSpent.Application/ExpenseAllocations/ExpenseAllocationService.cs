@@ -24,6 +24,8 @@ public sealed class ExpenseAllocationService(
     public async Task<ExpenseAllocationDto> UpsertExpenseAllocation(Guid userId, Guid budgetProfileId, int categoryId, int? budgetPersonId, Money plannedAmount, CancellationToken ct)
     {
         await access.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
+        await access.EnsureCategoryUsableAsync(categoryId, budgetProfileId, userId, ct);
+        await access.EnsurePersonInBudgetAsync(budgetPersonId, budgetProfileId, ct);
         var allocation = await allocations.UpsertAsync(
             budgetProfileId, categoryId, budgetPersonId, plannedAmount.ToDecimal(), ct);
         return ExpenseAllocationMapping.ToDto(allocation);

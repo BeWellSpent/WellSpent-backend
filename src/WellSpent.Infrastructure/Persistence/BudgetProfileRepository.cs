@@ -93,6 +93,14 @@ public sealed class BudgetProfileRepository(NpgsqlDataSource dataSource) : IBudg
     // ── People ──
     private const string ListPeopleSql = "select " + PersonCols + " from budget_to_profile_mapping where budget_profile_id = @profileId and is_active order by id";
     private const string PersonSql = "select " + PersonCols + " from budget_to_profile_mapping where id = @personId and budget_profile_id = @profileId";
+    private const string CategoryUsableSql =
+        "select exists (select 1 from category c where c.id = @categoryId and (c.user_id is null or c.user_id = @userId " +
+        "or c.user_id = (select bp.user_id from budget_profile bp where bp.id = @budgetProfileId) " +
+        "or c.user_id in (select m.user_id from budget_to_profile_mapping m where m.budget_profile_id = @budgetProfileId and m.user_id is not null) " +
+        "or c.id in (select t.category_id from transaction t join budget_period p on t.budget_period_id = p.id where p.budget_profile_id = @budgetProfileId and t.category_id is not null) " +
+        "or c.id in (select fe.category_id from fixed_expense fe where fe.budget_profile_id = @budgetProfileId and fe.category_id is not null)))";
+    private const string PaymentMethodInBudgetSql =
+        "select exists (select 1 from payment_methods pm join budget_to_profile_mapping m on m.id = pm.budget_person_id where pm.id = @paymentMethodId and m.budget_profile_id = @budgetProfileId)";
     private const string PersonByIdSql = "select " + PersonCols + " from budget_to_profile_mapping where id = @personId";
     private const string PersonByUserSql =
         "select " + PersonCols + " from budget_to_profile_mapping where budget_profile_id = @profileId and user_id = @userId and is_active limit 1";
@@ -401,6 +409,18 @@ public sealed class BudgetProfileRepository(NpgsqlDataSource dataSource) : IBudg
     {
         await using var conn = await dataSource.OpenConnectionAsync(ct);
         return await conn.QueryFirstOrDefaultAsync<BudgetPerson>(PersonSql, new { personId, profileId }) ?? throw new NotFoundException("budget_person", personId.ToString());
+    }
+
+    public async Task<bool> CategoryUsableInBudgetAsync(int categoryId, Guid budgetProfileId, Guid userId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<bool>(CategoryUsableSql, new { categoryId, budgetProfileId, userId });
+    }
+
+    public async Task<bool> PaymentMethodInBudgetAsync(Guid paymentMethodId, Guid budgetProfileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<bool>(PaymentMethodInBudgetSql, new { paymentMethodId, budgetProfileId });
     }
 
     public async Task<BudgetPerson> GetPersonByIdAsync(int personId, CancellationToken ct)

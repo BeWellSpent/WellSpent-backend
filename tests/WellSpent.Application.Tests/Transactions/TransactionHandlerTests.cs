@@ -24,6 +24,12 @@ public sealed class TransactionHandlerTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private BudgetAccessGuard Access => new(_profiles);
 
+    public TransactionHandlerTests()
+    {
+        _profiles.CategoryUsableInBudgetAsync(Arg.Any<int>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+        _profiles.PaymentMethodInBudgetAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+    }
+
     private NotificationDispatcher Notifications => new(
         Substitute.For<INotificationRepository>(), _profiles, _users, Substitute.For<IPushSender>(), _transactions,
         Substitute.For<IExpenseAllocationRepository>(), Substitute.For<IEmailSender>(),
@@ -90,15 +96,74 @@ public sealed class TransactionHandlerTests
     }
 
     [Fact]
-    public async Task Create_NoPeriod_SkipsAccessChecks()
+    public async Task Create_NoPeriod_IsRejected_AndNothingIsWritten()
     {
-        var userId = Guid.NewGuid();
-        _transactions.CreateTransactionAsync(Arg.Any<Transaction>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<Transaction>());
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateCreateHandler()
+            .CreateTransaction(Guid.NewGuid(), "Orphan", new Money(5, 0), new Money(5, 0), null, null, null, null, null, null, null, ct: CancellationToken.None));
 
-        var result = await CreateCreateHandler()
-            .CreateTransaction(userId, "Orphan", new Money(5, 0), new Money(5, 0), null, null, null, null, null, null, null, ct: CancellationToken.None);
+        await _transactions.DidNotReceiveWithAnyArgs().CreateTransactionAsync(default!, default);
+    }
 
-        Assert.Equal("Orphan", result.Name);
+    [Fact]
+    public async Task Create_CategoryNotUsableOnThisBudget_IsForbidden_AndNothingIsWritten()
+    {
+        var (adminId, profileId, periodId) = SetUpOpenPeriod();
+        _profiles.CategoryUsableInBudgetAsync(77, profileId, adminId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateCreateHandler()
+            .CreateTransaction(adminId, "x", new Money(1, 0), new Money(1, 0), null, null, periodId, 77, null, null, null, ct: CancellationToken.None));
+
+        await _transactions.DidNotReceiveWithAnyArgs().CreateTransactionAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Create_PaymentMethodFromAnotherBudget_IsForbidden_AndNothingIsWritten()
+    {
+        var (adminId, profileId, periodId) = SetUpOpenPeriod();
+        var foreignMethod = Guid.NewGuid();
+        _profiles.PaymentMethodInBudgetAsync(foreignMethod, profileId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateCreateHandler()
+            .CreateTransaction(adminId, "x", new Money(1, 0), new Money(1, 0), null, null, periodId, null, foreignMethod, null, null, ct: CancellationToken.None));
+
+        await _transactions.DidNotReceiveWithAnyArgs().CreateTransactionAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Update_PeriodLessTransaction_IsForbidden_AndNothingIsWritten()
+    {
+        var existing = new Transaction { Id = Guid.NewGuid(), Amount = 1m, PlannedAmount = 1m, BudgetPeriodId = null };
+        _transactions.GetTransactionAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(existing);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateUpdateHandler()
+            .UpdateTransaction(Guid.NewGuid(), existing.Id, "x", new Money(1, 0), new Money(1, 0), null, null, null, null, null, ct: CancellationToken.None));
+
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateTransactionAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Update_CategoryNotUsableOnThisBudget_IsForbidden()
+    {
+        var (adminId, profileId, periodId) = SetUpOpenPeriod();
+        var existing = new Transaction { Id = Guid.NewGuid(), Amount = 1m, PlannedAmount = 1m, BudgetPeriodId = periodId };
+        _transactions.GetTransactionAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(existing);
+        _profiles.CategoryUsableInBudgetAsync(77, profileId, adminId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateUpdateHandler()
+            .UpdateTransaction(adminId, existing.Id, "x", new Money(1, 0), new Money(1, 0), null, 77, null, null, null, ct: CancellationToken.None));
+
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateTransactionAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Delete_PeriodLessTransaction_IsForbidden_AndNothingIsDeleted()
+    {
+        var existing = new Transaction { Id = Guid.NewGuid(), Amount = 1m, PlannedAmount = 1m, BudgetPeriodId = null };
+        _transactions.GetTransactionAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(existing);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateUpdateHandler().DeleteTransaction(Guid.NewGuid(), existing.Id, CancellationToken.None));
+
+        await _transactions.DidNotReceiveWithAnyArgs().DeleteTransactionAsync(default, default, default);
     }
 
     // ── Manual match review (HOOK completed B5 batch 7) ─────────────────────

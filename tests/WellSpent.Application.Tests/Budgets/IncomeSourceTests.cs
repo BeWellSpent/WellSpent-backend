@@ -315,4 +315,17 @@ public sealed class IncomeSourceTests
 
         Assert.Equal(250, result.Amount.Units);
     }
+
+    [Fact]
+    public async Task Add_PersonFromAnotherBudget_IsForbidden_AndNothingIsAdded()
+    {
+        var (adminId, profileId) = SetUpOwner();
+        _profiles.GetPersonAsync(9, profileId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", "9")));
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new IncomeService(Access, _profiles, _users, TaxReserve)
+            .AddIncomeSource(adminId, profileId, "Salary", "salary", new Money(5000, 0), true, 9, "monthly", true, ct: CancellationToken.None));
+
+        await _profiles.DidNotReceiveWithAnyArgs().AddIncomeSourceAsync(default!, default);
+    }
 }

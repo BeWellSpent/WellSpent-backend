@@ -116,7 +116,7 @@ public interface ITransactionRepository
     /// <summary>Only the caller's own, non-system categories — scoped in the WHERE clause, not a separate check.</summary>
     Task<Category> UpdateCategoryAsync(int id, Guid userId, string name, string color, CancellationToken ct);
 
-    Task<Category> UpdateSystemCategoryColorAsync(int id, string color, CancellationToken ct);
+    Task<Category> UpdateSystemCategoryColorAsync(int id, Guid userId, string color, CancellationToken ct);
 
     /// <summary>
     /// Reassigns every transaction and fixed-expense template from `id` to

@@ -57,6 +57,12 @@ public interface IBudgetProfileRepository
     Task<List<BudgetPerson>> ListPeopleAsync(Guid profileId, CancellationToken ct);
     Task<BudgetPerson> GetPersonAsync(int personId, Guid profileId, CancellationToken ct);
 
+    /// <summary>A category the caller may use on this budget: a system one, the caller's own, one owned by the budget's owner or a member, or one already used on the budget.</summary>
+    Task<bool> CategoryUsableInBudgetAsync(int categoryId, Guid budgetProfileId, Guid userId, CancellationToken ct);
+
+    /// <summary>True when the payment method belongs to a person on this budget.</summary>
+    Task<bool> PaymentMethodInBudgetAsync(Guid paymentMethodId, Guid budgetProfileId, CancellationToken ct);
+
     /// <summary>Keyed on the person id alone, no profile id — used to resolve a person's own BudgetProfileId (e.g. from a payment method's BudgetPersonId).</summary>
     Task<BudgetPerson> GetPersonByIdAsync(int personId, CancellationToken ct);
 

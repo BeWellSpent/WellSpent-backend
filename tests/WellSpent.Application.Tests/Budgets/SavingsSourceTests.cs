@@ -223,4 +223,19 @@ public sealed class SavingsSourceTests
 
         await _profiles.Received(1).DeleteSavingsSourceAsync(1, profileId, Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Add_LegacyPaymentMethodLeadingToAnotherBudgetsPerson_IsRefused_AndNothingIsAdded()
+    {
+        var (adminId, profileId) = SetUpOwner();
+        var pm = Guid.NewGuid();
+        _profiles.GetPaymentMethodBudgetPersonIdAsync(pm, Arg.Any<CancellationToken>()).Returns(55);
+        _profiles.GetPersonAsync(55, profileId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", "55")));
+
+        await Assert.ThrowsAsync<NotFoundException>(() => AddHandler
+            .AddSavingsSource(adminId, profileId, "Fund", new Money(200, 0), null, pm, [1], CancellationToken.None));
+
+        await _profiles.DidNotReceiveWithAnyArgs().AddSavingsSourceAsync(default!, default);
+    }
 }

@@ -1,10 +1,12 @@
+using WellSpent.Application.Common;
 using WellSpent.Domain.Abstractions;
 using WellSpent.Domain.Exceptions;
 
 namespace WellSpent.Application.Categories;
 
 public sealed class CategoryService(
-    ITransactionRepository transactions)
+    ITransactionRepository transactions,
+    BudgetAccessGuard access)
 {
     public async Task<CategoryDto> CreateCategory(Guid userId, string name, string color, CancellationToken ct)
     {
@@ -34,14 +36,16 @@ public sealed class CategoryService(
     }
 
     /// <summary>
-    /// No membership check: categories are user-scoped (system + the caller's
-    /// own), not budget-scoped. When BudgetProfileId is given, also includes
-    /// categories referenced by that budget's transactions/fixed expenses, so a
-    /// collaborator can see categories the owner created — matching Go exactly,
-    /// including the absence of a membership check on that budget id.
+    /// Categories are user-scoped (system + the caller's own). When BudgetProfileId is given, the caller must be on
+    /// that budget (#161), and it also includes categories that budget's transactions and bills use, so a collaborator
+    /// sees ones the owner created. A system category shows the caller's own colour.
     /// </summary>
     public async Task<List<CategoryDto>> ListCategories(Guid userId, Guid? budgetProfileId, CancellationToken ct)
     {
+        if (budgetProfileId is { } memberOf)
+        {
+            await access.EnsureMemberForbiddenAsync(memberOf, userId, ct);
+        }
         var rows = budgetProfileId is { } profileId
             ? await transactions.ListCategoriesForBudgetAsync(userId, profileId, ct)
             : await transactions.ListCategoriesAsync(userId, ct);
@@ -53,14 +57,13 @@ public sealed class CategoryService(
     /// returns NotFound (404), not Forbidden (403) — the repository's WHERE
     /// clause scopes by (id, userId, not-system) directly, so another user's
     /// category simply never matches rather than being explicitly rejected.
-    /// System categories take a separate path (color only, no ownership check —
-    /// there is none to make).
+    /// A system category takes a separate path: only the caller's own colour for it is stored (#161).
     /// </summary>
     public async Task<CategoryDto> UpdateCategory(Guid userId, int id, string name, string color, CancellationToken ct)
     {
         var existing = await transactions.GetCategoryAsync(id, ct);
         var updated = existing.IsSystem
-            ? await transactions.UpdateSystemCategoryColorAsync(id, color, ct)
+            ? await transactions.UpdateSystemCategoryColorAsync(id, userId, color, ct)
             : await transactions.UpdateCategoryAsync(id, userId, name, color, ct);
         return CategoryMapping.ToDto(updated);
     }

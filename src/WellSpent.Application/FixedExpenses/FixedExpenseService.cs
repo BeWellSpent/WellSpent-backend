@@ -22,6 +22,8 @@ public sealed class FixedExpenseService(
     public async Task<CreateFixedExpenseResult> CreateFixedExpense(Guid userId, Guid budgetProfileId, FixedExpenseFields fields, CancellationToken ct)
     {
         await access.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
+        await access.EnsureCategoryUsableAsync(fields.CategoryId, budgetProfileId, userId, ct);
+        await access.EnsurePaymentMethodInBudgetAsync(fields.PaymentMethodId, budgetProfileId, ct);
 
         var (fe, tx) = await FixedExpenseCreation.CreateAndSpawnAsync(
             fixedExpenses, profiles, transactions, budgetProfileId, fields, ct);
@@ -282,6 +284,8 @@ public sealed class FixedExpenseService(
     public async Task<FixedExpenseDto> UpdateFixedExpense(Guid userId, Guid id, Guid budgetProfileId, FixedExpenseFields fields, CancellationToken ct)
     {
         await access.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
+        await access.EnsureCategoryUsableAsync(fields.CategoryId, budgetProfileId, userId, ct);
+        await access.EnsurePaymentMethodInBudgetAsync(fields.PaymentMethodId, budgetProfileId, ct);
 
         var entity = FixedExpenseNormalization.BuildEntity(fields);
         entity.Id = id;

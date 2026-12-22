@@ -78,6 +78,7 @@ public sealed class BudgetPeopleService(
 
         // Throws NotFoundException if the replacement doesn't belong to this profile.
         await profiles.GetPersonAsync(replacementPersonId, budgetProfileId, ct);
+        await access.EnsurePaymentMethodInBudgetAsync(replacementPaymentMethodId, budgetProfileId, ct);
 
         await profiles.SoftRemovePersonAndReassignAsync(
             personId, budgetProfileId,

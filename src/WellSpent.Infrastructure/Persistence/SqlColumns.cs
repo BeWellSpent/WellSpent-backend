@@ -45,6 +45,8 @@ internal static class SqlColumns
 
     public const string SavingsSource = "id as Id, budget_profile_id as BudgetProfileId, budget_person_id as BudgetPersonId, name as Name, amount as Amount, frequency as Frequency, is_tax_reserve as IsTaxReserve, federal_amount as FederalAmount, state_amount as StateAmount, payment_method_id as PaymentMethodId, payment_days as PaymentDays, created_at as CreatedAt";
 
+    /// <summary>For a query over <c>category c</c> left-joined to <c>user_category_color u</c>: the caller's own colour wins.</summary>
+    public const string CategoryForUser = "c.id as Id, c.name as Name, c.type_id as TypeId, c.is_system as IsSystem, c.user_id as UserId, coalesce(u.color, c.color) as Color, c.system_key as SystemKey, c.is_active as IsActive";
     public const string Category = "id as Id, name as Name, type_id as TypeId, is_system as IsSystem, user_id as UserId, color as Color, system_key as SystemKey, is_active as IsActive";
 
     public const string PaymentMethod = "id as Id, name as Name, payment_type_id as PaymentTypeId, user_id as UserId, budget_person_id as BudgetPersonId, color as Color, alias as Alias, is_active as IsActive, plaid_account_id as PlaidAccountId, plaid_item_id as PlaidItemId, balance_owed as BalanceOwed, balance_as_of as BalanceAsOf, balance_source as BalanceSource";
