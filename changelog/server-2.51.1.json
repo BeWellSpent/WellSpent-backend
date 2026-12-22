@@ -1,0 +1,7 @@
+{
+  "component": "server",
+  "version": "2.51.1",
+  "items": [
+    { "changeType": "changed", "summaryEn": "The first request after the app has been idle should now answer faster: the server wakes its database while it is still starting up.", "summaryEs": "La primera solicitud después de que la app estuvo inactiva debería responder más rápido: el servidor despierta su base de datos mientras aún está arrancando." }
+  ]
+}
