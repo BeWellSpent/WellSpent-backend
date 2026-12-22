@@ -131,13 +131,6 @@ public static class BudgetPeriodRollover
 
         await SpawnFixedExpensesAsync(profiles, transactions, fixedExpenses, logger, profile, period.Id, start, end, ct);
 
-        // Spawn savings-source transactions for the new period.
-        var savingsSources = await profiles.ListSavingsSourcesAsync(profile.Id, ct);
-        foreach (var src in savingsSources.Where(s => s.PaymentMethodId is not null && s.PaymentDays.Length > 0))
-        {
-            await SavingsTransactionSpawning.SpawnAsync(profiles, transactions, logger, profile.Id, src, ct);
-        }
-
         // HOOK: period-created notification.
 
         return period;

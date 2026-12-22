@@ -12,12 +12,11 @@ namespace WellSpent.Application.Tests.Budgets;
 public sealed class SavingsSourceTests
 {
     private readonly IBudgetProfileRepository _profiles = Substitute.For<IBudgetProfileRepository>();
-    private readonly ITransactionRepository _transactions = Substitute.For<ITransactionRepository>();
     private BudgetAccessGuard Access => new(_profiles);
 
-    private SavingsService AddHandler => new(Access, _profiles, _transactions, NullLogger<SavingsService>.Instance);
-    private SavingsService UpdateHandler => new(Access, _profiles, _transactions, NullLogger<SavingsService>.Instance);
-    private SavingsService DeleteHandler => new(Access, _profiles, _transactions, NullLogger<SavingsService>.Instance);
+    private SavingsService AddHandler => new(Access, _profiles, NullLogger<SavingsService>.Instance);
+    private SavingsService UpdateHandler => new(Access, _profiles, NullLogger<SavingsService>.Instance);
+    private SavingsService DeleteHandler => new(Access, _profiles, NullLogger<SavingsService>.Instance);
 
     private (Guid AdminId, Guid ProfileId) SetUpOwner()
     {
@@ -25,14 +24,10 @@ public sealed class SavingsSourceTests
         var adminId = Guid.NewGuid();
         _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>())
             .Returns(new BudgetProfile { Id = profileId, UserId = adminId, Name = "x" });
-        // Savings-transaction spawn/cleanup is best-effort and swallows a missing period — not under test here.
-        _profiles.GetLatestPeriodAsync(profileId, Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<BudgetPeriod>(new NotFoundException("budget_period", "latest")));
         return (adminId, profileId);
     }
 
     [Theory]
-    [InlineData(0)]
     [InlineData(3)]
     [InlineData(5)]
     public async Task Add_InvalidPaymentDaysCount_Throws(int count)
@@ -41,7 +36,7 @@ public sealed class SavingsSourceTests
         var days = Enumerable.Range(1, count).ToArray();
 
         await Assert.ThrowsAsync<AppValidationException>(() => AddHandler
-            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, days, CancellationToken.None));
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, null, days, CancellationToken.None));
     }
 
     [Theory]
@@ -55,7 +50,7 @@ public sealed class SavingsSourceTests
         _profiles.AddSavingsSourceAsync(Arg.Any<SavingsSource>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<SavingsSource>());
 
         var result = await AddHandler
-            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, days, CancellationToken.None);
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, null, days, CancellationToken.None);
 
         Assert.Equal(expectedFrequency, result.Frequency);
     }
@@ -71,7 +66,7 @@ public sealed class SavingsSourceTests
             .Returns(ci => { captured = ci.Arg<SavingsSource>(); return captured; });
 
         await AddHandler
-            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), pmId, [1], CancellationToken.None);
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, pmId, [1], CancellationToken.None);
 
         Assert.Equal(42, captured!.BudgetPersonId);
     }
@@ -85,15 +80,12 @@ public sealed class SavingsSourceTests
             .Returns(Task.FromException<int?>(new NotFoundException("payment_method", pmId.ToString())));
 
         await Assert.ThrowsAsync<NotFoundException>(() => AddHandler
-            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), pmId, [1], CancellationToken.None));
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, pmId, [1], CancellationToken.None));
     }
 
     [Fact]
-    public async Task Update_NoPaymentDays_PassesEmptyFrequency()
+    public async Task Update_NoPaymentDays_IsAllowed_AndFallsBackToMonthly()
     {
-        // Mirrors Go's own code (not its stale comment): omitting payment
-        // days writes an empty-string frequency, it does not preserve the
-        // existing one.
         var (adminId, profileId) = SetUpOwner();
         _profiles.GetSavingsSourceAsync(1, profileId, Arg.Any<CancellationToken>())
             .Returns(new SavingsSource { Id = 1, BudgetProfileId = profileId, Name = "x", Frequency = "weekly" });
@@ -102,9 +94,83 @@ public sealed class SavingsSourceTests
             .Returns(ci => { captured = ci.Arg<SavingsSource>(); return captured; });
 
         await UpdateHandler
-            .UpdateSavingsSource(adminId, 1, profileId, "x", new Money(200, 0), null, [], CancellationToken.None);
+            .UpdateSavingsSource(adminId, 1, profileId, "x", new Money(200, 0), null, null, [], CancellationToken.None);
 
-        Assert.Equal("", captured!.Frequency);
+        Assert.Equal("monthly", captured!.Frequency);
+        Assert.Empty(captured.PaymentDays);
+    }
+
+    [Fact]
+    public async Task Add_WithNoPaymentDays_IsAllowed()
+    {
+        var (adminId, profileId) = SetUpOwner();
+        _profiles.AddSavingsSourceAsync(Arg.Any<SavingsSource>(), Arg.Any<CancellationToken>()).Returns(ci => ci.Arg<SavingsSource>());
+
+        var result = await AddHandler
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, null, [], CancellationToken.None);
+
+        Assert.Equal("Emergency fund", result.Name);
+    }
+
+    [Fact]
+    public async Task Add_WithBudgetPersonId_UsesThatPerson_OverThePaymentMethodsPerson()
+    {
+        var (adminId, profileId) = SetUpOwner();
+        var pmId = Guid.NewGuid();
+        _profiles.GetPaymentMethodBudgetPersonIdAsync(pmId, Arg.Any<CancellationToken>()).Returns(42);
+        _profiles.GetPersonAsync(7, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 7, BudgetProfileId = profileId, Role = "collaborator" });
+        SavingsSource? captured = null;
+        _profiles.AddSavingsSourceAsync(Arg.Any<SavingsSource>(), Arg.Any<CancellationToken>())
+            .Returns(ci => { captured = ci.Arg<SavingsSource>(); return captured; });
+
+        await AddHandler
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), 7, pmId, [], CancellationToken.None);
+
+        Assert.Equal(7, captured!.BudgetPersonId);
+    }
+
+    [Fact]
+    public async Task Add_PersonFromAnotherBudget_Throws_AndNothingIsSaved()
+    {
+        var (adminId, profileId) = SetUpOwner();
+        _profiles.GetPersonAsync(9, profileId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<BudgetPerson>(new NotFoundException("budget_person", "9")));
+
+        await Assert.ThrowsAsync<NotFoundException>(() => AddHandler
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), 9, null, [], CancellationToken.None));
+        await _profiles.DidNotReceive().AddSavingsSourceAsync(Arg.Any<SavingsSource>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Add_NoPersonAndNoPaymentMethod_IsUnattributed()
+    {
+        var (adminId, profileId) = SetUpOwner();
+        SavingsSource? captured = null;
+        _profiles.AddSavingsSourceAsync(Arg.Any<SavingsSource>(), Arg.Any<CancellationToken>())
+            .Returns(ci => { captured = ci.Arg<SavingsSource>(); return captured; });
+
+        await AddHandler
+            .AddSavingsSource(adminId, profileId, "Emergency fund", new Money(200, 0), null, null, [], CancellationToken.None);
+
+        Assert.Null(captured!.BudgetPersonId);
+    }
+
+    [Fact]
+    public async Task Update_WithBudgetPersonId_ChangesThePerson()
+    {
+        var (adminId, profileId) = SetUpOwner();
+        _profiles.GetSavingsSourceAsync(1, profileId, Arg.Any<CancellationToken>())
+            .Returns(new SavingsSource { Id = 1, BudgetProfileId = profileId, Name = "x", BudgetPersonId = 3 });
+        _profiles.GetPersonAsync(7, profileId, Arg.Any<CancellationToken>()).Returns(new BudgetPerson { Id = 7, BudgetProfileId = profileId, Role = "collaborator" });
+        SavingsSource? captured = null;
+        _profiles.UpdateSavingsSourceAsync(Arg.Any<SavingsSource>(), Arg.Any<CancellationToken>())
+            .Returns(ci => { captured = ci.Arg<SavingsSource>(); return captured; });
+
+        await UpdateHandler
+            .UpdateSavingsSource(adminId, 1, profileId, "x", new Money(300, 0), 7, null, [], CancellationToken.None);
+
+        Assert.Equal(7, captured!.BudgetPersonId);
+        Assert.Equal(300m, captured.Amount);
     }
 
     [Fact]
@@ -115,7 +181,7 @@ public sealed class SavingsSourceTests
             .Returns(Task.FromException<SavingsSource>(new NotFoundException("savings_source", "99")));
 
         await Assert.ThrowsAsync<NotFoundException>(() => UpdateHandler
-            .UpdateSavingsSource(adminId, 99, profileId, "x", new Money(200, 0), null, [1], CancellationToken.None));
+            .UpdateSavingsSource(adminId, 99, profileId, "x", new Money(200, 0), null, null, [1], CancellationToken.None));
     }
 
     [Fact]
@@ -126,7 +192,7 @@ public sealed class SavingsSourceTests
             new SavingsSource { Id = 1, BudgetProfileId = profileId, Name = "Fund", Amount = 100m, Frequency = "monthly", PaymentDays = [1] },
         ]);
 
-        var result = await new SavingsService(Access, _profiles, null!, null!)
+        var result = await new SavingsService(Access, _profiles, NullLogger<SavingsService>.Instance)
             .ListSavingsSources(adminId, profileId, CancellationToken.None);
 
         Assert.Single(result);

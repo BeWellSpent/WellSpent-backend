@@ -10,24 +10,19 @@ namespace WellSpent.Application.Budgets;
 public sealed class SavingsService(
     BudgetAccessGuard access,
     IBudgetProfileRepository profiles,
-    ITransactionRepository transactions,
     ILogger<SavingsService> logger)
 {
-    public async Task<SavingsSourceDto> AddSavingsSource(Guid userId, Guid budgetProfileId, string name, Money amount, Guid? paymentMethodId, int[] paymentDays, CancellationToken ct)
+    public async Task<SavingsSourceDto> AddSavingsSource(Guid userId, Guid budgetProfileId, string name, Money amount, int? budgetPersonId, Guid? paymentMethodId, int[] paymentDays, CancellationToken ct)
     {
         await access.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
 
         var n = paymentDays.Length;
-        if (n is not (1 or 2 or 4))
+        if (n is not (0 or 1 or 2 or 4))
         {
-            throw new AppValidationException("payment_days must have 1, 2, or 4 entries");
+            throw new AppValidationException("payment_days must have 0, 1, 2, or 4 entries");
         }
 
-        int? personId = null;
-        if (paymentMethodId is { } pmId)
-        {
-            personId = await profiles.GetPaymentMethodBudgetPersonIdAsync(pmId, ct);
-        }
+        var personId = await ResolvePersonIdAsync(budgetProfileId, budgetPersonId, paymentMethodId, ct);
 
         var source = await profiles.AddSavingsSourceAsync(new SavingsSource
         {
@@ -40,8 +35,7 @@ public sealed class SavingsService(
             PaymentDays = paymentDays,
         }, ct);
 
-        await SavingsTransactionSpawning.SpawnAsync(profiles, transactions, logger, budgetProfileId, source, ct);
-
+        logger.LogInformation("savings.source_added savings_source_id={SavingsSourceId} profile_id={ProfileId} person_id={PersonId}", source.Id, budgetProfileId, personId);
         return SavingsSourceMapping.ToDto(source);
     }
 
@@ -49,14 +43,9 @@ public sealed class SavingsService(
     {
         await access.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
 
-        var source = await profiles.GetSavingsSourceAsync(id, budgetProfileId, ct);
-
-        if (source.PaymentMethodId is not null)
-        {
-            await SavingsTransactionSpawning.DeleteExistingTransactionsAsync(transactions, logger, budgetProfileId, source, ct);
-        }
-
+        await profiles.GetSavingsSourceAsync(id, budgetProfileId, ct);
         await profiles.DeleteSavingsSourceAsync(id, budgetProfileId, ct);
+        logger.LogInformation("savings.source_deleted savings_source_id={SavingsSourceId} profile_id={ProfileId}", id, budgetProfileId);
     }
 
     public async Task<List<SavingsSourceDto>> ListSavingsSources(Guid userId, Guid budgetProfileId, CancellationToken ct)
@@ -66,25 +55,18 @@ public sealed class SavingsService(
         return rows.Select(SavingsSourceMapping.ToDto).ToList();
     }
 
-    public async Task<SavingsSourceDto> UpdateSavingsSource(Guid userId, int id, Guid budgetProfileId, string name, Money amount, Guid? paymentMethodId, int[] paymentDays, CancellationToken ct)
+    public async Task<SavingsSourceDto> UpdateSavingsSource(Guid userId, int id, Guid budgetProfileId, string name, Money amount, int? budgetPersonId, Guid? paymentMethodId, int[] paymentDays, CancellationToken ct)
     {
         await access.EnsureCollaboratorOrAboveAsync(budgetProfileId, userId, ct);
 
         var n = paymentDays.Length;
         if (n is not (0 or 1 or 2 or 4))
         {
-            throw new AppValidationException("payment_days must have 1, 2, or 4 entries");
+            throw new AppValidationException("payment_days must have 0, 1, 2, or 4 entries");
         }
 
-        var old = await profiles.GetSavingsSourceAsync(id, budgetProfileId, ct);
-
-        int? personId = null;
-        if (paymentMethodId is { } pmId)
-        {
-            personId = await profiles.GetPaymentMethodBudgetPersonIdAsync(pmId, ct);
-        }
-
-        var freq = n == 0 ? "" : PaymentDaysFrequency(n);
+        await profiles.GetSavingsSourceAsync(id, budgetProfileId, ct);
+        var personId = await ResolvePersonIdAsync(budgetProfileId, budgetPersonId, paymentMethodId, ct);
 
         var updated = await profiles.UpdateSavingsSourceAsync(new SavingsSource
         {
@@ -92,25 +74,25 @@ public sealed class SavingsService(
             BudgetProfileId = budgetProfileId,
             Name = name,
             Amount = amount.ToDecimal(),
-            Frequency = freq,
+            Frequency = PaymentDaysFrequency(n),
             BudgetPersonId = personId,
             PaymentMethodId = paymentMethodId,
             PaymentDays = paymentDays,
         }, ct);
 
-        if (old.PaymentMethodId is not null)
-        {
-            await SavingsTransactionSpawning.DeleteExistingTransactionsAsync(transactions, logger, budgetProfileId, old, ct);
-        }
-        if (updated.PaymentMethodId is not null && updated.PaymentDays.Length > 0)
-        {
-            await SavingsTransactionSpawning.SpawnAsync(profiles, transactions, logger, budgetProfileId, updated, ct);
-        }
-
+        logger.LogInformation("savings.source_updated savings_source_id={SavingsSourceId} profile_id={ProfileId} person_id={PersonId}", id, budgetProfileId, personId);
         return SavingsSourceMapping.ToDto(updated);
     }
 
-    
+    /// <summary>The saver: the named person (which must belong to this budget), else the person behind the legacy payment method, else nobody.</summary>
+    private async Task<int?> ResolvePersonIdAsync(Guid budgetProfileId, int? budgetPersonId, Guid? paymentMethodId, CancellationToken ct)
+    {
+        if (budgetPersonId is { } personId and > 0)
+        {
+            return (await profiles.GetPersonAsync(personId, budgetProfileId, ct)).Id;
+        }
+        return paymentMethodId is { } pmId ? await profiles.GetPaymentMethodBudgetPersonIdAsync(pmId, ct) : null;
+    }
 
     internal static string PaymentDaysFrequency(int n) => n switch
     {
@@ -120,6 +102,4 @@ public sealed class SavingsService(
     };
 }
 
-/// <summary>Mirrors Go's AddSavingsSource, including the Fixed/Savings transaction it spawns in the current period via createSavingsTransactions.</summary>
 
-/// <summary>Mirrors Go's UpdateSavingsSource, including its quirk: empty PaymentDays writes an empty-string frequency, not "preserve existing" as Go's own comment claims.</summary>
