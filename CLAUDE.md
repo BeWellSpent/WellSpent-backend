@@ -128,6 +128,30 @@ mapping code (`*Dto.cs` / `*Mapping*.cs` per domain), not one shared converter.
 method** — code reading from a repo result should defensively `?? []` rather than assume a
 real-looking empty list in tests that didn't explicitly configure one.
 
+## Data access rules (issue #171: cold start and Native AOT)
+
+The goal is a fast Cloud Run cold start and, later, a Native AOT binary, so nothing may depend on runtime reflection or heavy startup work. These apply to every new or changed repository, endpoint and job. EF Core is gone; do not add an ORM.
+
+**Repositories** (`src/WellSpent.Infrastructure/Persistence/`)
+- Npgsql + Dapper.AOT: take a connection from the injected `NpgsqlDataSource`, one per call (`await using var conn = await dataSource.OpenConnectionAsync(ct)`), never keep one open across calls.
+- SQL is a **constant string** passed straight to `conn.QueryAsync/ExecuteAsync/...`. Never route SQL through a helper parameter, never build it with variables, and never use `CommandDefinition`: Dapper.AOT then silently falls back to reflection. Consequence: only `OpenConnectionAsync` takes the cancellation token.
+- Row types must not be private nested classes. Map snake_case columns with `col as PascalName` aliases, using the column lists in `SqlColumns.cs`. Read `jsonb` as `::text` and write it as `@x::jsonb` with a source-generated JSON context.
+- Dapper.AOT cannot read `timestamptz` into `DateTimeOffset`: read through a row class with `DateTime?` and convert in `EntityRows.cs`. Writing a `DateTimeOffset` parameter is fine.
+- Never hold two connections open at once, and do not open explicit C# transactions in a repository (see the next section); the ops tools wrap several repository calls in one ambient `TransactionScope`, which both would break.
+- After changing repositories, check that every call site is intercepted: build `src/WellSpent.Infrastructure` with `-p:EmitCompilerGeneratedFiles=true -p:CompilerGeneratedFilesOutputPath=<dir>` and compare the count of `InterceptsLocationAttribute(` in `WellSpent.Infrastructure.generated.cs` with the number of Dapper calls.
+- Every repository method gets a Postgres-backed test in `tests/WellSpent.Infrastructure.Tests/Persistence/Postgres/` (Testcontainers applies every migration; Docker must be running). Mocks cannot catch SQL or mapping mistakes.
+
+**Use the database where it fits** (migrations are additive and forward-only)
+- A write that must be atomic across several statements is a **procedure**, called with `call proc(@a, @b)`: one round trip on Neon, all-or-nothing, no C# transaction. Ones that return values are **functions**.
+- A rule repeated in several queries is a **function**, and a join or filter repeated in several queries is a **view**. Do not copy the same `CASE` expression into two repositories.
+- A single-statement query stays plain SQL in the repository. Business rules a service decides (permissions, scoring, scheduling) stay in C#, not in the database.
+- Row-level concurrency is one atomic `UPDATE ... WHERE ...`, not load-modify-save. There is no `xmin` version check.
+
+**Endpoints and libraries**
+- A new endpoint returns a **named record**, not `Results.Ok(new { ... })`: anonymous types cannot be serialized under Native AOT. The existing anonymous responses are being converted under #171.
+- Established third-party SDKs (`Going.Plaid`, `Resend`, `CorePush`) stay as they are and are used the way their authors intend, even though they use reflection; do not hand-roll wrappers around them. For our own code and any new small dependency, avoid runtime reflection, code generation and `Assembly` scanning.
+- Do not add work to application startup before the first request. The database data source is created and warmed in the background at the top of `Program.cs`; keep it that way.
+
 ## Generated files — do not edit
 
 None. Nothing in this repo is code-generated. `obj/`/`bin/` are build output (gitignored).
@@ -146,7 +170,7 @@ None. Nothing in this repo is code-generated. `obj/`/`bin/` are build output (gi
   stays the schema source of truth, written by hand, applied forward-only. There is no
   automated rollback; write a new forward migration or apply the reversal by hand.
 - Schema source of truth: `db/migrations/000001_init_schema.sql` onward
-- Adding a migration: create `db/migrations/000060_*.sql` (next sequential number), following
+- Adding a migration: create the next-numbered file in `db/migrations/` (check `ls db/migrations | tail -1`), following
   the existing files' `-- +goose Up` / `-- +goose Down` comment markers — the Migrator only
   runs the Up section; the Down section is there for a human doing a manual rollback
 
@@ -172,6 +196,7 @@ Two jobs run in production (`cycle-budgets`, `plaid-sync`); everything else unde
 
 - **Build:** `make build` (0 warnings, 0 errors). **Test:** `make test`; one test: `dotnet test WellSpent.slnx --filter "FullyQualifiedName~<Name>"`.
 - **Coverage:** at least 80% on changed code; every new or modified handler gets NSubstitute-mocked unit tests for the success path, each error case and permission checks.
+- **Repositories and migrations:** a changed repository method or database object needs a Postgres-backed test (`tests/WellSpent.Infrastructure.Tests/Persistence/Postgres/`), and the Dapper.AOT interceptor check from "Data access rules" must still account for every call site.
 - **Live checks:** none required for a handler change. After adding a migration file, run `make migrate ENV=dev` straight away and say if the dev database was unreachable. Never run migrations or ad-hoc writes against prod without an explicit yes.
 - **Extra checks:** none.
 
