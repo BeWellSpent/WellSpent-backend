@@ -15,12 +15,6 @@ public class WellSpentDbContext(DbContextOptions<WellSpentDbContext> options) : 
 {
     public DbSet<User> Users => Set<User>();
     public DbSet<OAuthAccount> OAuthAccounts => Set<OAuthAccount>();
-    public DbSet<Country> Countries => Set<Country>();
-    public DbSet<CountryFeature> CountryFeatures => Set<CountryFeature>();
-    public DbSet<StatusBanner> StatusBanners => Set<StatusBanner>();
-    public DbSet<AppVersionPolicy> AppVersionPolicies => Set<AppVersionPolicy>();
-    public DbSet<ChangelogRelease> ChangelogReleases => Set<ChangelogRelease>();
-    public DbSet<ChangelogItem> ChangelogItems => Set<ChangelogItem>();
     public DbSet<BudgetProfile> BudgetProfiles => Set<BudgetProfile>();
     public DbSet<BudgetPerson> BudgetPeople => Set<BudgetPerson>();
     public DbSet<BudgetPeriod> BudgetPeriods => Set<BudgetPeriod>();
@@ -52,12 +46,6 @@ public class WellSpentDbContext(DbContextOptions<WellSpentDbContext> options) : 
         modelBuilder.ApplyConfiguration(new TransferSuggestionTransactionEntityConfiguration());
         modelBuilder.ApplyConfiguration(new UserEntityConfiguration());
         modelBuilder.ApplyConfiguration(new OAuthAccountEntityConfiguration());
-        modelBuilder.ApplyConfiguration(new CountryEntityConfiguration());
-        modelBuilder.ApplyConfiguration(new CountryFeatureEntityConfiguration());
-        modelBuilder.ApplyConfiguration(new StatusBannerEntityConfiguration());
-        modelBuilder.ApplyConfiguration(new AppVersionPolicyEntityConfiguration());
-        modelBuilder.ApplyConfiguration(new ChangelogReleaseEntityConfiguration());
-        modelBuilder.ApplyConfiguration(new ChangelogItemEntityConfiguration());
         modelBuilder.ApplyConfiguration(new BudgetProfileEntityConfiguration());
         modelBuilder.ApplyConfiguration(new BudgetPersonEntityConfiguration());
         modelBuilder.ApplyConfiguration(new BudgetPeriodEntityConfiguration());
