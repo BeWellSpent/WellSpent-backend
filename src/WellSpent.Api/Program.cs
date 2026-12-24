@@ -12,9 +12,11 @@ using WellSpent.Api.Errors;
 using WellSpent.Api.Json;
 using WellSpent.Application;
 using WellSpent.Application.AppAttest;
+using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Infrastructure;
 using WellSpent.Infrastructure.Configuration;
+using WellSpent.Infrastructure.Security;
 
 // Process start to first managed line is runtime + assembly loading; everything after is ours. Logged once, at ready.
 var processStarted = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
@@ -117,21 +119,9 @@ try
         .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         .AddJwtBearer(options =>
         {
-            // Keeps inbound claim types exactly as the Go backend's tokens
-            // carry them ("sub", not a remapped URI claim type) — both
-            // backends must read the same JWT the same way while both are
-            // live during the strangler-fig cutover.
+            // Keep "sub" as issued, not remapped to a URI claim type.
             options.MapInboundClaims = false;
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                ValidateIssuer = false,
-                ValidateAudience = false,
-                ValidateLifetime = true,
-                ValidateIssuerSigningKey = true,
-                // Same secret, same HS256 algorithm as internal/auth/jwt.go —
-                // a token either backend issues must validate on both.
-                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(config.JwtSecret)),
-            };
+            options.TokenValidationParameters = JwtSettings.ValidationParameters(config.JwtSecret);
         });
     builder.Services.AddAuthorization();
 
@@ -170,7 +160,13 @@ try
     phase.Restart();
     app.UseForwardedHeaders();
     app.UseMiddleware<ErrorHandlingMiddleware>();
-    app.UseSerilogRequestLogging();
+    app.UseSerilogRequestLogging(o => o.GetMessageTemplateProperties = (ctx, path, elapsed, status) =>
+    [
+        new LogEventProperty("RequestMethod", new ScalarValue(ctx.Request.Method)),
+        new LogEventProperty("RequestPath", new ScalarValue(LogMask.RequestPath(path))),
+        new LogEventProperty("StatusCode", new ScalarValue(status)),
+        new LogEventProperty("Elapsed", new ScalarValue(elapsed)),
+    ]);
     app.UseCors(corsPolicy);
     app.UseRateLimiter();
     app.UseAuthentication();

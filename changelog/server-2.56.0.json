@@ -1,0 +1,9 @@
+{
+  "component": "server",
+  "version": "2.56.0",
+  "items": [
+    { "changeType": "fixed", "summaryEn": "Signing in with Apple or Google is now protected against a stolen sign-in being replayed.", "summaryEs": "Iniciar sesión con Apple o Google ahora está protegido contra la reutilización de un inicio de sesión robado." },
+    { "changeType": "fixed", "summaryEn": "A wrong email or password now always gets the same answer, and an account is paused for 15 minutes after 10 failed attempts.", "summaryEs": "Un correo o contraseña incorrectos ahora reciben siempre la misma respuesta, y una cuenta se pausa 15 minutos tras 10 intentos fallidos." },
+    { "changeType": "fixed", "summaryEn": "Sessions are now tied to WellSpent itself, so a token made for anything else is refused.", "summaryEs": "Las sesiones ahora están ligadas a WellSpent, por lo que se rechaza cualquier token creado para otra cosa." }
+  ]
+}

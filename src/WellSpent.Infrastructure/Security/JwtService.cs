@@ -6,7 +6,7 @@ using WellSpent.Infrastructure.Configuration;
 
 namespace WellSpent.Infrastructure.Security;
 
-/// <summary>Mirrors internal/auth/jwt.go's JWTService.GenerateTokenWithLifetime exactly: HS256, a bare "sub" claim plus standard exp/iat — no issuer or audience, since the Go side sets none either.</summary>
+/// <summary>HS256 access token: a "sub" claim plus exp/iat and the fixed issuer and audience from <see cref="JwtSettings"/>.</summary>
 public sealed class JwtService(AppConfig config) : IJwtService
 {
     public string GenerateToken(Guid userId, TimeSpan lifetime)
@@ -15,6 +15,8 @@ public sealed class JwtService(AppConfig config) : IJwtService
         var now = DateTime.UtcNow;
         var descriptor = new SecurityTokenDescriptor
         {
+            Issuer = JwtSettings.Issuer,
+            Audience = JwtSettings.Audience,
             Claims = new Dictionary<string, object> { ["sub"] = userId.ToString() },
             IssuedAt = now,
             Expires = now.Add(lifetime),

@@ -169,11 +169,11 @@ public sealed class InviteService(
                 <p>This link expires in 7 days.</p>
                 """;
             await emailSender.SendAsync(email, "You've been invited to a budget on WellSpent", html, ct);
-            logger.LogInformation("invite.email.sent invite_id={InviteId} budget_id={BudgetId} user_id={UserId} to={To}", invite.Id, budgetProfileId, callerId, email);
+            logger.LogInformation("invite.email.sent invite_id={InviteId} budget_id={BudgetId} user_id={UserId} to={To}", invite.Id, budgetProfileId, callerId, LogMask.Email(email));
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "invite.email.failed invite_id={InviteId} budget_id={BudgetId} user_id={UserId} to={To}", invite.Id, budgetProfileId, callerId, email);
+            logger.LogError(ex, "invite.email.failed invite_id={InviteId} budget_id={BudgetId} user_id={UserId} to={To}", invite.Id, budgetProfileId, callerId, LogMask.Email(email));
         }
 
         // budgetName/inviterName are deliberately empty here — mirrors Go's

@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using WellSpent.Application.Abstractions;
+using WellSpent.Domain.Exceptions;
 using WellSpent.Infrastructure.Configuration;
 
 namespace WellSpent.Infrastructure.ExternalServices;
@@ -13,8 +14,15 @@ public sealed class GoogleOAuthClient(HttpClient http, AppConfig config) : IGoog
     private const string TokenEndpoint = "https://oauth2.googleapis.com/token";
     private const string UserInfoEndpoint = "https://www.googleapis.com/oauth2/v3/userinfo";
 
-    public string GetAuthUrl(string state)
+    private static readonly System.Text.RegularExpressions.Regex ChallengeShape = new("^[A-Za-z0-9_-]{43}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex VerifierShape = new("^[A-Za-z0-9._~-]{43,128}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public string GetAuthUrl(string state, string? codeChallenge)
     {
+        if (string.IsNullOrEmpty(codeChallenge) ? config.GoogleRequirePkce : !ChallengeShape.IsMatch(codeChallenge))
+        {
+            throw new AppValidationException("a valid PKCE code challenge is required");
+        }
         var query = new Dictionary<string, string>
         {
             ["client_id"] = config.GoogleClientId,
@@ -24,20 +32,34 @@ public sealed class GoogleOAuthClient(HttpClient http, AppConfig config) : IGoog
             ["state"] = state,
             ["access_type"] = "offline",
         };
+        if (!string.IsNullOrEmpty(codeChallenge))
+        {
+            query["code_challenge"] = codeChallenge;
+            query["code_challenge_method"] = "S256";
+        }
         var queryString = string.Join("&", query.Select(kv => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
         return $"{AuthEndpoint}?{queryString}";
     }
 
-    public async Task<GoogleUserInfo> ExchangeCodeAsync(string code, CancellationToken ct)
+    public async Task<GoogleUserInfo> ExchangeCodeAsync(string code, string? codeVerifier, CancellationToken ct)
     {
-        var tokenResponse = await http.PostAsync(TokenEndpoint, new FormUrlEncodedContent(new Dictionary<string, string>
+        if (string.IsNullOrEmpty(codeVerifier) ? config.GoogleRequirePkce : !VerifierShape.IsMatch(codeVerifier))
+        {
+            throw new AppValidationException("a valid PKCE code verifier is required");
+        }
+        var form = new Dictionary<string, string>
         {
             ["client_id"] = config.GoogleClientId,
             ["client_secret"] = config.GoogleClientSecret,
             ["code"] = code,
             ["redirect_uri"] = config.GoogleRedirectUri,
             ["grant_type"] = "authorization_code",
-        }), ct);
+        };
+        if (!string.IsNullOrEmpty(codeVerifier))
+        {
+            form["code_verifier"] = codeVerifier;
+        }
+        var tokenResponse = await http.PostAsync(TokenEndpoint, new FormUrlEncodedContent(form), ct);
         tokenResponse.EnsureSuccessStatusCode();
         var token = await tokenResponse.Content.ReadFromJsonAsync(ExternalJsonContext.Default.GoogleTokenResponse, ct)
             ?? throw new InvalidOperationException("google oauth: empty token response");

@@ -42,6 +42,12 @@ public sealed class UserRepository(NpgsqlDataSource dataSource) : IUserRepositor
     private const string CompleteResetSql =
         "update users set hashed_password = @hashedPassword, is_verified = true, email_verification_token = null, email_verification_expires_at = null, " +
         "password_reset_code_hash = null, password_reset_expires_at = null, password_reset_attempts = 0 where id = @id";
+    private const string TakeLoginAttemptSql =
+        "update users set " +
+        "login_attempt_count = case when login_window_started_at is null or login_window_started_at <= @windowStart then 1 else login_attempt_count + 1 end, " +
+        "login_window_started_at = case when login_window_started_at is null or login_window_started_at <= @windowStart then @now else login_window_started_at end " +
+        "where id = @id returning login_attempt_count";
+    private const string ClearLoginAttemptsSql = "update users set login_attempt_count = 0, login_window_started_at = null where id = @id";
     private const string OAuthByAccountSql = "select " + SqlColumns.OAuthAccount + " from oauth_account where oauth_name = @oauthName and account_id = @accountId";
     private const string CreateOAuthSql =
         "insert into oauth_account (user_id, oauth_name, account_id, account_email, refresh_token) " +
@@ -159,6 +165,19 @@ public sealed class UserRepository(NpgsqlDataSource dataSource) : IUserRepositor
     {
         await using var conn = await dataSource.OpenConnectionAsync(ct);
         return await conn.QueryFirstOrDefaultAsync<string>(TakeResetAttemptSql, new { id, now, maxAttempts });
+    }
+
+    public async Task<int> TakeLoginAttemptAsync(Guid id, DateTime now, TimeSpan window, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        var windowStart = now - window;
+        return await conn.QueryFirstOrDefaultAsync<int>(TakeLoginAttemptSql, new { id, now, windowStart });
+    }
+
+    public async Task ClearLoginAttemptsAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(ClearLoginAttemptsSql, new { id });
     }
 
     public async Task CompletePasswordResetAsync(Guid id, string hashedPassword, CancellationToken ct)

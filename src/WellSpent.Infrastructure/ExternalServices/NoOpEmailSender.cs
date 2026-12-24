@@ -8,7 +8,7 @@ public sealed class NoOpEmailSender(ILogger<NoOpEmailSender> logger) : IEmailSen
 {
     public Task SendAsync(string to, string subject, string html, CancellationToken ct)
     {
-        logger.LogWarning("email.skipped: RESEND_API_KEY not set to={To}", to);
+        logger.LogWarning("email.skipped: RESEND_API_KEY not set to={To}", Application.Common.LogMask.Email(to));
         return Task.CompletedTask;
     }
 }

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WellSpent.Application;
 using WellSpent.Application.Abstractions;
+using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.Plaid;
 using WellSpent.Domain.Abstractions;
@@ -94,11 +95,11 @@ try
     var (subject, body) = PlaidSyncJobReport.BuildFailureEmail(failures, skipped);
     await emailSender.SendAsync(alertEmail, subject, body, CancellationToken.None);
     logger.LogInformation("plaid-sync.alert_email_sent to={AlertEmail} failure_count={FailureCount} skipped_count={SkippedCount}",
-        alertEmail, failures.Count, skipped.Count);
+        LogMask.Email(alertEmail), failures.Count, skipped.Count);
 }
 catch (Exception ex)
 {
-    logger.LogError(ex, "plaid-sync.alert_email_failed to={AlertEmail}", alertEmail);
+    logger.LogError(ex, "plaid-sync.alert_email_failed to={AlertEmail}", LogMask.Email(alertEmail));
 }
 
 return 0;

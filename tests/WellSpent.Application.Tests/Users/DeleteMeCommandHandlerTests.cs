@@ -153,7 +153,7 @@ public sealed class DeleteMeCommandHandlerTests
     public async Task AppleSignIn_ForTheLinkedAccount_Deletes()
     {
         var userId = GivenUser(null, new OAuthAccount { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), OauthName = "apple", AccountId = "apple-sub", AccountEmail = "a@example.com" });
-        _apple.VerifyIdentityTokenAsync("fresh-token", Arg.Any<CancellationToken>()).Returns(new AppleIdentity("apple-sub", "a@example.com", true, false));
+        _apple.VerifyIdentityTokenAsync("fresh-token", Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new AppleIdentity("apple-sub", "a@example.com", true, false));
 
         await CreateHandler().DeleteMe(userId, new OwnershipProof(null, "fresh-token", null), CancellationToken.None);
 
@@ -161,10 +161,24 @@ public sealed class DeleteMeCommandHandlerTests
     }
 
     [Fact]
+    public async Task ReAuth_PassesTheNonceAndTheCodeVerifierThrough()
+    {
+        var apple = GivenUser(null, new OAuthAccount { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), OauthName = "apple", AccountId = "apple-sub", AccountEmail = "a@example.com" });
+        _apple.VerifyIdentityTokenAsync("fresh-token", "n", Arg.Any<CancellationToken>()).Returns(new AppleIdentity("apple-sub", "a@example.com", true, false));
+        await CreateHandler().DeleteMe(apple, new OwnershipProof(null, "fresh-token", null, AppleNonce: "n"), CancellationToken.None);
+        await _users.Received(1).SoftDeleteAsync(apple, Arg.Any<CancellationToken>());
+
+        var google = GivenUser(null, new OAuthAccount { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), OauthName = "google", AccountId = "g-sub", AccountEmail = "a@example.com" });
+        _google.ExchangeCodeAsync("code", "v", Arg.Any<CancellationToken>()).Returns(new GoogleUserInfo("g-sub", "a@example.com", "A", "B", true));
+        await CreateHandler().DeleteMe(google, new OwnershipProof(null, null, "code", GoogleCodeVerifier: "v"), CancellationToken.None);
+        await _users.Received(1).SoftDeleteAsync(google, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task AppleSignIn_ForSomeoneElsesAccount_Throws()
     {
         var userId = GivenUser(null, new OAuthAccount { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), OauthName = "apple", AccountId = "apple-sub", AccountEmail = "a@example.com" });
-        _apple.VerifyIdentityTokenAsync("other-token", Arg.Any<CancellationToken>()).Returns(new AppleIdentity("someone-else", "b@example.com", true, false));
+        _apple.VerifyIdentityTokenAsync("other-token", Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new AppleIdentity("someone-else", "b@example.com", true, false));
 
         await Assert.ThrowsAsync<AppValidationException>(
             () => CreateHandler().DeleteMe(userId, new OwnershipProof(null, "other-token", null), CancellationToken.None));
@@ -176,7 +190,7 @@ public sealed class DeleteMeCommandHandlerTests
     public async Task AppleTokenThatFailsVerification_Throws()
     {
         var userId = GivenUser(null);
-        _apple.VerifyIdentityTokenAsync("bad", Arg.Any<CancellationToken>()).Returns(Task.FromException<AppleIdentity>(new InvalidOperationException("bad signature")));
+        _apple.VerifyIdentityTokenAsync("bad", Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<AppleIdentity>(new InvalidOperationException("bad signature")));
 
         await Assert.ThrowsAsync<AppValidationException>(
             () => CreateHandler().DeleteMe(userId, new OwnershipProof(null, "bad", null), CancellationToken.None));
@@ -188,7 +202,7 @@ public sealed class DeleteMeCommandHandlerTests
     public async Task GoogleSignIn_ForTheLinkedAccount_Deletes()
     {
         var userId = GivenUser(null, new OAuthAccount { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), OauthName = "google", AccountId = "g-sub", AccountEmail = "a@example.com" });
-        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>()).Returns(new GoogleUserInfo("g-sub", "a@example.com", "A", "B", true));
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new GoogleUserInfo("g-sub", "a@example.com", "A", "B", true));
 
         await CreateHandler().DeleteMe(userId, new OwnershipProof(null, null, "code"), CancellationToken.None);
 
@@ -199,7 +213,7 @@ public sealed class DeleteMeCommandHandlerTests
     public async Task GoogleSignIn_ForAnotherAccount_Throws()
     {
         var userId = GivenUser(null, new OAuthAccount { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), OauthName = "google", AccountId = "g-sub", AccountEmail = "a@example.com" });
-        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>()).Returns(new GoogleUserInfo("other", "b@example.com", "A", "B", true));
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new GoogleUserInfo("other", "b@example.com", "A", "B", true));
 
         await Assert.ThrowsAsync<AppValidationException>(
             () => CreateHandler().DeleteMe(userId, new OwnershipProof(null, null, "code"), CancellationToken.None));

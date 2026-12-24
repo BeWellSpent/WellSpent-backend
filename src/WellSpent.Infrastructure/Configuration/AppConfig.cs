@@ -21,6 +21,10 @@ public sealed class AppConfig
     public string AppleTeamId { get; init; } = "76FQ7V92H5";
     public string AppleKeyId { get; init; } = "";
     public string ApplePrivateKey { get; init; } = "";
+    /// <summary>Refuse Apple sign-in without a nonce. Off until the iOS build that sends one is the minimum build (#161).</summary>
+    public bool AppleRequireNonce { get; init; }
+    /// <summary>Refuse Google sign-in without PKCE. Off until the iOS build that sends it is the minimum build (#161).</summary>
+    public bool GoogleRequirePkce { get; init; }
 
     /// <summary>JWT provider token auth (not certificate-based) — same APNS_AUTH_KEY .p8 file Go's apns2 client reads.</summary>
     public string ApnsKeyId { get; init; } = "";
@@ -83,7 +87,7 @@ public sealed class AppConfig
         return new AppConfig
         {
             DatabaseUrl = RequireEnv("DATABASE_URL"),
-            JwtSecret = RequireEnv("JWT_SECRET"),
+            JwtSecret = Security.JwtSettings.RequireStrongSecret(RequireEnv("JWT_SECRET")),
             Env = env,
 
             GoogleClientId = OptionalEnv("GOOGLE_CLIENT_ID", ""),
@@ -94,6 +98,8 @@ public sealed class AppConfig
             AppleTeamId = OptionalEnv("APPLE_TEAM_ID", "76FQ7V92H5"),
             AppleKeyId = OptionalEnv("APPLE_KEY_ID", ""),
             ApplePrivateKey = NormalizePemKey(OptionalEnv("APPLE_PRIVATE_KEY", "")),
+            AppleRequireNonce = OptionalEnv("APPLE_REQUIRE_NONCE", "false") == "true",
+            GoogleRequirePkce = OptionalEnv("GOOGLE_REQUIRE_PKCE", "false") == "true",
 
             ApnsKeyId = OptionalEnv("APNS_KEY_ID", ""),
             ApnsTeamId = OptionalEnv("APNS_TEAM_ID", ""),

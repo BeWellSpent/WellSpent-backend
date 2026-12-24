@@ -14,7 +14,8 @@ public sealed class AppleKeyNotConfiguredException : Exception;
 /// <summary>Mirrors internal/auth/apple.go's AppleAuthenticator — the seam that lets account resolution be unit-tested without reaching Apple.</summary>
 public interface IAppleAuthClient
 {
-    Task<AppleIdentity> VerifyIdentityTokenAsync(string identityToken, CancellationToken ct);
+    /// <summary>Verifies the token; when <paramref name="rawNonce"/> is given, its SHA-256 hex must equal the token's nonce claim (replay protection).</summary>
+    Task<AppleIdentity> VerifyIdentityTokenAsync(string identityToken, string? rawNonce, CancellationToken ct);
 
     /// <summary>Trades a one-time authorization code for a refresh token. Throws <see cref="AppleKeyNotConfiguredException"/> when no signing key is configured.</summary>
     Task<string> ExchangeCodeAsync(string code, CancellationToken ct);

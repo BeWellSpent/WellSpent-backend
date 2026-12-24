@@ -28,16 +28,27 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task NoEmailInToken_ThrowsAppValidationException()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("sub", "", true, false));
 
         await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(Command(), CancellationToken.None));
     }
 
     [Fact]
+    public async Task Nonce_IsPassedToTheVerifier()
+    {
+        _apple.VerifyIdentityTokenAsync("identity-token", "raw-nonce", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<AppleIdentity>(new Exception("nonce mismatch")));
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(Command() with { Nonce = "raw-nonce" }, CancellationToken.None));
+
+        await _apple.Received(1).VerifyIdentityTokenAsync("identity-token", "raw-nonce", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task InvalidToken_ThrowsAppValidationException()
     {
-        _apple.VerifyIdentityTokenAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<AppleIdentity>(new Exception("bad signature")));
 
         await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(Command(), CancellationToken.None));
@@ -46,7 +57,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task BrandNewUser_CreatesVerifiedUserAndLinksAccount()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("apple-sub", "new@example.com", true, false));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "apple:apple-sub")));
@@ -72,7 +83,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task ExistingEmailUser_UnverifiedByApple_Rejected()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("apple-sub", "existing@example.com", EmailVerified: false, false));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "apple:apple-sub")));
@@ -86,7 +97,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task ExistingEmailUser_VerifiedByApple_LinksWithoutCreating()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("apple-sub", "existing@example.com", EmailVerified: true, false));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "apple:apple-sub")));
@@ -105,7 +116,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task ExistingInactiveUser_LinkPath_Rejected()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("apple-sub", "existing@example.com", EmailVerified: true, false));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "apple:apple-sub")));
@@ -118,7 +129,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task ReturningAppleUser_InactiveAccount_Rejected()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("apple-sub", "existing@example.com", true, false));
         var userId = Guid.NewGuid();
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
@@ -132,7 +143,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task RefreshTokenExchangeFailure_IsSwallowed_SignInStillSucceeds()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("apple-sub", "existing@example.com", true, false));
         var userId = Guid.NewGuid();
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
@@ -151,7 +162,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task LinkingToUnverifiedPasswordAccount_DropsPasswordAndRevokesSessions()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("apple-sub", "victim@example.com", EmailVerified: true, false));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "apple:apple-sub")));
@@ -170,7 +181,7 @@ public sealed class SignInWithAppleCommandHandlerTests
     [Fact]
     public async Task LinkingToVerifiedPasswordAccount_KeepsPassword()
     {
-        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<CancellationToken>())
+        _apple.VerifyIdentityTokenAsync("identity-token", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new AppleIdentity("apple-sub", "owner@example.com", EmailVerified: true, false));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderApple, "apple-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "apple:apple-sub")));
@@ -188,10 +199,10 @@ public sealed class SignInWithAppleCommandHandlerTests
 
 // Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.
 internal sealed record SignInWithAppleCommand(string IdentityToken, string AuthorizationCode, string FirstName, // Apple supplies the name ONLY on the very first authorization, never again — written at creation time and never overwritten
-    string LastName, string Language, string Currency, string DeviceId);
+    string LastName, string Language, string Currency, string DeviceId, string? Nonce = null);
 
 internal static class SignInWithAppleCommandExtensions
 {
     public static Task<SignInWithAppleResult> Handle(this AuthService service, SignInWithAppleCommand c, CancellationToken ct) =>
-        service.SignInWithApple(c.IdentityToken, c.AuthorizationCode, c.FirstName, c.LastName, c.Language, c.Currency, c.DeviceId, ct);
+        service.SignInWithApple(c.IdentityToken, c.AuthorizationCode, c.FirstName, c.LastName, c.Language, c.Currency, c.DeviceId, c.Nonce, ct);
 }

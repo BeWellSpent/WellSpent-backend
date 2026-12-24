@@ -44,13 +44,13 @@ public sealed class ApnsPushSender : IPushSender
             if (!result.IsSuccessStatusCode)
             {
                 _logger.LogWarning("notification.send_push_not_sent token={Token} status={StatusCode} error={Error}",
-                    deviceToken, result.StatusCode, result.Error);
+                    Application.Common.LogMask.Token(deviceToken), result.StatusCode, result.Error);
             }
             return result.IsSuccessStatusCode;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "notification.send_push_failed token={Token}", deviceToken);
+            _logger.LogError(ex, "notification.send_push_failed token={Token}", Application.Common.LogMask.Token(deviceToken));
             return false;
         }
     }
@@ -61,7 +61,7 @@ public sealed class NoOpPushSender(ILogger<NoOpPushSender> logger) : IPushSender
 {
     public Task<bool> SendAsync(string deviceToken, string title, string body, string alertType, Guid budgetProfileId, CancellationToken ct)
     {
-        logger.LogWarning("notification.send_push_skipped: APNS_AUTH_KEY not set token={Token}", deviceToken);
+        logger.LogWarning("notification.send_push_skipped: APNS_AUTH_KEY not set token={Token}", Application.Common.LogMask.Token(deviceToken));
         return Task.FromResult(false);
     }
 }

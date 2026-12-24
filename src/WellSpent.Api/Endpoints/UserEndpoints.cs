@@ -35,7 +35,7 @@ public static class UserEndpoints
 
         group.MapPost("/me/delete", async (DeleteAccountRequestBody body, HttpContext ctx, UserService userService, CancellationToken ct) =>
         {
-            await userService.DeleteMe(CurrentUser.GetId(ctx), new OwnershipProof(body.CurrentPassword, body.AppleIdentityToken, body.GoogleCode), ct);
+            await userService.DeleteMe(CurrentUser.GetId(ctx), new OwnershipProof(body.CurrentPassword, body.AppleIdentityToken, body.GoogleCode, body.GoogleCodeVerifier, body.AppleNonce), ct);
             return Results.Ok();
         });
     }
@@ -48,7 +48,7 @@ public static class UserEndpoints
 
     internal sealed record ChangeEmailRequestBody(string NewEmail, string CurrentPassword);
 
-    internal sealed record DeleteAccountRequestBody(string? CurrentPassword, string? AppleIdentityToken, string? GoogleCode);
+    internal sealed record DeleteAccountRequestBody(string? CurrentPassword, string? AppleIdentityToken, string? GoogleCode, string? GoogleCodeVerifier = null, string? AppleNonce = null);
 
     internal sealed record UserResponse(UserDto User);
 }

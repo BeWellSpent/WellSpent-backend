@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.IdentityModel.JsonWebTokens;
+using WellSpent.Infrastructure.Configuration;
+using WellSpent.Infrastructure.Security;
 using Xunit;
 
 namespace WellSpent.Api.Tests;
@@ -22,7 +24,7 @@ namespace WellSpent.Api.Tests;
 /// </summary>
 public sealed class ApiScaffoldTests : IDisposable
 {
-    private const string TestJwtSecret = "test-secret-at-least-32-bytes-long-for-hs256";
+    private const string TestJwtSecret = "test-secret-at-least-64-bytes-long-so-that-hs512-can-sign-it-too-0123456789";
 
     private readonly WebApplicationFactory<Program> _factory;
 
@@ -100,20 +102,52 @@ public sealed class ApiScaffoldTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("someone-else", JwtSettings.Audience, SecurityAlgorithms.HmacSha256)]
+    [InlineData(JwtSettings.Issuer, "another-app", SecurityAlgorithms.HmacSha256)]
+    [InlineData(null, null, SecurityAlgorithms.HmacSha256)]
+    [InlineData(JwtSettings.Issuer, JwtSettings.Audience, SecurityAlgorithms.HmacSha512)]
+    public async Task UsersMe_WithWrongIssuerAudienceOrAlgorithm_ReturnsUnauthorized(string? issuer, string? audience, string algorithm)
+    {
+        var client = _factory.CreateClient();
+        var token = IssueToken(Guid.NewGuid().ToString(), TestJwtSecret, issuer, audience, algorithm);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var response = await client.GetAsync("/rest/v1/users/me");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public void GeneratedToken_CarriesIssuerAudienceAndSub_AndShortSecretsAreRefused()
+    {
+        var userId = Guid.NewGuid();
+        var token = new JwtService(new AppConfig { DatabaseUrl = "x", JwtSecret = TestJwtSecret, Env = "test" }).GenerateToken(userId, TimeSpan.FromMinutes(5));
+        var parsed = new JsonWebTokenHandler().ReadJsonWebToken(token);
+
+        Assert.Equal(JwtSettings.Issuer, parsed.Issuer);
+        Assert.Contains(JwtSettings.Audience, parsed.Audiences);
+        Assert.Equal(userId.ToString(), parsed.Subject);
+        Assert.Throws<InvalidOperationException>(() => JwtSettings.RequireStrongSecret(new string('x', 31)));
+        Assert.Equal(new string('x', 32), JwtSettings.RequireStrongSecret(new string('x', 32)));
+    }
+
     // Mints a token the same shape as internal/auth/jwt.go's
     // GenerateTokenWithLifetime: HS256, a "sub" claim carrying the user id,
     // standard exp/iat claims. Proves the API's JWT middleware accepts a
     // token shaped like the one the Go backend issues.
-    private static string IssueToken(string userId, string secret)
+    private static string IssueToken(string userId, string secret, string? issuer = JwtSettings.Issuer, string? audience = JwtSettings.Audience, string algorithm = SecurityAlgorithms.HmacSha256)
     {
         var handler = new JsonWebTokenHandler();
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
         var descriptor = new SecurityTokenDescriptor
         {
+            Issuer = issuer,
+            Audience = audience,
             Claims = new Dictionary<string, object> { ["sub"] = userId },
             Expires = DateTime.UtcNow.AddMinutes(5),
             IssuedAt = DateTime.UtcNow,
-            SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),
+            SigningCredentials = new SigningCredentials(key, algorithm),
         };
         return handler.CreateToken(descriptor);
     }
