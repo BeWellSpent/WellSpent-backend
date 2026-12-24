@@ -365,4 +365,37 @@ public sealed class PlaidItemRepositoryTests(PostgresFixture db)
         Assert.Equal((profile, owner, 1), (row.BudgetProfileId, row.MemberUserId, row.ConnectionCount));
         Assert.Empty(await _repo.ListUnsyncableForUserAsync(await db.SeedUserAsync(), CancellationToken.None));
     }
+
+    [Fact]
+    public async Task AccountsAndHistoryStart_ListLiveItemsOfTheBudget_Only()
+    {
+        var owner = await db.SeedUserAsync();
+        var profile = await db.SeedProfileAsync(owner);
+        var period = await db.SeedPeriodAsync(profile);
+        var item = await NewItemAsync(owner, profile, "ins_a");
+        var gone = await NewItemAsync(owner, profile, "ins_b");
+        var elsewhere = await NewItemAsync(owner, await db.SeedProfileAsync(owner), "ins_c");
+        var bare = await NewItemAsync(owner, profile, "ins_d");
+        async Task<Guid> Method(Guid itemId, string name, bool active = true) => await db.ScalarAsync<Guid>(
+            $"insert into payment_methods (name, user_id, plaid_item_id, is_active) values ('{name}', '{owner}', '{itemId}', {active}) returning id");
+        var checking = await Method(item.Id, "Checking ···1111");
+        await Method(item.Id, "Old card ···2222", active: false);
+        await Method(gone.Id, "Savings ···3333");
+        await Method(elsewhere.Id, "Other ···4444");
+        await Method(bare.Id, "Card ···5555");
+        await _repo.MarkDisconnectedAsync(gone.Id, "user", DateTimeOffset.UtcNow, CancellationToken.None);
+        async Task Imported(Guid pm, string date, string? plaidId) => await db.ExecuteAsync(
+            $"insert into transaction (name, amount, budget_period_id, payment_method_id, date, plaid_transaction_id) values ('t', 1, '{period}', '{pm}', '{date}', {(plaidId is null ? "null" : $"'{plaidId}-{Guid.NewGuid():N}'")})");
+        await Imported(checking, "2026-08-20", "p");
+        await Imported(checking, "2026-07-03", "p");
+        await Imported(checking, "2026-01-01", null);
+
+        var accounts = await _repo.ListAccountsByBudgetProfileAsync(profile, CancellationToken.None);
+        var history = await _repo.ListHistoryStartByBudgetProfileAsync(profile, CancellationToken.None);
+
+        Assert.Equal(["Card ···5555", "Checking ···1111"], accounts.Select(a => a.Name));
+        Assert.Equal(checking, accounts.Single(a => a.PlaidItemId == item.Id).PaymentMethodId);
+        var start = Assert.Single(history);
+        Assert.Equal((item.Id, new DateOnly(2026, 7, 3)), (start.PlaidItemId, start.EarliestDate));
+    }
 }

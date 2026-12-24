@@ -5,6 +5,12 @@ namespace WellSpent.Domain.Abstractions;
 /// <summary>Mirrors Go's ListActivePlaidItemsWithOwnerByBudgetProfileRow.</summary>
 public sealed record PlaidItemWithOwnerRow(PlaidItem Item, string OwnerName, string OwnerPlan, DateTimeOffset? OwnerLastActiveAt = null);
 
+/// <summary>One active account (payment method) a live connection carries.</summary>
+public sealed record PlaidItemAccountRow(Guid PlaidItemId, Guid PaymentMethodId, string Name);
+
+/// <summary>The earliest bank-imported transaction date a connection delivered.</summary>
+public sealed record PlaidItemHistoryRow(Guid PlaidItemId, DateOnly EarliestDate);
+
 /// <summary>A live connection and its owner, for the daily inactivity check.</summary>
 public sealed record InactivityCandidateRow(PlaidItem Item, User Owner);
 
@@ -27,6 +33,12 @@ public interface IPlaidItemRepository
 
     /// <summary>Every live (non-disconnected) connection on a budget, plus ones disconnected for inactivity since <paramref name="recentSince"/> that no newer link to the same bank by the same owner replaced, each with its owner's display name, plan and last activity.</summary>
     Task<List<PlaidItemWithOwnerRow>> ListActiveWithOwnerByBudgetProfileAsync(Guid profileId, CancellationToken ct, DateTimeOffset? recentSince = null);
+
+    /// <summary>Active accounts of every live connection on a budget, by account name.</summary>
+    Task<List<PlaidItemAccountRow>> ListAccountsByBudgetProfileAsync(Guid profileId, CancellationToken ct);
+
+    /// <summary>Earliest imported bank transaction date per live connection on a budget; a connection with no imports is absent.</summary>
+    Task<List<PlaidItemHistoryRow>> ListHistoryStartByBudgetProfileAsync(Guid profileId, CancellationToken ct);
 
     /// <summary>Every live (non-disconnected) connection with its owner.</summary>
     Task<List<InactivityCandidateRow>> ListForInactivityCheckAsync(CancellationToken ct);

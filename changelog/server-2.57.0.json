@@ -1,0 +1,8 @@
+{
+  "component": "server",
+  "version": "2.57.0",
+  "items": [
+    { "changeType": "added", "summaryEn": "Each bank connection now lists its accounts and how far back its transactions go.", "summaryEs": "Cada conexión bancaria ahora muestra sus cuentas y desde cuándo llegan sus transacciones." },
+    { "changeType": "added", "summaryEn": "Two connections on one budget that carry the same account are now flagged as duplicates.", "summaryEs": "Dos conexiones de un mismo presupuesto que incluyen la misma cuenta ahora se marcan como duplicadas." }
+  ]
+}
