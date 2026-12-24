@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WellSpent.Application.Abstractions;
+using WellSpent.Application.Common;
 using WellSpent.Application.Configuration;
 using WellSpent.Application.ExpenseSummary;
 using WellSpent.Application.Plaid;
@@ -398,7 +399,7 @@ public sealed class NotificationDispatcher(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "notification.send_email_failed to={Email}", user.Email);
+            logger.LogError(ex, "notification.send_email_failed user_id={UserId} to={Email}", user.Id, LogMask.Email(user.Email));
         }
     }
 }

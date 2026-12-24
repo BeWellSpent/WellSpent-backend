@@ -29,12 +29,12 @@ public sealed class AuthService(
     PasswordResetMailer resetMailer)
 {
     public async Task<SignInWithAppleResult> SignInWithApple(string identityToken, string authorizationCode, string firstName, // Apple supplies the name ONLY on the very first authorization, never again — written at creation time and never overwritten
-    string lastName, string language, string rawCurrency, string deviceId, CancellationToken ct)
+    string lastName, string language, string rawCurrency, string deviceId, string? nonce, CancellationToken ct)
     {
         AppleIdentity identity;
         try
         {
-            identity = await apple.VerifyIdentityTokenAsync(identityToken, ct);
+            identity = await apple.VerifyIdentityTokenAsync(identityToken, nonce, ct);
         }
         catch (Exception ex)
         {
@@ -76,7 +76,7 @@ public sealed class AuthService(
                     // unverified email claim would let anyone who can mint
                     // such a claim take over that account. Creating a fresh
                     // account is safe; adopting someone else's is not.
-                    logger.LogWarning("auth.apple.unverified_email_link_rejected email={Email}", identity.Email);
+                    logger.LogWarning("auth.apple.unverified_email_link_rejected apple_sub={AppleSub} email={Email}", identity.Sub, LogMask.Email(identity.Email));
                     throw new AppValidationException("Apple did not confirm this email address");
                 }
                 if (!user.CanSignIn())
@@ -133,13 +133,26 @@ public sealed class AuthService(
         return new SignInWithAppleResult(accessToken, (long)AuthConstants.AccessTokenLifetime.TotalSeconds, isNew, userLang, userCurrency, rawSessionRefreshToken);
     }
 
-    public Task<string> GetGoogleAuthUrl(string state, CancellationToken ct) =>
-        Task.FromResult(google.GetAuthUrl(state));
+    public Task<string> GetGoogleAuthUrl(string state, string? codeChallenge, CancellationToken ct) =>
+        Task.FromResult(google.GetAuthUrl(state, codeChallenge));
 
     public async Task<ExchangeGoogleCodeResult> ExchangeGoogleCode(string code, string redirectUri, // unused — mirrors the Go service method exactly, which receives but never reads it (the redirect URI is fixed at GoogleOAuth construction, not per-call)
-    string language, string rawCurrency, string deviceId, CancellationToken ct)
+    string language, string rawCurrency, string deviceId, string? codeVerifier, CancellationToken ct)
     {
-        var info = await google.ExchangeCodeAsync(code, ct);
+        GoogleUserInfo info;
+        try
+        {
+            info = await google.ExchangeCodeAsync(code, codeVerifier, ct);
+        }
+        catch (AppValidationException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "auth.google.exchange_failed");
+            throw new AppValidationException("invalid Google sign-in");
+        }
 
         Guid userId;
         string userLang, userCurrency;
@@ -234,6 +247,11 @@ public sealed class AuthService(
         return new ExchangeGoogleCodeResult(accessToken, (long)AuthConstants.AccessTokenLifetime.TotalSeconds, isNew, userLang, userCurrency, rawRefreshToken);
     }
 
+    // bcrypt of a throwaway string, computed once per process; the verify against it costs the same as a real one.
+    private string? _dummyHash;
+
+    private string DummyHash => _dummyHash ??= passwordHasher.Hash("not-a-real-password");
+
     public async Task<LoginResult> Login(string email, string password, bool rememberMe, string deviceId, string clientIp = "", AppAttestProof? rawAppAttest = null, string? appAttestUnavailable = null, CancellationToken ct = default)
     {
         var outcome = await appAttest.CheckAsync("login", email, rawAppAttest, appAttestUnavailable, ct);
@@ -243,14 +261,27 @@ public sealed class AuthService(
             throw new AppValidationException("couldn't verify this device");
         }
 
-        Domain.Entities.User user;
+        Domain.Entities.User? user = null;
         try
         {
             user = await users.GetByEmailAsync(email, ct);
         }
         catch (NotFoundException)
         {
-            // Surfaced as a generic error to avoid email enumeration.
+            // Falls through to the same failure as a wrong password, so the reply never says whether the email exists.
+        }
+
+        if (user is not null && await users.TakeLoginAttemptAsync(user.Id, DateTime.UtcNow, AuthConstants.LoginWindow, ct) > AuthConstants.LoginMaxAttempts)
+        {
+            logger.LogWarning("auth.login.throttled user_id={UserId} device_id={DeviceId}", user.Id, deviceId);
+            throw new TooManyRequestsException("too many login attempts, try again later", AuthConstants.LoginWindow);
+        }
+
+        // Always one bcrypt verify, even for an unknown email or an OAuth-only account, so timing does not give them away either.
+        var verified = passwordHasher.Verify(password ?? "", user?.HashedPassword ?? DummyHash);
+        if (user?.HashedPassword is null || !verified)
+        {
+            logger.LogWarning("auth.login.failed user_id={UserId} device_id={DeviceId}", user?.Id, deviceId);
             throw new AppValidationException("invalid email or password");
         }
 
@@ -260,14 +291,7 @@ public sealed class AuthService(
                 ? new ForbiddenException("account is deactivated — contact support to recover your account")
                 : new ForbiddenException("account is inactive");
         }
-        if (user.HashedPassword is null)
-        {
-            throw new AppValidationException("account uses OAuth login only");
-        }
-        if (!passwordHasher.Verify(password, user.HashedPassword))
-        {
-            throw new AppValidationException("invalid email or password");
-        }
+        await users.ClearLoginAttemptsAsync(user.Id, ct);
 
         var refreshLifetime = rememberMe ? Auth.AuthConstants.RememberMeTokenLifetime : Auth.AuthConstants.DefaultTokenLifetime;
         var accessToken = jwt.GenerateToken(user.Id, Auth.AuthConstants.AccessTokenLifetime);
@@ -430,7 +454,7 @@ public sealed class AuthService(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "auth.verification_email.failed to={To}", user.Email);
+            logger.LogError(ex, "auth.verification_email.failed user_id={UserId} to={To}", user.Id, LogMask.Email(user.Email));
         }
 
         var accessToken = jwt.GenerateToken(user.Id, AuthConstants.AccessTokenLifetime);

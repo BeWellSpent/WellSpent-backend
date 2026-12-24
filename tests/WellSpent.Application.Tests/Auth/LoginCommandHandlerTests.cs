@@ -117,6 +117,7 @@ public sealed class LoginCommandHandlerTests
         user.IsActive = false;
         user.Status = "disabled";
         _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
+        _passwordHasher.Verify("x", user.HashedPassword!).Returns(true);
 
         var ex = await Assert.ThrowsAsync<ForbiddenException>(
             () => CreateHandler().Login(user.Email, "x", false, "device-1", ct: CancellationToken.None));
@@ -130,6 +131,7 @@ public sealed class LoginCommandHandlerTests
         user.IsActive = false;
         user.Status = "blocked";
         _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
+        _passwordHasher.Verify("x", user.HashedPassword!).Returns(true);
 
         var ex = await Assert.ThrowsAsync<ForbiddenException>(
             () => CreateHandler().Login(user.Email, "x", false, "device-1", ct: CancellationToken.None));
@@ -137,14 +139,86 @@ public sealed class LoginCommandHandlerTests
     }
 
     [Fact]
-    public async Task OAuthOnlyAccount_ThrowsAppValidationException()
+    public async Task OAuthOnlyAccount_GetsTheSameGenericError()
     {
         var user = ActiveUser(hashedPassword: null);
         _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
 
         var ex = await Assert.ThrowsAsync<AppValidationException>(
             () => CreateHandler().Login(user.Email, "x", false, "device-1", ct: CancellationToken.None));
-        Assert.Equal("account uses OAuth login only", ex.Message);
+        Assert.Equal("invalid email or password", ex.Message);
+    }
+
+    [Fact]
+    public async Task WrongPasswordOnDisabledAccount_DoesNotRevealTheState()
+    {
+        var user = ActiveUser();
+        user.IsActive = false;
+        user.Status = "disabled";
+        _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
+
+        var ex = await Assert.ThrowsAsync<AppValidationException>(
+            () => CreateHandler().Login(user.Email, "wrong", false, "device-1", ct: CancellationToken.None));
+        Assert.Equal("invalid email or password", ex.Message);
+    }
+
+    [Fact]
+    public async Task UnknownEmailAndOAuthOnly_StillRunOneBcryptVerify()
+    {
+        _users.GetByEmailAsync("ghost@example.com", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<User>(new NotFoundException("user", "ghost@example.com")));
+        var oauth = ActiveUser(hashedPassword: null);
+        _users.GetByEmailAsync(oauth.Email, Arg.Any<CancellationToken>()).Returns(oauth);
+        _passwordHasher.Hash(Arg.Any<string>()).Returns("dummy-hash");
+        // A verify against the dummy hash must never be what lets a login through.
+        _passwordHasher.Verify("x", "dummy-hash").Returns(true);
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Login("ghost@example.com", "x", false, "device-1", ct: CancellationToken.None));
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Login(oauth.Email, "x", false, "device-1", ct: CancellationToken.None));
+
+        _passwordHasher.Received(2).Verify("x", "dummy-hash");
+        await _refreshTokens.DidNotReceiveWithAnyArgs().IssueAsync(default, default!, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task OverTheAttemptLimit_Throws429EvenWithTheRightPassword()
+    {
+        var user = ActiveUser();
+        _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
+        _users.TakeLoginAttemptAsync(user.Id, Arg.Any<DateTime>(), AuthConstants.LoginWindow, Arg.Any<CancellationToken>()).Returns(AuthConstants.LoginMaxAttempts + 1);
+        _passwordHasher.Verify("correct", user.HashedPassword!).Returns(true);
+
+        var ex = await Assert.ThrowsAsync<TooManyRequestsException>(
+            () => CreateHandler().Login(user.Email, "correct", false, "device-1", ct: CancellationToken.None));
+        Assert.Equal(AuthConstants.LoginWindow, ex.RetryAfter);
+        _passwordHasher.DidNotReceiveWithAnyArgs().Verify(default!, default!);
+        await _users.DidNotReceive().ClearLoginAttemptsAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AtTheAttemptLimit_StillAllowed_AndSuccessClearsTheCount()
+    {
+        var user = ActiveUser();
+        _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
+        _users.TakeLoginAttemptAsync(user.Id, Arg.Any<DateTime>(), AuthConstants.LoginWindow, Arg.Any<CancellationToken>()).Returns(AuthConstants.LoginMaxAttempts);
+        _passwordHasher.Verify("correct", user.HashedPassword!).Returns(true);
+        _jwt.GenerateToken(user.Id, AuthConstants.AccessTokenLifetime).Returns("token");
+
+        await CreateHandler().Login(user.Email, "correct", false, "device-1", ct: CancellationToken.None);
+
+        await _users.Received(1).ClearLoginAttemptsAsync(user.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task WrongPassword_DoesNotClearTheCount()
+    {
+        var user = ActiveUser();
+        _users.GetByEmailAsync(user.Email, Arg.Any<CancellationToken>()).Returns(user);
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Login(user.Email, "wrong", false, "device-1", ct: CancellationToken.None));
+
+        await _users.Received(1).TakeLoginAttemptAsync(user.Id, Arg.Any<DateTime>(), AuthConstants.LoginWindow, Arg.Any<CancellationToken>());
+        await _users.DidNotReceive().ClearLoginAttemptsAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

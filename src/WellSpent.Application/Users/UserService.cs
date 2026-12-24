@@ -71,7 +71,7 @@ public sealed class UserService(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "user.change_email.verification_email_failed to={To}", updated.Email);
+            logger.LogError(ex, "user.change_email.verification_email_failed user_id={UserId} to={To}", updated.Id, LogMask.Email(updated.Email));
         }
 
         // A stolen refresh token must not survive the one remediation step a compromised user is likely to take.
@@ -179,7 +179,7 @@ public sealed class UserService(
             string sub;
             try
             {
-                sub = (await apple.VerifyIdentityTokenAsync(proof.AppleIdentityToken, ct)).Sub;
+                sub = (await apple.VerifyIdentityTokenAsync(proof.AppleIdentityToken, proof.AppleNonce, ct)).Sub;
             }
             catch (Exception ex)
             {
@@ -194,7 +194,7 @@ public sealed class UserService(
             string sub;
             try
             {
-                sub = (await google.ExchangeCodeAsync(proof.GoogleCode, ct)).Sub;
+                sub = (await google.ExchangeCodeAsync(proof.GoogleCode, proof.GoogleCodeVerifier, ct)).Sub;
             }
             catch (Exception ex)
             {

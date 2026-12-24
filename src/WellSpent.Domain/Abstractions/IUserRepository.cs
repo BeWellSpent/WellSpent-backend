@@ -43,6 +43,11 @@ public interface IUserRepository
     Task RecordLoginAsync(Guid id, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>Sets last_active_at only if it is unset or older than <paramref name="throttle"/>; one statement, no read.</summary>
+    /// <summary>Counts one login attempt in the current window (a new window starts once the old one is older than <paramref name="window"/>) and returns the count including this one.</summary>
+    Task<int> TakeLoginAttemptAsync(Guid id, DateTime now, TimeSpan window, CancellationToken ct);
+
+    Task ClearLoginAttemptsAsync(Guid id, CancellationToken ct);
+
     Task RecordActivityAsync(Guid id, DateTimeOffset at, TimeSpan throttle, CancellationToken ct);
 
     /// <summary>Also resets IsVerified to false, same as the underlying SQL.</summary>

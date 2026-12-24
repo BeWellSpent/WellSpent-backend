@@ -47,6 +47,6 @@ public sealed class VerificationMailer(
             """;
 
         await emailSender.SendAsync(user.Email, "Verify your WellSpent email address", html, ct);
-        logger.LogInformation("auth.verification_email.sent to={To}", user.Email);
+        logger.LogInformation("auth.verification_email.sent user_id={UserId} to={To}", user.Id, LogMask.Email(user.Email));
     }
 }

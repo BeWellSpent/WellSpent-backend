@@ -35,21 +35,21 @@ public static class AuthEndpoints
             return Results.Ok(result);
         });
 
-        group.MapGet("/google/url", async (string state, AuthService authService, CancellationToken ct) =>
+        group.MapGet("/google/url", async (string state, string? codeChallenge, AuthService authService, CancellationToken ct) =>
         {
-            var url = await authService.GetGoogleAuthUrl(state, ct);
+            var url = await authService.GetGoogleAuthUrl(state, codeChallenge, ct);
             return Results.Ok(new UrlResponse(url));
         });
 
         group.MapPost("/google/exchange", async (GoogleExchangeRequestBody body, AuthService authService, CancellationToken ct) =>
         {
-            var result = await authService.ExchangeGoogleCode(body.Code, body.RedirectUri, body.Language, body.Currency, body.DeviceId, ct);
+            var result = await authService.ExchangeGoogleCode(body.Code, body.RedirectUri, body.Language, body.Currency, body.DeviceId, body.CodeVerifier, ct);
             return Results.Ok(new OAuthSignInResponse(result.AccessToken, result.ExpiresIn, result.IsNewUser, result.Language, result.Currency, result.RefreshToken));
         });
 
         group.MapPost("/apple/sign-in", async (AppleSignInRequestBody body, AuthService authService, CancellationToken ct) =>
         {
-            var result = await authService.SignInWithApple(body.IdentityToken, body.AuthorizationCode, body.FirstName, body.LastName, body.Language, body.Currency, body.DeviceId, ct);
+            var result = await authService.SignInWithApple(body.IdentityToken, body.AuthorizationCode, body.FirstName, body.LastName, body.Language, body.Currency, body.DeviceId, body.Nonce, ct);
             return Results.Ok(new OAuthSignInResponse(result.AccessToken, result.ExpiresIn, result.IsNewUser, result.Language, result.Currency, result.SessionRefreshToken));
         });
 
@@ -93,10 +93,10 @@ public static class AuthEndpoints
 
     internal sealed record RefreshTokenRequestBody(string RefreshToken, string DeviceId);
 
-    internal sealed record GoogleExchangeRequestBody(string Code, string RedirectUri, string Language, string Currency, string DeviceId);
+    internal sealed record GoogleExchangeRequestBody(string Code, string RedirectUri, string Language, string Currency, string DeviceId, string? CodeVerifier = null);
 
     internal sealed record AppleSignInRequestBody(
-        string IdentityToken, string AuthorizationCode, string FirstName, string LastName, string Language, string Currency, string DeviceId);
+        string IdentityToken, string AuthorizationCode, string FirstName, string LastName, string Language, string Currency, string DeviceId, string? Nonce = null);
 
     internal sealed record VerifyEmailRequestBody(string Token);
 

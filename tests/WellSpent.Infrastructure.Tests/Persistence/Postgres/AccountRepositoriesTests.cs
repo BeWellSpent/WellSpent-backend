@@ -116,6 +116,25 @@ public sealed class UserRepositoryTests(PostgresFixture db)
     }
 
     [Fact]
+    public async Task LoginAttempts_CountInTheWindow_ResetAfterItAndOnClear()
+    {
+        var user = await NewUserAsync();
+        var window = TimeSpan.FromMinutes(15);
+        var now = DateTime.UtcNow;
+        var ct = CancellationToken.None;
+
+        Assert.Equal(1, await _repo.TakeLoginAttemptAsync(user.Id, now, window, ct));
+        Assert.Equal(2, await _repo.TakeLoginAttemptAsync(user.Id, now.AddMinutes(5), window, ct));
+        Assert.Equal(3, await _repo.TakeLoginAttemptAsync(user.Id, now.AddMinutes(14), window, ct));
+        // The window opened at the first attempt, so a new one starts 15 minutes after it.
+        Assert.Equal(1, await _repo.TakeLoginAttemptAsync(user.Id, now.AddMinutes(16), window, ct));
+
+        await _repo.ClearLoginAttemptsAsync(user.Id, ct);
+        Assert.Equal(1, await _repo.TakeLoginAttemptAsync(user.Id, now.AddMinutes(17), window, ct));
+        Assert.Equal(0, await _repo.TakeLoginAttemptAsync(Guid.NewGuid(), now, window, ct));
+    }
+
+    [Fact]
     public async Task PasswordReset_ExpiredOrAbsentCode_GivesNothing()
     {
         var user = await NewUserAsync();

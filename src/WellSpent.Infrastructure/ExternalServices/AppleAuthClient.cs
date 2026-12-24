@@ -22,7 +22,7 @@ public sealed class AppleAuthClient(HttpClient http, AppConfig config) : IAppleA
     private Dictionary<string, RsaSecurityKey> _keys = new();
     private DateTime _fetchedAt;
 
-    public async Task<AppleIdentity> VerifyIdentityTokenAsync(string identityToken, CancellationToken ct)
+    public async Task<AppleIdentity> VerifyIdentityTokenAsync(string identityToken, string? rawNonce, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(identityToken))
         {
@@ -62,11 +62,31 @@ public sealed class AppleAuthClient(HttpClient http, AppConfig config) : IAppleA
             throw new SecurityTokenException("apple: token has no subject");
         }
 
+        CheckNonce(claims.FindFirst("nonce")?.Value, rawNonce, sub);
+
         return new AppleIdentity(
             Sub: sub,
             Email: (claims.FindFirst("email")?.Value ?? "").Trim().ToLowerInvariant(),
             EmailVerified: ParseFlexBool(claims.FindFirst("email_verified")?.Value),
             IsPrivateEmail: ParseFlexBool(claims.FindFirst("is_private_email")?.Value));
+    }
+
+    // A nonce sent by the client must match the token's claim; a missing one is only tolerated until APPLE_REQUIRE_NONCE flips.
+    private void CheckNonce(string? claim, string? rawNonce, string sub)
+    {
+        if (string.IsNullOrEmpty(rawNonce))
+        {
+            if (config.AppleRequireNonce)
+            {
+                throw new SecurityTokenException($"apple: nonce required, sub={sub}");
+            }
+            return;
+        }
+        var expected = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(rawNonce)));
+        if (!string.Equals(claim, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new SecurityTokenException($"apple: nonce mismatch, sub={sub}");
+        }
     }
 
     // Apple has historically serialised these claims both as real JSON

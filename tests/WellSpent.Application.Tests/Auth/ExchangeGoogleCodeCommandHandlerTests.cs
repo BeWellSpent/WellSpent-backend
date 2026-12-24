@@ -22,9 +22,30 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     private static ExchangeGoogleCodeCommand Command() => new("code", "redirect", "en", "USD", "device-1");
 
     [Fact]
+    public async Task CodeVerifier_IsPassedToGoogle()
+    {
+        _google.ExchangeCodeAsync("code", "verifier", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<GoogleUserInfo>(new HttpRequestException("stop here")));
+
+        await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(Command() with { CodeVerifier = "verifier" }, CancellationToken.None));
+
+        await _google.Received(1).ExchangeCodeAsync("code", "verifier", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GoogleRejectsTheCode_IsAValidationErrorNotA500()
+    {
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<GoogleUserInfo>(new HttpRequestException("400 invalid_grant")));
+
+        var ex = await Assert.ThrowsAsync<AppValidationException>(() => CreateHandler().Handle(Command(), CancellationToken.None));
+        Assert.Equal("invalid Google sign-in", ex.Message);
+    }
+
+    [Fact]
     public async Task BrandNewUser_CreatesVerifiedUserAndLinksAccount()
     {
-        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new GoogleUserInfo("google-sub", "new@example.com", "First", "Last", true));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "google:google-sub")));
@@ -52,7 +73,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     [Fact]
     public async Task ExistingEmailPasswordUser_LinksAndAutoVerifies_IsNotNewUser()
     {
-        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new GoogleUserInfo("google-sub", "existing@example.com", "First", "Last", true));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "google:google-sub")));
@@ -71,7 +92,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     [Fact]
     public async Task ReturningOAuthUser_ResolvedBySub_SkipsCreation()
     {
-        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new GoogleUserInfo("google-sub", "existing@example.com", "First", "Last", true));
         var existingUserId = Guid.NewGuid();
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
@@ -88,7 +109,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
 
     private void NoGoogleLink(string email, bool emailVerified = true)
     {
-        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new GoogleUserInfo("google-sub", email, "First", "Last", emailVerified));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
             .Returns(Task.FromException<OAuthAccount>(new NotFoundException("oauth_account", "google:google-sub")));
@@ -122,7 +143,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     public async Task ReturningUser_ResolvedBySub_SignsInEvenIfEmailNowUnverified()
     {
         var userId = Guid.NewGuid();
-        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>())
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new GoogleUserInfo("google-sub", "existing@example.com", "First", "Last", false));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
             .Returns(new OAuthAccount { Id = Guid.NewGuid(), UserId = userId, OauthName = "google", AccountId = "google-sub", AccountEmail = "existing@example.com" });
@@ -171,7 +192,7 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
     public async Task ReturningUser_NotActive_IsRefused_NoSessionIssued(string status, bool isActive)
     {
         var userId = Guid.NewGuid();
-        _google.ExchangeCodeAsync("code", Arg.Any<CancellationToken>()).Returns(new GoogleUserInfo("google-sub", "gone@example.com", "First", "Last", true));
+        _google.ExchangeCodeAsync("code", Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new GoogleUserInfo("google-sub", "gone@example.com", "First", "Last", true));
         _users.GetOAuthAccountAsync(AuthConstants.OauthProviderGoogle, "google-sub", Arg.Any<CancellationToken>())
             .Returns(new OAuthAccount { Id = Guid.NewGuid(), UserId = userId, OauthName = "google", AccountId = "google-sub", AccountEmail = "gone@example.com" });
         _users.GetByIdAsync(userId, Arg.Any<CancellationToken>()).Returns(new User { Id = userId, Email = "gone@example.com", Status = status, IsActive = isActive });
@@ -201,10 +222,10 @@ public sealed class ExchangeGoogleCodeCommandHandlerTests
 
 // Test-side stand-in for the removed request record, so cases keep building commands with `with { }`.
 internal sealed record ExchangeGoogleCodeCommand(string Code, string RedirectUri, // unused — mirrors the Go service method exactly, which receives but never reads it (the redirect URI is fixed at GoogleOAuth construction, not per-call)
-    string Language, string Currency, string DeviceId);
+    string Language, string Currency, string DeviceId, string? CodeVerifier = null);
 
 internal static class ExchangeGoogleCodeCommandExtensions
 {
     public static Task<ExchangeGoogleCodeResult> Handle(this AuthService service, ExchangeGoogleCodeCommand c, CancellationToken ct) =>
-        service.ExchangeGoogleCode(c.Code, c.RedirectUri, c.Language, c.Currency, c.DeviceId, ct);
+        service.ExchangeGoogleCode(c.Code, c.RedirectUri, c.Language, c.Currency, c.DeviceId, c.CodeVerifier, ct);
 }

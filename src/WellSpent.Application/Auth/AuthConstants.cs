@@ -23,6 +23,10 @@ public static class AuthConstants
 
     /// <summary>Wrong guesses allowed per password-reset code, and the wait before another code can be sent.</summary>
     public const int PasswordResetMaxAttempts = 5;
+
+    /// <summary>Per-account login throttle: more than this many attempts inside the window answers 429 until the window ends.</summary>
+    public const int LoginMaxAttempts = 10;
+    public static readonly TimeSpan LoginWindow = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan PasswordResetResendCooldown = TimeSpan.FromSeconds(60);
 
     /// <summary>oauth_account.oauth_name values — the table's UNIQUE (oauth_name, account_id) already namespaces providers.</summary>

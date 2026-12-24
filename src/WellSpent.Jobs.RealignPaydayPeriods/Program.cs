@@ -24,6 +24,7 @@ using Npgsql;
 //   ... -- --audit-missing-imports [--profile=<guid>] [--apply]   reads each bank connection's full history from Plaid and lists what the app never imported (e.g. what the pre-2026-07-23 importer filtered out); --apply inserts those rows as sync would, with no bill matching or alerts
 //   ... -- --suggest-transfers [--profile=<guid>] [--apply]   offers transfer suggestions for existing history (pairs and groups); --apply stores them and sends one batch notification; no transaction is changed
 //   ... -- --remove-reimported --profile=<guid> --since=<UTC time of the reconnect, e.g. 2026-12-05T02:05:00Z> [--apply]   after a bank was disconnected and linked again, finds transactions imported a second time under new ids (same account, date, amount, name and flow as an older row) and removes only the newer copy; the older row keeps its matches and edits
+//   ... -- --audit-deleted-accounts   read-only: lists deleted accounts whose 30-day grace period is over and what each still holds; nothing is purged (no --apply exists, #161)
 //   ... -- --fill-missing-bills [--only=<bill name>] [--profile=<guid>] [--apply]   creates monthly bills a long period was owed but never got
 var apply = args.Contains("--apply");
 var fillMissing = args.Contains("--fill-missing-bills");
@@ -45,6 +46,27 @@ services.Configure<AuthOptions>(o =>
 await using var provider = services.BuildServiceProvider();
 var dataSource = provider.GetRequiredService<NpgsqlDataSource>();
 var logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("RealignPaydayPeriods");
+
+if (args.Contains("--audit-deleted-accounts"))
+{
+    if (apply)
+    {
+        Console.WriteLine("--audit-deleted-accounts is read-only; there is no purge. Remove --apply.");
+        return 1;
+    }
+    await using var conn = await dataSource.OpenConnectionAsync();
+    var expired = (await conn.QueryAsync(
+        "select u.id, u.active_until, " +
+        "(select count(*) from budget_profile b where b.user_id = u.id) as budgets, " +
+        "(select count(*) from plaid_item p where p.user_id = u.id and p.status <> 'disconnected') as active_plaid_items " +
+        "from users u where u.status = 'disabled' and u.active_until < now() order by u.active_until")).AsList();
+    Console.WriteLine($"mode=DRY RUN deleted_accounts_past_grace={expired.Count}");
+    foreach (var row in expired)
+    {
+        logger.LogInformation("audit-deleted-accounts user_id={UserId} grace_ended={GraceEnded} budgets={Budgets} active_plaid_items={PlaidItems}", (Guid)row.id, (DateTime?)row.active_until, (long)row.budgets, (long)row.active_plaid_items);
+    }
+    return 0;
+}
 
 List<Guid> profileIds;
 await using (var listScope = provider.CreateAsyncScope())
