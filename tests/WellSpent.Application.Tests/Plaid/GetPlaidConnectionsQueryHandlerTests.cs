@@ -101,4 +101,80 @@ public sealed class GetPlaidConnectionsQueryHandlerTests
         Assert.Equal("inactivity", result.Connections[1].DisconnectReason);
         await _items.Received(1).ListActiveWithOwnerByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>(), Arg.Is<DateTimeOffset?>(d => d < DateTimeOffset.UtcNow.AddDays(-29)));
     }
+
+    private (User Caller, Guid ProfileId, PlaidItem A, PlaidItem B) TwoLinks()
+    {
+        var caller = UsUser();
+        var profileId = Guid.NewGuid();
+        _users.GetByIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns(caller);
+        _profiles.GetByIdAsync(profileId, Arg.Any<CancellationToken>()).Returns(new BudgetProfile { Id = profileId, UserId = caller.Id, Name = "x", Cycle = "monthly" });
+        var a = new PlaidItem { Id = Guid.NewGuid(), UserId = caller.Id, Status = "active", AccessToken = "x", ItemId = "i1" };
+        var b = new PlaidItem { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Status = "active", AccessToken = "x", ItemId = "i2" };
+        _items.ListActiveWithOwnerByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>(), Arg.Any<DateTimeOffset?>())
+            .Returns([new PlaidItemWithOwnerRow(a, "Ada", "pro"), new PlaidItemWithOwnerRow(b, "Sam", "pro")]);
+        _items.ListUnsyncableForUserAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([]);
+        return (caller, profileId, a, b);
+    }
+
+    [Fact]
+    public async Task ByBudget_CarriesAccountsAndHistoryStart_AndFlagsASharedAccountOnBothLinks()
+    {
+        var (caller, profileId, a, b) = TwoLinks();
+        var shared = Guid.NewGuid();
+        _items.ListAccountsByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>()).Returns(
+        [
+            new PlaidItemAccountRow(a.Id, shared, "Checking ···4821"),
+            new PlaidItemAccountRow(a.Id, Guid.NewGuid(), "Savings ···9000"),
+            new PlaidItemAccountRow(b.Id, Guid.NewGuid(), " checking ···4821 "),
+        ]);
+        _items.ListHistoryStartByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>()).Returns([new PlaidItemHistoryRow(a.Id, new DateOnly(2026, 3, 1))]);
+
+        var result = await CreateHandler().GetPlaidConnections(caller.Id, profileId, CancellationToken.None);
+
+        var first = result.Connections[0];
+        Assert.Equal(["Checking ···4821", "Savings ···9000"], first.Accounts!.Select(x => x.Name));
+        Assert.Equal(shared, first.Accounts![0].PaymentMethodId);
+        Assert.Equal(new DateOnly(2026, 3, 1), first.HistoryFrom);
+        Assert.Equal([b.Id], first.SharesAccountsWith);
+        Assert.Null(result.Connections[1].HistoryFrom);
+        Assert.Equal([a.Id], result.Connections[1].SharesAccountsWith);
+    }
+
+    [Fact]
+    public async Task ByBudget_DifferentAccountsAtTheSameBank_AreNotDuplicates()
+    {
+        var (caller, profileId, a, b) = TwoLinks();
+        _items.ListAccountsByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>()).Returns(
+            [new PlaidItemAccountRow(a.Id, Guid.NewGuid(), "Checking ···1111"), new PlaidItemAccountRow(b.Id, Guid.NewGuid(), "Checking ···2222")]);
+
+        var result = await CreateHandler().GetPlaidConnections(caller.Id, profileId, CancellationToken.None);
+
+        Assert.All(result.Connections, c => Assert.Empty(c.SharesAccountsWith!));
+    }
+
+    [Fact]
+    public async Task ByBudget_AFailedAccountLookup_StillReturnsTheConnections()
+    {
+        var (caller, profileId, _, _) = TwoLinks();
+        _items.ListAccountsByBudgetProfileAsync(profileId, Arg.Any<CancellationToken>()).Returns(Task.FromException<List<PlaidItemAccountRow>>(new InvalidOperationException("db down")));
+
+        var result = await CreateHandler().GetPlaidConnections(caller.Id, profileId, CancellationToken.None);
+
+        Assert.Equal(2, result.Connections.Count);
+        Assert.All(result.Connections, c => Assert.Null(c.Accounts));
+    }
+
+    [Fact]
+    public async Task UserWide_LeavesAccountDetailsOut()
+    {
+        var caller = UsUser();
+        _users.GetByIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns(caller);
+        _items.ListByUserIdAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([new PlaidItem { Id = Guid.NewGuid(), UserId = caller.Id, Status = "active", AccessToken = "x", ItemId = "i" }]);
+        _items.ListUnsyncableForUserAsync(caller.Id, Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await CreateHandler().GetPlaidConnections(caller.Id, null, CancellationToken.None);
+
+        Assert.Null(result.Connections.Single().Accounts);
+        await _items.DidNotReceive().ListAccountsByBudgetProfileAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
 }

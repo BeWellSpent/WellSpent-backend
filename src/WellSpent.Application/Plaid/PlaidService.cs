@@ -150,6 +150,7 @@ public sealed class PlaidService(
                 var resyncAvailableAt = isOwner ? PlaidConnectionRules.ResyncAvailableAt(row.Item, now) : null;
                 return PlaidConnectionMapping.ToDto(row.Item, row.OwnerName, isOwner, row.OwnerPlan != "free", resyncAvailableAt, row.OwnerLastActiveAt);
             }).ToList();
+            connections = await AddAccountDetailsAsync(profileId, connections, ct);
         }
         else
         {
@@ -179,6 +180,29 @@ public sealed class PlaidService(
         }
 
         return new GetPlaidConnectionsResult(connections, warnings);
+    }
+
+    /// <summary>Best-effort: a failed lookup leaves the list without accounts rather than breaking the screen.</summary>
+    private async Task<List<PlaidConnectionDto>> AddAccountDetailsAsync(Guid profileId, List<PlaidConnectionDto> connections, CancellationToken ct)
+    {
+        try
+        {
+            var accounts = await items.ListAccountsByBudgetProfileAsync(profileId, ct) ?? [];
+            var history = await items.ListHistoryStartByBudgetProfileAsync(profileId, ct) ?? [];
+            var result = PlaidConnectionMapping.WithAccounts(connections, accounts, history);
+            foreach (var c in result.Where(c => c.SharesAccountsWith is { Count: > 0 }))
+            {
+                logger.LogInformation(
+                    "plaid.duplicate_accounts budget_profile_id={BudgetProfileId} plaid_item_id={PlaidItemId} shares_with={SharesWith}",
+                    profileId, c.Id, string.Join(",", c.SharesAccountsWith!));
+            }
+            return result;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "plaid.list_account_details_failed budget_profile_id={BudgetProfileId}", profileId);
+            return connections;
+        }
     }
 
     /// <summary>Payload is already signature-verified and deserialized by the endpoint — this handler only routes it.</summary>

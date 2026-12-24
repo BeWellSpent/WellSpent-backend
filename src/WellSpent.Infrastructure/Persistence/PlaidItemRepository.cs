@@ -25,6 +25,15 @@ public sealed class PlaidItemRepository(NpgsqlDataSource dataSource) : IPlaidIte
         "and not exists (select 1 from plaid_item newer where newer.budget_profile_id = pi.budget_profile_id and newer.user_id = pi.user_id " +
         "and newer.institution_id = pi.institution_id and newer.created_at > pi.created_at))) " +
         "order by pi.owner_name, pi.created_at desc";
+    private const string AccountsByProfileSql =
+        "select pm.plaid_item_id as PlaidItemId, pm.id as PaymentMethodId, pm.name as Name " +
+        "from payment_methods pm join plaid_item pi on pi.id = pm.plaid_item_id " +
+        "where pi.budget_profile_id = @profileId and pi.status <> 'disconnected' and pm.is_active order by pm.name, pm.id";
+    // plaid_item_id on transaction is null for older rows, so the link goes through the payment method.
+    private const string HistoryStartByProfileSql =
+        "select pm.plaid_item_id as PlaidItemId, min(t.date) as EarliestDate " +
+        "from transaction t join payment_methods pm on pm.id = t.payment_method_id join plaid_item pi on pi.id = pm.plaid_item_id " +
+        "where pi.budget_profile_id = @profileId and pi.status <> 'disconnected' and t.plaid_transaction_id is not null group by pm.plaid_item_id";
     private const string UsersByIdSql = "select " + SqlColumns.User + " from users where id = any(@ids)";
     private const string SetInactivitySql = "update plaid_item set inactivity_notice_stage = @stage, inactivity_notice_at = @at where id = @id";
     private const string MarkDisconnectedSql =
@@ -63,6 +72,19 @@ public sealed class PlaidItemRepository(NpgsqlDataSource dataSource) : IPlaidIte
         public DateTime? OwnerLastActiveAt { get; set; }
 
         public PlaidItemWithOwnerRow ToOwnerRow() => new(ToEntity(), OwnerName, OwnerPlan, UtcTime.Offset(OwnerLastActiveAt));
+    }
+
+    internal sealed class AccountRow
+    {
+        public Guid PlaidItemId { get; set; }
+        public Guid PaymentMethodId { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    internal sealed class HistoryRow
+    {
+        public Guid PlaidItemId { get; set; }
+        public DateOnly EarliestDate { get; set; }
     }
 
     internal sealed class UnsyncableRow
@@ -115,6 +137,20 @@ public sealed class PlaidItemRepository(NpgsqlDataSource dataSource) : IPlaidIte
         await using var conn = await dataSource.OpenConnectionAsync(ct);
         var rows = await conn.QueryAsync<OwnerRow>(WithOwnerSql, new { profileId, recentSince });
         return rows.Select(r => r.ToOwnerRow()).ToList();
+    }
+
+    public async Task<List<PlaidItemAccountRow>> ListAccountsByBudgetProfileAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<AccountRow>(AccountsByProfileSql, new { profileId }))
+            .Select(r => new PlaidItemAccountRow(r.PlaidItemId, r.PaymentMethodId, r.Name)).ToList();
+    }
+
+    public async Task<List<PlaidItemHistoryRow>> ListHistoryStartByBudgetProfileAsync(Guid profileId, CancellationToken ct)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<HistoryRow>(HistoryStartByProfileSql, new { profileId }))
+            .Select(r => new PlaidItemHistoryRow(r.PlaidItemId, r.EarliestDate)).ToList();
     }
 
     public async Task<List<InactivityCandidateRow>> ListForInactivityCheckAsync(CancellationToken ct)
