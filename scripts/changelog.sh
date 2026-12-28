@@ -17,13 +17,14 @@
 #     "version": "1.1.0",
 #     "releasedAt": "2026-08-25T12:00:00Z",
 #     "items": [
-#       { "changeType": "added", "summaryEn": "...", "summaryEs": "..." },
-#       { "changeType": "fixed", "summaryEn": "..." }
+#       { "changeType": "added", "summary": { "en": "...", "es": "..." } },
+#       { "changeType": "fixed", "summary": { "en": "..." } }
 #     ]
 #   }
 #
-# releasedAt is optional and defaults to now. summaryEs is optional; Spanish
-# readers fall back to the English text.
+# releasedAt is optional and defaults to now. Only "en" is required; other
+# locales are optional and readers fall back to English. The older flat
+# "summaryEn"/"summaryEs" keys are still accepted and converted.
 
 set -euo pipefail
 
@@ -53,6 +54,8 @@ Auth (first one wins):
   WELLSPENT_TOKEN                     an existing JWT
   WELLSPENT_EMAIL / WELLSPENT_PASSWORD
   otherwise you'll be prompted
+
+If password login is refused (App Attest enforcement), mint a token elsewhere and set WELLSPENT_TOKEN.
 
 Your account needs is_superuser = TRUE. Nothing sets that automatically:
   UPDATE users SET is_superuser = TRUE WHERE email = 'you@example.com';
@@ -128,10 +131,10 @@ get_token() {
     [[ -n "$password" ]] || ask password "Password: " silent
 
     local body
-    body=$(python3 -c 'import json,sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2], "rememberMe": False}))' "$email" "$password")
+    body=$(python3 -c 'import json,sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2], "rememberMe": False, "deviceId": "wellspent-ops-script"}))' "$email" "$password")
 
     local response
-    response=$(curl -sS -X POST "$API_URL/wellspent.v1.AuthService/Login" \
+    response=$(curl -sS -X POST "$API_URL/rest/v1/auth/login" \
         -H "Content-Type: application/json" -d "$body")
 
     python3 -c '
@@ -151,17 +154,9 @@ print(token)
 
 if [[ "$ACTION" == "list" ]]; then
     TOKEN=$(get_token)
-    BODY=$(python3 -c '
-import json, sys
-component = sys.argv[1]
-req = {}
-if component:
-    req["components"] = ["CHANGELOG_COMPONENT_" + component.upper()]
-print(json.dumps(req))
-' "$LIST_COMPONENT")
-
-    RESPONSE=$(curl -sS -X POST "$API_URL/wellspent.v1.ChangelogService/ListChangelog" \
-        -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY")
+    QUERY=()
+    [[ -n "$LIST_COMPONENT" ]] && QUERY=(--data-urlencode "component=$LIST_COMPONENT")
+    RESPONSE=$(curl -sS -G "$API_URL/rest/v1/changelog" "${QUERY[@]}" -H "Authorization: Bearer $TOKEN")
 
     python3 -c '
 import json, sys
@@ -176,11 +171,9 @@ releases = data.get("releases") or []
 if not releases:
     print("no releases published yet")
 for r in releases:
-    component = (r.get("component") or "").replace("CHANGELOG_COMPONENT_", "").lower()
-    print("\n%s %s  (%s)" % (component, r.get("version"), (r.get("releasedAt") or "")[:10]))
+    print("\n%s %s  (%s)" % (r.get("component"), r.get("version"), (r.get("releasedAt") or "")[:10]))
     for item in r.get("items") or []:
-        kind = (item.get("changeType") or "").replace("CHANGE_TYPE_", "").lower()
-        print("  [%s] %s" % (kind, item.get("summaryEn")))
+        print("  [%s] %s" % (item.get("changeType"), (item.get("summary") or {}).get("en")))
 ' "$RESPONSE"
     exit 0
 fi
@@ -200,6 +193,10 @@ with open(path) as fh:
     except ValueError as exc:
         sys.exit("%s is not valid JSON: %s" % (path, exc))
 
+def item_summary(item):
+    flat = {"en": item.get("summaryEn"), "es": item.get("summaryEs")}
+    return item.get("summary") or {k: v for k, v in flat.items() if v}
+
 component = data.get("component")
 if component not in ("web", "ios", "server"):
     sys.exit("component must be one of web, ios, server (got %r)" % (component,))
@@ -212,8 +209,8 @@ if not items:
 for item in items:
     if item.get("changeType") not in ("added", "fixed", "changed"):
         sys.exit("changeType must be one of added, fixed, changed (got %r)" % (item.get("changeType"),))
-    if not (item.get("summaryEn") or "").strip():
-        sys.exit("every item needs a summaryEn")
+    if not (item_summary(item).get("en") or "").strip():
+        sys.exit("every item needs an English summary (summary.en)")
 print("%s %s — %d item(s)" % (component, version, len(items)))
 ' "$FILE")
 
@@ -232,24 +229,23 @@ BODY=$(python3 -c '
 import json, sys
 with open(sys.argv[1]) as fh:
     data = json.load(fh)
+
+def item_summary(item):
+    flat = {"en": item.get("summaryEn"), "es": item.get("summaryEs")}
+    summary = item.get("summary") or {k: v for k, v in flat.items() if v}
+    return {k: v.strip() for k, v in summary.items() if v and v.strip()}
+
 req = {
-    "component": "CHANGELOG_COMPONENT_" + data["component"].upper(),
+    "component": data["component"],
     "version": data["version"].strip(),
-    "items": [
-        {
-            "changeType": "CHANGE_TYPE_" + item["changeType"].upper(),
-            "summaryEn": item["summaryEn"].strip(),
-            "summaryEs": (item.get("summaryEs") or "").strip(),
-        }
-        for item in data["items"]
-    ],
+    "items": [{"changeType": item["changeType"], "summary": item_summary(item)} for item in data["items"]],
 }
 if data.get("releasedAt"):
     req["releasedAt"] = data["releasedAt"]
 print(json.dumps(req))
 ' "$FILE")
 
-RESPONSE=$(curl -sS -X POST "$API_URL/wellspent.v1.ChangelogService/CreateChangelogRelease" \
+RESPONSE=$(curl -sS -X POST "$API_URL/rest/v1/changelog/releases" \
     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY")
 
 python3 -c '
@@ -261,6 +257,5 @@ except ValueError:
 release = data.get("release")
 if not release:
     sys.exit("failed: " + (data.get("message") or json.dumps(data)))
-component = (release.get("component") or "").replace("CHANGELOG_COMPONENT_", "").lower()
-print("Published: %s %s (%d items)" % (component, release.get("version"), len(release.get("items") or [])))
+print("Published: %s %s (%d items)" % (release.get("component"), release.get("version"), len(release.get("items") or [])))
 ' "$RESPONSE"
