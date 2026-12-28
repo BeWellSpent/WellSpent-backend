@@ -49,6 +49,8 @@ Credentials, in order of preference:
   WELLSPENT_EMAIL / WELLSPENT_PASSWORD
   otherwise you'll be prompted
 
+If password login is refused (App Attest enforcement), mint a token elsewhere and set WELLSPENT_TOKEN.
+
 Your account needs is_superuser = TRUE. Nothing sets that automatically:
   UPDATE users SET is_superuser = TRUE WHERE email = 'you@example.com';
 
@@ -92,7 +94,8 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help)   usage; exit 0 ;;
         --list)      ACTION="list"; shift ;;
-        --expire)    ACTION="expire"; EXPIRE_ID="${2:-}"; [[ -n "$EXPIRE_ID" ]] || die "--expire needs a banner id"; shift 2 ;;
+        --expire)    ACTION="expire"; EXPIRE_ID="${2:-}"; [[ -n "$EXPIRE_ID" ]] || die "--expire needs a banner id"
+                     [[ "$EXPIRE_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || die "--expire needs a banner id (a UUID, see --list)"; shift 2 ;;
         -d|--hours)  HOURS="${2:-}"; shift 2 ;;
         -s|--es)     MESSAGE_ES="${2:-}"; shift 2 ;;
         -e|--env)    TARGET="${2:-}"; shift 2 ;;
@@ -132,10 +135,10 @@ get_token() {
     [[ -n "$password" ]] || ask password "Password: " silent
 
     local body
-    body=$(python3 -c 'import json,sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2], "rememberMe": False}))' "$email" "$password")
+    body=$(python3 -c 'import json,sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2], "rememberMe": False, "deviceId": "wellspent-ops-script"}))' "$email" "$password")
 
     local response
-    response=$(curl -sS -X POST "$API_URL/wellspent.v1.AuthService/Login" \
+    response=$(curl -sS -X POST "$API_URL/rest/v1/auth/login" \
         -H "Content-Type: application/json" -d "$body")
 
     python3 -c '
@@ -168,9 +171,10 @@ if "code" in data or ("message" in data and key not in data and "banners" not in
 print(header)
 
 def line(b):
-    sev = b.get("severity", "?").replace("STATUS_BANNER_SEVERITY_", "").lower()
-    return "  [{}] {}\n      {} -> {}\n      id: {}".format(
-        sev, b.get("messageEn", ""), b.get("startsAt", "?"), b.get("endsAt", "?"), b.get("id", "?"))
+    message = b.get("message") or {}
+    langs = ",".join(sorted(message))
+    return "  [{}] {}  ({})\n      {} -> {}\n      id: {}".format(
+        b.get("severity", "?"), message.get("en", ""), langs, b.get("startsAt", "?"), b.get("endsAt", "?"), b.get("id", "?"))
 
 if key == "banners":
     banners = data.get("banners") or []
@@ -192,17 +196,15 @@ else:
 case "$ACTION" in
 list)
     TOKEN=$(get_token)
-    RESPONSE=$(curl -sS -X POST "$API_URL/wellspent.v1.StatusService/ListStatusBanners" \
-        -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"limit":20}')
+    RESPONSE=$(curl -sS "$API_URL/rest/v1/status/banners?limit=20" -H "Authorization: Bearer $TOKEN")
     show "$RESPONSE" banners "Banners on $TARGET, newest first:"
     exit 0
     ;;
 
 expire)
     TOKEN=$(get_token)
-    BODY=$(python3 -c 'import json,sys; print(json.dumps({"id": sys.argv[1]}))' "$EXPIRE_ID")
-    RESPONSE=$(curl -sS -X POST "$API_URL/wellspent.v1.StatusService/ExpireStatusBanner" \
-        -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY")
+    RESPONSE=$(curl -sS -X POST "$API_URL/rest/v1/status/banners/$EXPIRE_ID/expire" \
+        -H "Authorization: Bearer $TOKEN")
     show "$RESPONSE" banner "Taken down on $TARGET:"
     exit 0
     ;;
@@ -214,9 +216,9 @@ esac
 [[ -n "$MESSAGE"  ]] || die "missing message — see --help"
 
 case "$(printf '%s' "$SEVERITY" | tr '[:upper:]' '[:lower:]')" in
-    green|info)      PROTO_SEVERITY="STATUS_BANNER_SEVERITY_INFO" ;;
-    yellow|warning)  PROTO_SEVERITY="STATUS_BANNER_SEVERITY_WARNING" ;;
-    red|critical)    PROTO_SEVERITY="STATUS_BANNER_SEVERITY_CRITICAL" ;;
+    green|info)      PROTO_SEVERITY="info" ;;
+    yellow|warning)  PROTO_SEVERITY="warning" ;;
+    red|critical)    PROTO_SEVERITY="critical" ;;
     *) die "severity must be green/info, yellow/warning or red/critical (got: $SEVERITY)" ;;
 esac
 
@@ -259,17 +261,14 @@ TOKEN=$(get_token)
 
 BODY=$(python3 -c '
 import json, sys
-payload = {
-    "severity": sys.argv[1],
-    "messageEn": sys.argv[2],
-    "endsAt": sys.argv[4],
-}
+message = {"en": sys.argv[2]}
 if sys.argv[3]:
-    payload["messageEs"] = sys.argv[3]
+    message["es"] = sys.argv[3]
+payload = {"severity": sys.argv[1], "message": message, "endsAt": sys.argv[4]}
 print(json.dumps(payload))
 ' "$PROTO_SEVERITY" "$MESSAGE" "$MESSAGE_ES" "$ENDS_AT")
 
-RESPONSE=$(curl -sS -X POST "$API_URL/wellspent.v1.StatusService/CreateStatusBanner" \
+RESPONSE=$(curl -sS -X POST "$API_URL/rest/v1/status/banners" \
     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY")
 
 show "$RESPONSE" banner "Posted:"
